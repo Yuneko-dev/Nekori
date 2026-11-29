@@ -80,6 +80,11 @@ SELECT *
 FROM mangas
 WHERE _id = :id;
 
+getFavoriteById:
+SELECT favorite
+FROM mangas
+WHERE _id = :id;
+
 getMemoById:
 SELECT memo
 FROM mangas

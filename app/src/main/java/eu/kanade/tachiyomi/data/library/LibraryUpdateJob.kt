@@ -51,6 +51,7 @@ import kotlinx.datetime.toLocalDateTime
 import logcat.LogPriority
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.source.interactor.UpdateMangaFromRemote
+import mihon.domain.source.models.RemoteMangaUpdate
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.withIOContext
@@ -391,7 +392,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                 }
 
                                 // Don't continue to update if manga is not in library
-                                if (getManga.await(manga.id)?.favorite != true) {
+                                if (!getManga.isFavorite(manga.id)) {
                                     return@forEachIndexed
                                 }
 
@@ -409,10 +410,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                     // requests right now.
                                     BackgroundRateLimitGuard.active(host) {
                                         try {
-                                            val newChapters = updateManga(manga, fetchWindow, libraryCacheUpdates)
-                                                .sortedByDescending { it.sourceOrder }
+                                            val update = updateManga(manga, fetchWindow, libraryCacheUpdates)
 
-                                            if (newChapters.isNotEmpty()) {
+                                            if (update.manga.favorite && update.newChapters.isNotEmpty()) {
+                                                val newChapters = update.newChapters
+                                                    .sortedByDescending { it.sourceOrder }
                                                 val chaptersToDownload =
                                                     filterChaptersForDownload.await(manga, newChapters)
 
@@ -423,8 +425,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
                                                 libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
 
-                                                // Convert to the manga that contains new chapters
-                                                newUpdates.add(manga to newChapters.toTypedArray())
+                                                newUpdates.add(update.manga to newChapters.toTypedArray())
                                             }
                                         } catch (e: Throwable) {
                                             val errorMessage = when (e) {
@@ -492,16 +493,16 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
      * Updates the chapters for the given manga and adds them to the database.
      *
      * @param manga the manga to update.
-     * @return a pair of the inserted and removed chapters.
+     * @return the refreshed manga and its new chapters.
      */
     private suspend fun updateManga(
         manga: Manga,
         fetchWindow: Pair<Long, Long>,
         libraryCacheUpdates: ConcurrentHashMap<Long, (Manga) -> Manga>,
-    ): List<Chapter> {
+    ): RemoteMangaUpdate {
         val source = sourceManager.getOrStub(manga.source)
 
-        val update = updateMangaFromRemote(
+        return updateMangaFromRemote(
             source = source,
             manga = manga,
             fetchDetails = forceFetchDetails || libraryPreferences.autoUpdateMetadata.get(),
@@ -509,10 +510,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             manualFetch = forceFetchDetails,
             fetchWindow = fetchWindow,
             onLibraryCacheUpdate = { id, updater -> libraryCacheUpdates[id] = updater },
-        )
-            .getOrThrow()
-
-        return if (update.manga.favorite) update.newChapters else emptyList()
+        ).getOrThrow()
     }
 
     private suspend fun withUpdateNotification(

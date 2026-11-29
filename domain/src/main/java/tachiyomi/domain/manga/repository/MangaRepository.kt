@@ -35,6 +35,8 @@ interface MangaRepository {
 
     suspend fun getMangaByIdOrNull(id: Long): Manga?
 
+    suspend fun isFavorite(id: Long): Boolean
+
     suspend fun getMangasByIds(ids: List<Long>): List<Manga>
 
     suspend fun getMangaByIdAsFlow(id: Long): Flow<Manga>
