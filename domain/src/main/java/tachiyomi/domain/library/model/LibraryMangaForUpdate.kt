@@ -22,12 +22,16 @@ data class LibraryMangaForUpdate(
     val totalChapters: Long,
     val readCount: Long,
     val categories: List<Long>,
+    val isNovel: Boolean,
 ) {
     val unreadCount: Long
         get() = totalChapters - readCount
 
     val hasStarted: Boolean
         get() = readCount > 0
+
+    fun matchesNovelRestriction(restrictToNovel: Boolean, liveSourceIsNovel: Boolean?): Boolean =
+        (liveSourceIsNovel ?: isNovel) == restrictToNovel
 
     fun toManga(): tachiyomi.domain.manga.model.Manga {
         return tachiyomi.domain.manga.model.Manga(
@@ -57,6 +61,7 @@ data class LibraryMangaForUpdate(
             notes = "",
             alternativeTitles = emptyList(),
             memo = JsonObject.EMPTY,
+            isNovel = isNovel,
         )
     }
 

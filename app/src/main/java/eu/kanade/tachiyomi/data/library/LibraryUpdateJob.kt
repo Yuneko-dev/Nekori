@@ -151,7 +151,12 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             addSpecificMangaToQueue(mangaIds, ignoreSkip)
         } else {
             val categoryId = inputData.getLong(KEY_CATEGORY, -1L)
-            addMangaToQueue(categoryId)
+            val restrictToNovel = if (inputData.hasKeyWithValueOfType(KEY_RESTRICT_TO_NOVEL, Boolean::class.javaObjectType)) {
+                inputData.getBoolean(KEY_RESTRICT_TO_NOVEL, false)
+            } else {
+                null
+            }
+            addMangaToQueue(categoryId, restrictToNovel)
         }
 
         libraryUpdateStatus.start()
@@ -225,7 +230,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
      *
      * @param categoryId the ID of the category to update, or -1 if no category specified.
      */
-    private suspend fun addMangaToQueue(categoryId: Long) {
+    private suspend fun addMangaToQueue(categoryId: Long, restrictToNovel: Boolean? = null) {
         // Defer library loading - just set filter criteria
         val includedCategories = if (categoryId != -1L) {
             listOf(categoryId)
@@ -250,7 +255,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
         val libraryManga = getLibraryManga.awaitForUpdate()
 
-        val listToUpdate = if (categoryId != -1L) {
+        val listByCategory = if (categoryId != -1L) {
             libraryManga.filter { categoryId in it.categories }
         } else {
             libraryManga.filter {
@@ -258,6 +263,17 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 val excluded = it.categories.intersect(excludedCategories).isNotEmpty()
                 included && !excluded
             }
+        }
+        val listToUpdate = if (restrictToNovel != null) {
+            listByCategory.filter { manga ->
+                // The stored flag can be stale when a source was unavailable at backfill; prefer the live source.
+                manga.matchesNovelRestriction(
+                    restrictToNovel = restrictToNovel,
+                    liveSourceIsNovel = sourceManager.get(manga.source)?.isNovelSource,
+                )
+            }
+        } else {
+            listByCategory
         }
 
         mangaToUpdate = listToUpdate
@@ -663,6 +679,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         private const val KEY_FETCH_CHAPTERS = "fetch_chapters"
         private const val KEY_IGNORE_SKIP = "ignore_skip"
 
+        private const val KEY_RESTRICT_TO_NOVEL = "restrict_to_novel"
+
         fun setupTask(
             context: Context,
             prefInterval: Int? = null,
@@ -722,10 +740,12 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             fetchChapters: Boolean = true,
             fetchDetails: Boolean = false,
             ignoreSkipRecentlyUpdated: Boolean = false,
+            restrictToNovel: Boolean? = null,
         ): Boolean {
             val wm = context.workManager
-            if (wm.isRunning(TAG)) {
-                // Already running either as a scheduled or manual job
+            val manualPending = wm.getWorkInfosForUniqueWork(WORK_NAME_MANUAL).get().any { !it.state.isFinished }
+            if (wm.isRunning(TAG) || manualPending) {
+                // Already running either as a scheduled or manual job, or a manual request is still queued
                 return false
             }
 
@@ -734,6 +754,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 putBoolean(KEY_FETCH_DETAILS, fetchDetails)
                 putBoolean(KEY_FETCH_CHAPTERS, fetchChapters)
                 putBoolean(KEY_IGNORE_SKIP, ignoreSkipRecentlyUpdated)
+                if (restrictToNovel != null) putBoolean(KEY_RESTRICT_TO_NOVEL, restrictToNovel)
 
                 if (mangaIds != null) {
                     if (mangaIds.size <= 500) {
