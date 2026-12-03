@@ -33,15 +33,21 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Increase the scrolling speed of app bar subtitles.
 - Add scrolling to the next unread chapter in the displayed list, with an Appearance setting to place chapter-list scroll actions in the overflow menu; toolbar icons are the default.
 
-### Fixed
+### Improved
+- Bound synchronous find-and-replace work with shared, finite worker capacity; skip timed-out matchers and report rules skipped when capacity is exhausted.
+- Resume interrupted background translations only from checkpoints matching their source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds.
+- Retry transient TTS chapter-preparation failures after a cooldown without creating a second read-ahead owner.
+- Keep theme role colors current when reader styling changes, including links, feedback and TTS highlight alpha.
+- Keep download-index invalidation and disk writes ordered across rescans, and preserve the last usable index when a scan fails.
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
-- Avoid persisting text-chapter page indexes over saved scroll progress, and replay the submitted chapter-search query after initialization.
-- Clear pending TTS session state when a chapter load reaches a terminal error.
+
+### Fixed
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
-- Preserve migration filter drafts when canceling or resetting source-filter dialogs.
-- Restore novel backup memberships to same-name Novel categories before falling back to legacy All.
-- Reject empty category names without trimming authored whitespace.
+- Prevent text-chapter search progress from writing a paged-reader index, and replay submitted chapter-search queries after initialization.
+- Keep pending TTS session state from surviving a terminal chapter-load failure.
+- Preserve draft filter values when migration filter dialogs are canceled or reset, and reject empty category names without trimming authored whitespace.
+- Restore novel backup memberships to a same-name Novel category before falling back to legacy All, never to Manga.
 - Show the saved novel cover in individual new-chapter notifications.
 - Let users keep saved translations when manually marking chapters as read, independently of the setting that removes chapter downloads.
 - Display the default book cover drawable instead of the broken-image error icon when a novel cover is null, missing, or an LNReader/Nekori unavailable-cover placeholder, without extracting placeholder colors for cover-based themes.
@@ -90,11 +96,6 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Update video playback from Video.js 10 RC2 to stable 10.0.1.
 
 ### Improved
-- Resume interrupted background translations only from checkpoints matching source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds.
-- Bound synchronous find-and-replace work with shared, finite worker capacity; skip timed-out matchers and report rules skipped when capacity is exhausted.
-- Retry transient TTS chapter-preparation failures after a cooldown without creating a second read-ahead owner.
-- Keep download-index invalidation and disk writes ordered across rescans, and preserve the last usable index when a scan fails.
-- Keep theme role colors current when reader styling changes, including links, feedback and TTS highlight alpha.
 - Remember novel information translation checkboxes across novels and app restarts when Save is pressed; Cancel keeps the previous choices.
 - Dock the floating TTS control to either edge and remember its position per site.
 
