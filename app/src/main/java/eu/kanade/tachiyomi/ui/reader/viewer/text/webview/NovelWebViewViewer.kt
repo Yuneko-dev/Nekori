@@ -1806,8 +1806,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (chapterError != null) {
             contentJob?.cancel()
             appendJob?.cancel()
-            cancelTtsChapterPreparation()
-            ttsController.stop()
+            abortPendingTtsOnLoadFailure(forceStop = true)
             currentPage = null
             chapterQueue.clear()
             readerBridge.updateChapters(emptyList())
@@ -1850,6 +1849,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val loader = page.chapter.pageLoader
             if (loader == null) {
                 logcat(LogPriority.ERROR) { "NovelWebViewViewer: No page loader available" }
+                displayError(IllegalStateException("No page loader available"))
                 return@launch
             }
 
@@ -2734,10 +2734,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val formatted = ErrorFormatter.format(error)
         logcat(LogPriority.ERROR) { "NovelWebViewViewer: Chapter load failed\n${formatted.stackTrace}" }
         docState = DocState.ERROR
-        if (resumeTtsAfterRestore) {
-            resumeTtsAfterRestore = false
-            dispatchTtsState()
-        }
+        abortPendingTtsOnLoadFailure()
         protectedMediaPlaybackArmed = false
         protectedMediaPlaybackOrigin = null
 
@@ -2783,6 +2780,23 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         expectingBridgeDocumentStart = true
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
     }
+
+    /** A terminal load error must not leave autoplay, a pending start, or its session alive. */
+    private fun abortPendingTtsOnLoadFailure(forceStop: Boolean = false) {
+        val hasPendingTts = pendingTtsAutoStartOnLoad || resumeTtsAfterRestore ||
+            pendingTtsParagraphIndex != null || ttsController.pendingStartRequest != null ||
+            ttsController.isTtsAutoPlay || ttsController.isSpeaking() || ttsController.isStarting() ||
+            ttsController.isPaused()
+        if (!forceStop && !hasPendingTts) return
+
+        pendingTtsAutoStartOnLoad = false
+        resumeTtsAfterRestore = false
+        pendingTtsParagraphIndex = null
+        cancelTtsChapterPreparation()
+        ttsController.stop()
+        dispatchTtsState()
+    }
+
     override fun moveToPage(page: ReaderPage) {
     }
 

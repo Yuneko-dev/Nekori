@@ -173,7 +173,6 @@ class NovelWebViewTtsSessionTest {
         assertNull(handoff.take(10))
     }
 
-
     @Test
     fun `translation reload restores the displayed chapter queue without requesting a loading screen`() = runTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
@@ -213,6 +212,71 @@ class NovelWebViewTtsSessionTest {
         assertFalse(viewer.isTtsActive())
         every { controller.isPaused() } returns true
         assertTrue(viewer.isTtsActive())
+    }
+
+    @Test
+    fun `terminal load failure clears pending TTS session without changing real-load state`() = runTest {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val controller = mockk<TtsController>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer["currentTtsState"]() } answers { callOriginal() }
+        every { viewer["dispatchTtsState"]() } answers { callOriginal() }
+        every { viewer["abortPendingTtsOnLoadFailure"](any<Boolean>()) } answers { callOriginal() }
+        every { viewer["patchReaderState"](any<kotlinx.serialization.json.JsonObject>(), any<String>()) } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("ttsController", controller)
+        viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("pendingTtsAutoStartOnLoad", true)
+        viewer.setField("resumeTtsAfterRestore", true)
+        viewer.setField("pendingTtsParagraphIndex", 4)
+        viewer.setField("_ttsPlaybackState", MutableStateFlow(NovelWebViewViewer.TtsPlaybackState.PLAYING))
+        val docState = NovelWebViewViewer::class.java.getDeclaredField("docState").apply { isAccessible = true }
+        val loadingReal = docState.type.enumConstants!!.single { it.toString() == "LOADING_REAL" }
+        docState.set(viewer, loadingReal)
+
+        NovelWebViewViewer::class.java.getDeclaredMethod(
+            "abortPendingTtsOnLoadFailure",
+            Boolean::class.javaPrimitiveType,
+        )
+            .apply { isAccessible = true }
+            .invoke(viewer, false)
+
+        assertFalse(viewer.getField<Boolean>("pendingTtsAutoStartOnLoad"))
+        assertFalse(viewer.getField<Boolean>("resumeTtsAfterRestore"))
+        assertNull(viewer.getField<Int?>("pendingTtsParagraphIndex"))
+        assertEquals(loadingReal, docState.get(viewer), "Stopping pending TTS must not cancel reader setup")
+        assertEquals(
+            NovelWebViewViewer.TtsPlaybackState.STOPPED,
+            viewer.getField<MutableStateFlow<NovelWebViewViewer.TtsPlaybackState>>("_ttsPlaybackState").value,
+        )
+        verify(exactly = 1) { controller.stop() }
+        verify(exactly = 1) { activity.onNovelTtsStateChanged() }
+    }
+
+    @Test
+    fun `missing chapter loader is surfaced as a terminal load error`() = runTest {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.setChapters(any()) } answers { callOriginal() }
+        every { viewer.isInfiniteScrollEnabled() } returns false
+        every { viewer["showLoadingIndicator"](any<String>()) } returns Unit
+        every { viewer["displayError"](any<Throwable>()) } returns Unit
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val page = ReaderPage(0).apply { this.chapter = chapter }
+        chapter.state = ReaderChapter.State.Loaded(listOf(page))
+        val chapters = ViewerChapters(chapter, null, null)
+        viewer.setField("activity", activity)
+        viewer.setField("scope", backgroundScope)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
+        viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("ttsController", mockk<TtsController>(relaxed = true))
+        viewer.setField("readerBridge", mockk<NovelReaderBridge>(relaxed = true))
+
+        viewer.setChapters(chapters)
+        runCurrent()
+
+        verify(exactly = 1) { viewer["displayError"](any<Throwable>()) }
     }
 
     @Test
@@ -263,5 +327,8 @@ class NovelWebViewTtsSessionTest {
 
         verify(exactly = 1) { activity.runOnUiThread(any()) }
     }
+
+    private inline fun <reified T> NovelWebViewViewer.getField(name: String): T =
+        NovelWebViewViewer::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this) as T
 
 }
