@@ -312,6 +312,36 @@ class RegexReplacementsProcessorTest {
         }
     }
 
+    @Test
+    fun `status survives a throwing reporting hook and is an immutable invocation snapshot`() {
+        ReplacementContainmentTestFixture().use { fixture ->
+            val preferences = prefs(rulesJson(rule("foo", "bar"), rule("bar", "baz")))
+            val skipped = fixture.processor.applyWithStatus("foo", preferences) {
+                throw IllegalStateException("private callback text")
+            }
+            assertEquals("foo", skipped.text)
+            assertEquals(RegexReplacementsProcessor.SkipSummary(capacity = 2), skipped.skips)
+            fixture.finishWork()
+            val healthy = fixture.processor.applyWithStatus("foo", preferences)
+            assertEquals("baz", healthy.text)
+            assertEquals(RegexReplacementsProcessor.SkipSummary(), healthy.skips)
+            assertEquals(RegexReplacementsProcessor.SkipSummary(capacity = 2), skipped.skips)
+            assertTrue(skipped.skips.hasContainmentSkips)
+            assertTrue(!skipped.skips.toString().contains("private"))
+        }
+    }
+
+    @Test
+    fun `status reports quarantine after late completion without retaining rule text`() {
+        ReplacementContainmentTestFixture(quarantined = true).use { fixture ->
+            val result = fixture.processor.applyWithStatus("foo", prefs(rulesJson(rule("foo", "bar"))))
+            assertEquals("foo", result.text)
+            assertEquals(RegexReplacementsProcessor.SkipSummary(quarantined = 1), result.skips)
+            assertTrue(result.skips.hasContainmentSkips)
+            assertTrue(!result.skips.toString().contains("foo"))
+        }
+    }
+
     private fun await(condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         while (System.nanoTime() < deadline) {

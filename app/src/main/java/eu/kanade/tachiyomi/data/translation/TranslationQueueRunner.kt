@@ -20,6 +20,13 @@ internal class TranslationQueueRunner(
     private var job: Job? = null
     private var lastJob: Job? = null
 
+    /** Admission and retirement share a linearization point; accepted work cannot hide from cleanup. */
+    fun enqueue(admit: () -> Boolean): Boolean = synchronized(lock) {
+        if (!admit()) return false
+        start()
+        true
+    }
+
     fun start(): Unit = synchronized(lock) {
         if (job?.isActive == true || !hasWork()) return@synchronized
         val previous = lastJob
@@ -35,9 +42,11 @@ internal class TranslationQueueRunner(
                 synchronized(lock) {
                     if (job === coroutineContext[Job]) {
                         job = null
-                        onRunningChanged(false)
                         // Close the empty-queue/enqueue race without reviving an explicitly stopped run.
                         if (completed && isActive && hasWork()) start()
+                        // A first-false consumer owns the foreground worker. Do not release it
+                        // between owners; start() can also decline if work was removed meanwhile.
+                        if (job == null) onRunningChanged(false)
                     }
                 }
             }

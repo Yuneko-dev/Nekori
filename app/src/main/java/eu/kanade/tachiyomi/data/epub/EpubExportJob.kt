@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -413,6 +414,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                             "artifact-${completedArtifacts.size.toString().padStart(5, '0')}.epub",
                         )
                         val writtenChapters = mutableListOf<ChapterContent>()
+                        var replacementWarningChapters = 0
                         try {
                             tempFile.outputStream().use { output ->
                                 EpubWriter(deflateLevel).open(
@@ -447,14 +449,14 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                             }
                                         }
                                         if (outputChapter != null) {
-                                            session.append(
-                                                applyOriginalExportRules(
-                                                    outputChapter,
-                                                    writeOriginal,
-                                                    readerPreferences,
-                                                    target,
-                                                ),
+                                            val prepared = applyOriginalExportRules(
+                                                outputChapter,
+                                                writeOriginal,
+                                                readerPreferences,
+                                                target,
                                             )
+                                            session.append(prepared.chapter)
+                                            replacementWarningChapters += prepared.warningChapterCount
                                             writtenChapters += candidate
                                         }
                                     }
@@ -467,6 +469,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                             }
                             completedArtifacts += CompletedArtifact(
                                 file = tempFile,
+                                replacementWarningChapters = replacementWarningChapters,
                                 entryName = uniqueEntryName(
                                     buildExportFilename(
                                         mangaTitle = manga.title,
@@ -591,7 +594,11 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             )
 
             ensureActiveRun()
-            showCompleteNotification(successCount, skippedCount)
+            showCompleteNotification(
+                successCount,
+                skippedCount,
+                completedArtifacts.sumOf { it.replacementWarningChapters },
+            )
         } finally {
             // Cleanup
             tempDir.deleteRecursively()
@@ -693,6 +700,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     private data class CompletedArtifact(
         val file: File,
         val entryName: String,
+        val replacementWarningChapters: Int,
     )
 
     private data class LocalEpubReference(
@@ -1217,13 +1225,16 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         }
     }
 
-    private fun showCompleteNotification(success: Int, skipped: Int) {
+    private fun showCompleteNotification(success: Int, skipped: Int, replacementWarningChapters: Int) {
         notifyIfRunOwner {
             context.cancelNotification(Notifications.ID_EPUB_EXPORT_PROGRESS)
-            val message = if (skipped > 0) {
+            val completion = if (skipped > 0) {
                 context.stringResource(TDMR.strings.epub_export_job_complete_with_skipped, success, skipped)
             } else {
                 context.stringResource(TDMR.strings.epub_export_job_complete, success)
+            }
+            val message = completionMessage(completion, replacementWarningChapters) { count ->
+                context.stringResource(TDMR.strings.epub_export_job_replacement_warning, count)
             }
             context.notify(
                 Notifications.ID_EPUB_EXPORT_COMPLETE,
@@ -1231,6 +1242,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     setSmallIcon(android.R.drawable.ic_menu_save)
                     setContentTitle(context.stringResource(TDMR.strings.epub_export_job_complete_title))
                     setContentText(message)
+                    setStyle(NotificationCompat.BigTextStyle().bigText(message))
                     setAutoCancel(true)
                 }.build(),
             )
@@ -1317,20 +1329,41 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     }
 
     companion object {
+        internal data class ExportRulesResult(
+            val chapter: EpubWriter.Chapter,
+            val ruleSkips: RegexReplacementsProcessor.SkipSummary = RegexReplacementsProcessor.SkipSummary(),
+        ) {
+            // Count chapters, not skipped rules or novels. Invalid rules also keep their legacy
+            // fail-open behavior, but any skipped rule is disclosed for original exported content.
+            val warningChapterCount: Int get() = if (ruleSkips.hasSkips) 1 else 0
+        }
+
         internal suspend fun applyOriginalExportRules(
             chapter: EpubWriter.Chapter,
             writeOriginal: Boolean,
             preferences: ReaderPreferences,
             target: ReplacementTarget,
-        ): EpubWriter.Chapter = if (writeOriginal) {
-            chapter.copy(
-                content = runInterruptible(Dispatchers.IO) {
-                    RegexReplacementsProcessor.apply(chapter.content, preferences, target)
-                },
-            )
+            applyRules: (String, ReaderPreferences, ReplacementTarget?) -> RegexReplacementsProcessor.Applied =
+                { text, prefs, novel -> RegexReplacementsProcessor.applyWithStatus(text, prefs, novel) },
+        ): ExportRulesResult = if (writeOriginal) {
+            val applied = runInterruptible(Dispatchers.IO) {
+                applyRules(chapter.content, preferences, target)
+            }
+            ExportRulesResult(chapter.copy(content = applied.text), applied.skips)
         } else {
             // Reader translations may already include replacements; export cached text verbatim.
-            chapter
+            ExportRulesResult(chapter)
+        }
+
+        internal fun completionMessage(
+            completion: String,
+            replacementWarningChapters: Int,
+            warningText: (Int) -> String,
+        ): String = if (replacementWarningChapters > 0) {
+            // Put the warning first so the collapsed notification cannot look like a clean export.
+            "${warningText(replacementWarningChapters)}\n$completion"
+        } else {
+            completion
         }
 
         private const val TAG = "EpubExportJob"

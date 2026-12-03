@@ -14,6 +14,26 @@ object RegexReplacementsProcessor {
 
     enum class SkipReason { TIMED_OUT, QUARANTINED, CAPACITY, INVALID }
 
+    /** Per-invocation counts only: safe to retain or report without authored rule/content data. */
+    data class SkipSummary(
+        val timedOut: Int = 0,
+        val quarantined: Int = 0,
+        val capacity: Int = 0,
+        val invalid: Int = 0,
+    ) {
+        val hasContainmentSkips: Boolean get() = timedOut > 0 || quarantined > 0 || capacity > 0
+        val hasSkips: Boolean get() = hasContainmentSkips || invalid > 0
+
+        internal fun withSkipped(reason: SkipReason): SkipSummary = when (reason) {
+            SkipReason.TIMED_OUT -> copy(timedOut = timedOut + 1)
+            SkipReason.QUARANTINED -> copy(quarantined = quarantined + 1)
+            SkipReason.CAPACITY -> copy(capacity = capacity + 1)
+            SkipReason.INVALID -> copy(invalid = invalid + 1)
+        }
+    }
+
+    data class Applied(val text: String, val skips: SkipSummary)
+
     /**
      * Fail-open replacement processing, shared by the reader, pretranslation and original EPUB export.
      * [onSkipped] is a sanitized UI hook; no pattern, input, replacement or exception message is logged.
@@ -26,6 +46,13 @@ object RegexReplacementsProcessor {
         target: ReplacementTarget? = null,
         onSkipped: (SkipReason) -> Unit = {},
     ): String = processor.apply(content, preferences, target, onSkipped)
+
+    fun applyWithStatus(
+        content: String,
+        preferences: ReaderPreferences,
+        target: ReplacementTarget? = null,
+        onSkipped: (SkipReason) -> Unit = {},
+    ): Applied = processor.applyWithStatus(content, preferences, target, onSkipped)
 
     suspend fun applyCancellable(
         content: String,
@@ -91,6 +118,21 @@ object RegexReplacementsProcessor {
 
         private val cache = object : LinkedHashMap<CacheKey, List<CachedRule>>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, List<CachedRule>>) = size > 16
+        }
+
+        fun applyWithStatus(
+            content: String,
+            preferences: ReaderPreferences,
+            target: ReplacementTarget? = null,
+            onSkipped: (SkipReason) -> Unit = {},
+        ): Applied {
+            var skips = SkipSummary()
+            val text = apply(content, preferences, target) { reason ->
+                // Record before reporting: ordinary reporting-hook exceptions are intentionally swallowed.
+                skips = skips.withSkipped(reason)
+                onSkipped(reason)
+            }
+            return Applied(text, skips)
         }
 
         fun apply(

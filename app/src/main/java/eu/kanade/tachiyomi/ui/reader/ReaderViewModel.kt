@@ -1064,7 +1064,15 @@ class ReaderViewModel @JvmOverloads constructor(
             chapter.chapter.name,
             replacementTarget = manga?.let { ReplacementTarget(it.source, it.url) },
         )
-        translateContent(contentPipeline.preTranslateCancellable(raw, config).text, chapterId)
+        val prepared = contentPipeline.preTranslateCancellable(raw, config)
+        if (prepared.ruleSkips.hasContainmentSkips) {
+            // Optional preparation must not pay/cache a degraded result or fail the TTS handoff.
+            // No retry loop: a later normal request may try again, subject to the same containment.
+            logcat(LogPriority.WARN) { "Ahead translation deferred after replacement skips: ${prepared.ruleSkips}" }
+            return
+        }
+        // Invalid rules retain the legacy fail-open behavior; only containment skips defer this work.
+        translateContent(prepared.text, chapterId)
     }
 
     fun onViewerLoaded(viewer: Viewer?) {

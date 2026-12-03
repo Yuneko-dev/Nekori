@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.library.LibraryClearJob
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -1170,9 +1171,10 @@ class DuplicateDetectionViewModel(
         clearCovers: Boolean,
         clearDescriptions: Boolean,
         clearTags: Boolean,
-    ) {
+    ): Boolean {
         val selectedIdList = state.value.selection.toList()
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
+            var translationsDeleted = true
             // The selection is id-based and uncapped (see State.selectableGroupIds), so the rows are
             // materialized a chunk at a time: loading every selected manga at once is the same heap
             // spike the scan-side caps exist to avoid.
@@ -1202,10 +1204,17 @@ class DuplicateDetectionViewModel(
 
                 if (deleteTranslations) {
                     chunkManga.forEach { manga ->
-                        translatedChapterRepository.deleteAllForManga(
-                            sourceManager.getOrStub(manga.source).toString(),
-                            manga.title,
-                        )
+                        try {
+                            translatedChapterRepository.deleteAllForManga(
+                                sourceManager.getOrStub(manga.source).toString(),
+                                manga.title,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to delete translations for novel ${manga.id}" }
+                            translationsDeleted = false
+                        }
                     }
                 }
             }
@@ -1222,6 +1231,7 @@ class DuplicateDetectionViewModel(
 
             mutableState.update { it.copy(selection = emptySet()) }
             loadDuplicates()
+            translationsDeleted
         }
     }
 

@@ -138,6 +138,54 @@ class ThemeUtilsTest {
     }
 
     @Test
+    fun `reader error is readable across reader themes and app surfaces`() {
+        val backgrounds = listOf(0xFFFFFFFF, 0xFF121212, 0xFFF4ECD8, 0xFF000000, 0xFF292832, 0xFF777777, 0x80121212)
+        for (background in backgrounds.map { it.toInt() }) {
+            for (appSurface in listOf(0xFFFFFFFF.toInt(), 0xFF121212.toInt())) {
+                val effective = ThemeUtils.effectiveSystemBarBackground(background, appSurface)
+                val text = ThemeUtils.readableTextOn(effective)
+                // Match feedback-card.css's 5% tint, not the chapter surface behind the card.
+                val card = (255 shl 24) or listOf(16, 8, 0).fold(0) { value, shift ->
+                    val baseChannel = (effective ushr shift) and 255
+                    val tintChannel = (text ushr shift) and 255
+                    val channel = (baseChannel * 0.95f + tintChannel * 0.05f).toInt()
+                    value or (channel shl shift)
+                }
+                for (appError in listOf(0xFFFFB4AB.toInt(), 0xFFBA1A1A.toInt())) {
+                    val error = ThemeUtils.readerErrorColor(appError, background, text, appSurface)
+                    assertTrue(ThemeUtils.contrastRatio(error, card) >= 4.5)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `readable app error is preserved even with an authored low contrast text color`() {
+        val error = 0xFFBA1A1A.toInt()
+        assertEquals(
+            error,
+            ThemeUtils.readerErrorColor(error, 0xFFFFFFFF.toInt(), 0xFFEEEEEE.toInt(), 0xFFFFFFFF.toInt()),
+        )
+    }
+
+    @Test
+    fun `translucent reader feedback gets the same opaque surface used for contrast`() {
+        assertEquals(
+            0xFF818181.toInt(),
+            ThemeUtils.readerFeedbackBackground(0x80121212.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt()),
+        )
+        assertEquals(
+            0xFF000000.toInt(),
+            ThemeUtils.readerErrorColor(
+                0xFFBA1A1A.toInt(),
+                0x80121212.toInt(),
+                0xFF000000.toInt(),
+                0xFFFFFFFF.toInt(),
+            ),
+        )
+    }
+
+    @Test
     fun `system bar contrast uses custom background composited over app surface`() {
         assertEquals(
             0xFF888888.toInt(),

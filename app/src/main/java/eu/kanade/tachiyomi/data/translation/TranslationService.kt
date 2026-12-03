@@ -205,11 +205,15 @@ class TranslationService(
         // the download this service itself triggered completes)
         if (!forceRetranslate && chapter.id == currentTask?.chapterId) return false
 
-        // Atomic: only inserts if the key is absent (fix 4.1)
-        if (queueMap.putIfAbsent(chapter.id, task) != null) return false
-        publishQueueState()
-        start()
-        return true
+        return queueRunner.enqueue {
+            // Admit work and select its owner atomically with the previous owner's retirement.
+            if (queueMap.putIfAbsent(chapter.id, task) != null) {
+                false
+            } else {
+                publishQueueState()
+                true
+            }
+        }
     }
 
     /**
@@ -726,10 +730,13 @@ class TranslationService(
         // Which chunk this was belongs to the caller's error, which already names it.
         return when (result) {
             is TranslationResult.Error -> throw IllegalStateException(result.message)
-            is TranslationResult.Success -> result.translatedTexts.takeIf { it.size == texts.size }
-                ?: throw IllegalStateException(
-                    "Expected ${texts.size} translations, received ${result.translatedTexts.size}",
-                )
+            is TranslationResult.Success -> {
+                check(result.translatedTexts.size == texts.size) {
+                    "Expected ${texts.size} translations, received ${result.translatedTexts.size}"
+                }
+                check(result.translatedTexts.any { it.isNotBlank() }) { "Translation returned no usable text" }
+                result.translatedTexts
+            }
         }
     }
 

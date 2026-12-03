@@ -793,10 +793,12 @@ class MangaViewModel(
             if (shouldRemoveFromLibrary && !removeFromLibrary(state.manga)) return@launchNonCancellable
             if (deleteDownloads) deleteDownloads()
             if (deleteTranslations) {
-                translatedChapterRepository.deleteAllForManga(
-                    sourceManager.getOrStub(state.manga.source).toString(),
-                    state.manga.title,
-                )
+                deleteTranslationsAndRefresh(state.manga, state.chapters.map { it.chapter }) {
+                    translatedChapterRepository.deleteAllForManga(
+                        sourceManager.getOrStub(state.manga.source).toString(),
+                        state.manga.title,
+                    )
+                }
             }
 
             val clearOperations = buildList {
@@ -1007,9 +1009,16 @@ class MangaViewModel(
 
     private fun List<Chapter>.toChapterListItems(
         manga: Manga,
-        translatedChapterIds: Set<Long> = emptySet(),
+        translatedChapterIds: Set<Long>? = emptySet(),
     ): List<ChapterList.Item> {
         val isMangaLocal = manga.isLocal() || manga.isLocalNovel()
+        // A failed storage query must not clear previously known badges on an observer refresh.
+        val knownTranslations = translatedChapterIds ?: successState
+            ?.takeIf { it.manga.id == manga.id }
+            ?.chapters
+            ?.filter { it.hasTranslation }
+            ?.mapTo(HashSet()) { it.id }
+            .orEmpty()
         return map { chapter ->
             val activeDownload = if (isMangaLocal) {
                 null
@@ -1038,7 +1047,7 @@ class MangaViewModel(
                 downloadState = downloadState,
                 downloadProgress = activeDownload?.progress ?: 0,
                 selected = chapter.id in selectedChapterIds,
-                hasTranslation = chapter.id in translatedChapterIds,
+                hasTranslation = chapter.id in knownTranslations,
             )
         }
     }
@@ -1650,34 +1659,77 @@ class MangaViewModel(
         }
     }
 
-    private suspend fun translatedChapterIdsFor(manga: Manga, chapters: List<Chapter>): Set<Long> =
+    private suspend fun translatedChapterIdsFor(manga: Manga, chapters: List<Chapter>): Set<Long>? = try {
         translatedChapterRepository.filterTranslatedChapters(
             sourceName = sourceManager.getOrStub(manga.source).toString(),
             novelTitle = manga.title,
             targetLanguage = translationService.getLastTargetLanguage(),
             chapters = chapters.map { ChapterRef(it.id, it.name, it.url) },
         )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logcat(LogPriority.ERROR, e) { "Failed to read translation status" }
+        null
+    }
 
     fun deleteTranslations(chapters: List<Chapter>) {
         val manga = successState?.manga ?: return
         viewModelScope.launchNonCancellable {
-            val chapterIds = chapters.map { it.id }.toSet()
-            translatedChapterRepository.deleteAllForChapters(
-                sourceName = sourceManager.getOrStub(manga.source).toString(),
-                novelTitle = manga.title,
-                chapters = chapters.map { ChapterRef(it.id, it.name, it.url) },
-            )
-            // Update the UI to reflect that these chapters no longer have translations
+            deleteTranslationsAndRefresh(manga, chapters) {
+                translatedChapterRepository.deleteAllForChapters(
+                    sourceName = sourceManager.getOrStub(manga.source).toString(),
+                    novelTitle = manga.title,
+                    chapters = chapters.map { ChapterRef(it.id, it.name, it.url) },
+                )
+            }
+        }
+    }
+
+    private suspend fun deleteTranslationsAndRefresh(
+        manga: Manga,
+        chapters: List<Chapter>,
+        delete: suspend () -> Unit,
+    ) {
+        var failed = false
+        try {
+            delete()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to delete translations for novel ${manga.id}" }
+            failed = true
+        }
+
+        val remaining = translatedChapterIdsFor(manga, chapters)
+        if (remaining != null) {
+            val requested = chapters.associateBy { it.id }
             updateSuccessState { state ->
+                if (state.manga.id != manga.id || state.manga.title != manga.title ||
+                    state.manga.source != manga.source
+                ) {
+                    return@updateSuccessState state
+                }
                 state.copy(
                     chapters = state.chapters.map { item ->
-                        if (item.chapter.id in chapterIds) {
-                            item.copy(hasTranslation = false)
+                        val original = requested[item.id]
+                        if (original != null && original.name == item.chapter.name &&
+                            original.url == item.chapter.url
+                        ) {
+                            item.copy(hasTranslation = item.id in remaining)
                         } else {
                             item
                         }
                     },
                 )
+            }
+        } else {
+            // Reconciliation is unknown, not confirmed absence: keep the existing badges.
+            failed = true
+        }
+        if (failed) {
+            withUIContext {
+                snackbarHostState.showSnackbar(context.stringResource(MR.strings.cache_delete_error))
             }
         }
     }
@@ -1909,7 +1961,8 @@ class MangaViewModel(
                 return@launchIO
             }
 
-            val chaptersToTranslate = untranslatedChapters(manga, downloadedChapters, forceRetranslate)
+            val chaptersToTranslate =
+                untranslatedChapters(manga, downloadedChapters, forceRetranslate) ?: return@launchIO
             if (chaptersToTranslate.isEmpty()) {
                 val message = if (allQueued(downloadedChapters, forceRetranslate)) {
                     TDMR.strings.translation_nothing_queued
@@ -1936,7 +1989,7 @@ class MangaViewModel(
         viewModelScope.launchIO {
             if (!checkTranslationEnabled()) return@launchIO
 
-            val chaptersToTranslate = untranslatedChapters(manga, chapters, forceRetranslate)
+            val chaptersToTranslate = untranslatedChapters(manga, chapters, forceRetranslate) ?: return@launchIO
             if (chaptersToTranslate.isEmpty()) {
                 val message = if (allQueued(chapters, forceRetranslate)) {
                     TDMR.strings.translation_nothing_queued
@@ -1970,10 +2023,13 @@ class MangaViewModel(
         manga: Manga,
         chapters: List<Chapter>,
         forceRetranslate: Boolean,
-    ): List<Chapter> {
+    ): List<Chapter>? {
         val notQueued = chapters.filter { !translationService.isQueued(it.id, forceRetranslate) }
         if (forceRetranslate) return notQueued
-        val translatedIds = translatedChapterIdsFor(manga, notQueued)
+        val translatedIds = translatedChapterIdsFor(manga, notQueued) ?: run {
+            withUIContext { snackbarHostState.showSnackbar(context.stringResource(MR.strings.unknown_error)) }
+            return null
+        }
         return notQueued.filter { it.id !in translatedIds }
     }
 

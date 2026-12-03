@@ -151,7 +151,8 @@ class ChapterSearchScreen(
 
         fun updateOptions(options: ChapterSearchOptions) {
             mutableState.update { it.copy(options = options, regexError = null) }
-            state.value.submittedQuery?.let(::searchQuery)
+            // An option click deliberately submits the displayed text; only init/range replay a snapshot.
+            if (state.value.submittedQuery != null) search()
         }
 
         fun updateRange(from: String, to: String) {

@@ -264,6 +264,7 @@
     <string name="epub_export_job_complete_title">Đã hoàn tất xuất EPUB</string>
     <string name="epub_export_job_complete">Đã xuất %1$d tiểu thuyết</string>
     <string name="epub_export_job_complete_with_skipped">Đã xuất %1$d tiểu thuyết, bỏ qua %2$d</string>
+    <string name="epub_export_job_replacement_warning">Cảnh báo: quy tắc tìm và thay thế đã bị bỏ qua trong %1$d chương được xuất.</string>
     <string name="epub_export_job_failed_title">Xuất EPUB thất bại</string>
     <string name="epub_export_job_error_no_novels">Không tìm thấy tiểu thuyết để xuất</string>
     <string name="epub_export_job_error_no_files">Không thể xuất tiểu thuyết nào. Hãy kiểm tra chương có sẵn (đã tải, cục bộ hoặc đã dịch).</string>
@@ -314,7 +315,7 @@
     <string name="novel_pattern_empty">Mẫu trống</string>
     <string name="novel_invalid_regex">Regex không hợp lệ</string>
     <string name="novel_regex_test_timeout">Kiểm tra đã hết thời gian chờ. Tác vụ khớp có thể vẫn đang chạy nền.</string>
-    <string name="novel_regex_test_quarantined">Lần kiểm tra trước chưa kết thúc; mẫu này bị chặn trong phiên hiện tại.</string>
+    <string name="novel_regex_test_quarantined">Mẫu này hiện bị chặn do một lần khớp trước đó vượt quá thời gian chờ hoặc không còn được chờ kết quả.</string>
     <string name="novel_regex_test_capacity">Không còn dung lượng kiểm tra an toàn; quy tắc này chưa được chạy.</string>
     <string name="novel_regex_rule_skipped_timeout">Đã bỏ qua quy tắc tìm và thay thế vì quá thời gian chờ. Tác vụ khớp có thể vẫn đang chạy nền.</string>
     <string name="novel_regex_rule_skipped_quarantined">Đã bỏ qua quy tắc tìm và thay thế vì một tác vụ khớp trước đó có thể vẫn đang chạy.</string>

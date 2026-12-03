@@ -96,6 +96,19 @@ object ThemeUtils {
     internal fun readableAccentColor(accent: Int, background: Int, text: Int): Int =
         if (contrastRatio(accent, background) >= MIN_READABLE_CONTRAST) accent else text
 
+    internal fun readerFeedbackBackground(background: Int, text: Int, appSurface: Int): Int {
+        val effectiveBackground = compositeOnOpaque(background, appSurface)
+        return blendArgb(effectiveBackground, compositeOnOpaque(text, effectiveBackground), 0.05f)
+    }
+
+    internal fun readerErrorColor(appError: Int, background: Int, text: Int, appSurface: Int): Int {
+        // Check the feedback-owned opaque card, including translucent custom-reader colors;
+        // never rewrite authored text or Material's paired error/container roles.
+        val card = readerFeedbackBackground(background, text, appSurface)
+        val candidates = listOf(appError, 0xFFBA1A1A.toInt(), 0xFFFFB4AB.toInt(), Color.BLACK, Color.WHITE)
+        return candidates.first { contrastRatio(it, card) >= 4.5 }
+    }
+
     fun getLinkColor(context: Context, background: Int, text: Int): Int {
         val effectiveBackground = if (background ushr 24 == 0xFF) {
             background
@@ -162,9 +175,6 @@ object ThemeUtils {
     fun getThemeTokens(context: Context, preferences: ReaderPreferences, theme: String): ThemeTokens {
         val (readerBgColor, readerTextColor) = getThemeColors(context, preferences, theme)
 
-        val readerBgHex = colorToHex(readerBgColor)
-        val readerTextHex = colorToHex(readerTextColor)
-
         val typedValue = android.util.TypedValue()
         val appTheme = context.theme
 
@@ -224,6 +234,14 @@ object ThemeUtils {
             )
         val mdSysColorError =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorError, 0xFFB3261E)
+        val appSurface = if (readerBgColor ushr 24 == 0xFF) readerBgColor else appColors(context).first
+        val readerFeedbackBackground = readerFeedbackBackground(readerBgColor, readerTextColor, appSurface)
+        val readerErrorColor = readerErrorColor(
+            mdSysColorError,
+            readerBgColor,
+            readerTextColor,
+            appSurface,
+        )
         val mdSysColorOnError =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnError, 0xFFFFFFFF)
         val mdSysColorErrorContainer =
@@ -311,6 +329,8 @@ object ThemeUtils {
                 --md-sys-color-outline: ${colorToCss(mdSysColorOutline)};
                 --tsundoku-reader-background: ${colorToCss(readerBgColor)};
                 --tsundoku-reader-text: ${colorToCss(readerTextColor)};
+                --reader-error-color: ${colorToCss(readerErrorColor)};
+                --reader-feedback-background-color: ${colorToCss(readerFeedbackBackground)};
             }
         """.trimIndent()
 
@@ -340,7 +360,9 @@ object ThemeUtils {
                 "mdSysColorOnSurfaceVariant": "${colorToCss(mdSysColorOnSurfaceVariant)}",
                 "mdSysColorOutline": "${colorToCss(mdSysColorOutline)}",
                 "tsundokuReaderBackground": "${colorToCss(readerBgColor)}",
-                "tsundokuReaderText": "${colorToCss(readerTextColor)}"
+                "tsundokuReaderText": "${colorToCss(readerTextColor)}",
+                "readerErrorColor": "${colorToCss(readerErrorColor)}",
+                "readerFeedbackBackgroundColor": "${colorToCss(readerFeedbackBackground)}"
             }
         """.trimIndent()
 

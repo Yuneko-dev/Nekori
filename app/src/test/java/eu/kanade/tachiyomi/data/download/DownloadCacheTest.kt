@@ -11,14 +11,21 @@ import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -33,6 +40,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
@@ -41,9 +50,11 @@ import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DownloadCacheTest {
 
@@ -294,6 +305,381 @@ class DownloadCacheTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["source-null", "source-throw", "novel-null", "novel-throw"])
+    fun `child listing failure is contained and keeps the persisted snapshot`(
+        failure: String,
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one", "two")
+        val uncaught = mutableListOf<Throwable>()
+        val scope = cacheScope(uncaught)
+        val cache = fixture.cache(scope) { testScheduler.currentTime }
+        try {
+            assertTrue(cache.awaitReady())
+            persistDebouncedIndex()
+            fixture.addChapters("three")
+            fixture.listingFailure = failure
+
+            cache.invalidateCache()
+            runCurrent()
+            assertFalse(cache.awaitReady())
+            runCurrent()
+            assertTrue(uncaught.isEmpty(), "Recoverable child failure escaped: $uncaught")
+            assertTrue(scope.isActive)
+            assertEquals(2, cache.getDownloadCount(fixture.manga))
+            persistDebouncedIndex()
+            assertTrue(fixture.indexFile.exists())
+            assertTrue(fixture.invalidationMarker.exists())
+            val retained = fixture.readIndex()
+            assertEquals(false, retained.scanComplete)
+            assertEquals(setOf("one", "two"), retained.sourceDirs.values.single().mangaDirs.values.single().chapterDirs)
+
+            // Explicit readiness retries immediately, without waiting out automatic admission.
+            fixture.listingFailure = null
+            assertTrue(cache.awaitReady())
+            assertEquals(3, cache.getDownloadCount(fixture.manga))
+            persistDebouncedIndex()
+            assertEquals(true, fixture.readIndex().scanComplete)
+            assertFalse(fixture.invalidationMarker.exists())
+            assertTrue(uncaught.isEmpty(), "Retry escaped: $uncaught")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `observer feedback admits one automatic retry per failure cooldown`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        fixture.failScan = true
+        val uncaught = mutableListOf<Throwable>()
+        val scope = cacheScope(uncaught)
+        val cache = fixture.cache(scope) { testScheduler.currentTime }
+        val observer = scope.launch {
+            // The cap keeps this regression bounded even if the feedback loop is reintroduced.
+            // Do not await all 12 events: a healthy implementation deliberately emits fewer.
+            cache.changes.take(12).collect { cache.getDownloadCounts(listOf(fixture.manga)) }
+        }
+        try {
+            runCurrent()
+            assertTrue(observer.isActive)
+            assertEquals(2, fixture.rootQueries) // Construction and one failed attempt, not two scans.
+            fixture.verifyFullScans(1)
+
+            repeat(4) {
+                cache.getDownloadCount(fixture.manga)
+                cache.getTotalDownloadCount()
+                cache.getDownloadCounts(emptyList())
+                cache.isChapterDownloaded("one", null, "/one", fixture.manga.title, fixture.manga.source, false)
+            }
+            runCurrent()
+            assertEquals(2, fixture.rootQueries)
+            advanceTimeBy(DOWNLOAD_CACHE_FAILURE_RETRY_MILLIS - 1)
+            cache.getTotalDownloadCount()
+            runCurrent()
+            assertEquals(2, fixture.rootQueries)
+
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, fixture.rootQueries, "A cooldown is admission, not a polling timer")
+            cache.getTotalDownloadCount()
+            runCurrent()
+            assertEquals(3, fixture.rootQueries)
+            fixture.verifyFullScans(2)
+            assertTrue(observer.isActive)
+            assertFalse(fixture.indexFile.exists())
+
+            fixture.failScan = false
+            assertTrue(cache.awaitReady())
+            runCurrent()
+            assertEquals(1, cache.getDownloadCount(fixture.manga))
+            assertEquals(4, fixture.rootQueries)
+            fixture.verifyFullScans(3)
+            persistDebouncedIndex()
+            assertEquals(true, fixture.readIndex().scanComplete)
+            assertTrue(uncaught.isEmpty(), "Observer retry escaped: $uncaught")
+        } finally {
+            observer.cancelAndJoin()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `unavailable source snapshot is throttled without becoming fresh`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        fixture.sourcesAvailable = false
+        val uncaught = mutableListOf<Throwable>()
+        val scope = cacheScope(uncaught)
+        val cache = fixture.cache(scope) { testScheduler.currentTime }
+        val observer = scope.launch {
+            cache.changes.take(12).collect { cache.getDownloadCounts(emptyList()) }
+        }
+        try {
+            runCurrent()
+            assertTrue(observer.isActive)
+            fixture.verifyFullScans(1)
+            assertEquals(1, fixture.rootQueries) // Only construction; there was no source map to scan.
+            assertEquals(0, fixture.rootListings)
+            assertFalse(fixture.indexFile.exists())
+
+            // Even an explicit unsuccessful attempt is not success/freshness and does not loop.
+            assertFalse(cache.awaitReady())
+            runCurrent()
+            fixture.verifyFullScans(2)
+            assertTrue(observer.isActive)
+            fixture.sourcesAvailable = true
+            assertTrue(cache.awaitReady())
+            runCurrent()
+            fixture.verifyFullScans(3)
+            assertEquals(1, fixture.rootListings)
+            assertEquals(1, cache.getDownloadCount(fixture.manga))
+            persistDebouncedIndex()
+            assertEquals(true, fixture.readIndex().scanComplete)
+            assertTrue(uncaught.isEmpty(), "Unavailable sources escaped: $uncaught")
+        } finally {
+            observer.cancelAndJoin()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `explicit retries bypass cooldown and coalesce with an active scan`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one", "two")
+        fixture.failScan = true
+        val cache = fixture.cache(backgroundScope) { testScheduler.currentTime }
+        cache.getTotalDownloadCount()
+        runCurrent()
+        fixture.verifyFullScans(1)
+        fixture.failScan = false
+        val barrier = fixture.blockFullScan()
+        val readiness = List(8) { async { cache.awaitReady() } }
+        val counts = async(Dispatchers.IO) {
+            barrier.entered.await()
+            try {
+                assertTrue(readiness.none { it.isCompleted })
+                repeat(8) { cache.getDownloadCounts(listOf(fixture.manga)) }
+            } finally {
+                barrier.release()
+            }
+        }
+        try {
+            runCurrent()
+            assertTrue(barrier.entered.isCompleted)
+            counts.await()
+            readiness.forEach { assertTrue(it.await()) }
+            fixture.verifyFullScans(2)
+            assertEquals(3, fixture.rootQueries)
+            assertEquals(1, fixture.rootListings)
+            assertEquals(2, cache.getDownloadCount(fixture.manga))
+        } finally {
+            barrier.release()
+            counts.cancel()
+            readiness.forEach { it.cancel() }
+        }
+    }
+
+    @Test
+    fun `invalidation retries immediately after a failed automatic scan`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        val cache = fixture.cache(backgroundScope) { testScheduler.currentTime }
+        assertTrue(cache.awaitReady())
+        fixture.failScan = true
+        cache.invalidateCache()
+        runCurrent()
+        fixture.verifyFullScans(2)
+
+        fixture.failScan = false
+        fixture.addChapters("two")
+        cache.invalidateCache()
+        runCurrent()
+        // Verify automatic work before awaitReady could hide a failed admission reset.
+        fixture.verifyFullScans(3)
+        assertEquals(2, cache.getDownloadCount(fixture.manga))
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        assertEquals(true, fixture.readIndex().scanComplete)
+        assertFalse(fixture.invalidationMarker.exists())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["source-cancel", "novel-cancel"])
+    fun `cancelled scan neither publishes nor delays the next automatic attempt`(
+        failure: String,
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        val cache = fixture.cache(backgroundScope) { testScheduler.currentTime }
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        fixture.addChapters("two")
+        fixture.listingFailure = failure
+        cache.invalidateCache()
+        runCurrent()
+        fixture.verifyFullScans(2)
+        assertTrue(fixture.invalidationMarker.exists())
+        persistDebouncedIndex()
+        assertEquals(false, fixture.readIndex().scanComplete)
+        assertEquals(1, fixture.readIndex().sourceDirs.values.single().mangaDirs.values.single().chapterDirs.size)
+
+        fixture.listingFailure = null
+        cache.getDownloadCounts(listOf(fixture.manga))
+        runCurrent()
+        fixture.verifyFullScans(3)
+        assertEquals(2, cache.getDownloadCount(fixture.manga))
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        assertFalse(fixture.invalidationMarker.exists())
+    }
+
+    @Test
+    fun `cancelled old generation error cannot throttle its replacement`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        val uncaught = mutableListOf<Throwable>()
+        val scope = cacheScope(uncaught)
+        val cache = fixture.cache(scope) { testScheduler.currentTime }
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        fixture.addChapters("two")
+        val barrier = fixture.blockNovelScanAndFailOnce()
+        cache.invalidateCache()
+        val oldReadiness = async { cache.awaitReady() }
+        val invalidation = async(Dispatchers.IO) {
+            barrier.entered.await()
+            try {
+                cache.invalidateCache()
+            } finally {
+                // Simulate a blocking provider returning IOException after it was cancelled.
+                barrier.release()
+            }
+        }
+        try {
+            runCurrent()
+            assertTrue(barrier.entered.isCompleted)
+            invalidation.await()
+            assertFalse(oldReadiness.await())
+            runCurrent()
+            fixture.verifyFullScans(3)
+            assertEquals(2, cache.getDownloadCount(fixture.manga))
+            assertTrue(cache.awaitReady())
+            persistDebouncedIndex()
+            assertEquals(true, fixture.readIndex().scanComplete)
+            assertFalse(fixture.invalidationMarker.exists())
+            assertTrue(uncaught.isEmpty(), "Superseded scan escaped: $uncaught")
+        } finally {
+            barrier.release()
+            invalidation.cancel()
+            oldReadiness.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `new novel in a complete source persists without another full scan`(@TempDir tempDir: File) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one")
+        val cache = fixture.cache(backgroundScope)
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        val (novel, directory) = fixture.createNovel("New novel", "first")
+        val observer = backgroundScope.launch {
+            cache.changes.take(12).collect { cache.getDownloadCounts(listOf(fixture.manga, novel)) }
+        }
+        try {
+            runCurrent()
+            cache.addChapter("first", directory, novel)
+            runCurrent()
+            assertTrue(cache.awaitReady())
+            assertEquals(1, cache.getDownloadCount(novel))
+            assertEquals(1, fixture.rootListings)
+            fixture.verifyFullScans(1)
+            persistDebouncedIndex()
+            val stored = fixture.readIndex()
+            assertEquals(true, stored.scanComplete)
+            assertEquals(setOf("first"), stored.sourceDirs.values.single().mangaDirs.getValue(novel.title).chapterDirs)
+
+            // Prove the new complete snapshot is reused, rather than hiding a second walk behind
+            // the same final count. External changes still wait for normal expiry/invalidation.
+            val physicalChapter = File(File(fixture.sourceDirectory, novel.title), "first")
+            assertTrue(physicalChapter.delete())
+            assertFalse(physicalChapter.exists())
+            val reopened = fixture.cache(backgroundScope)
+            assertTrue(reopened.awaitReady())
+            assertEquals(1, reopened.getDownloadCount(novel))
+            assertEquals(1, fixture.rootListings)
+            fixture.verifyFullScans(1)
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `novel addition never promotes an unscanned or legacy snapshot`(
+        legacy: Boolean,
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        fixture.addChapters("one", "two")
+        if (legacy) fixture.writeLegacyPartialIndex("one")
+        val cache = fixture.cache(backgroundScope)
+        val (novel, directory) = fixture.createNovel("New novel", "first")
+
+        // No getter/full scan has run: this is only app mutation plus disk initialization.
+        cache.addChapter("first", directory, novel)
+        persistDebouncedIndex()
+        fixture.verifyFullScans(0)
+        assertEquals(0, fixture.rootListings)
+        assertEquals(false, fixture.readIndex().scanComplete)
+
+        val reopened = fixture.cache(backgroundScope)
+        assertTrue(reopened.awaitReady())
+        assertEquals(2, reopened.getDownloadCount(fixture.manga))
+        assertEquals(1, reopened.getDownloadCount(novel))
+        fixture.verifyFullScans(1)
+        persistDebouncedIndex()
+        assertEquals(true, fixture.readIndex().scanComplete)
+
+        val complete = fixture.cache(backgroundScope)
+        assertTrue(complete.awaitReady())
+        fixture.verifyFullScans(1)
+        assertEquals(1, fixture.rootListings)
+    }
+
+    @Test
+    fun `adding a missing source keeps its partial index incomplete until reconciliation`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        assertTrue(fixture.sourceDirectory.deleteRecursively())
+        val cache = fixture.cache(backgroundScope)
+        assertTrue(cache.awaitReady())
+        persistDebouncedIndex()
+        assertTrue(fixture.readIndex().sourceDirs.isEmpty())
+
+        fixture.addChapters("one", "two")
+        cache.addChapter("two", fixture.mangaUniFile, fixture.manga)
+        persistDebouncedIndex()
+        fixture.verifyFullScans(1)
+        val partial = fixture.readIndex()
+        assertEquals(false, partial.scanComplete)
+        assertEquals(setOf("two"), partial.sourceDirs.values.single().mangaDirs.values.single().chapterDirs)
+
+        val reopened = fixture.cache(backgroundScope)
+        assertTrue(reopened.awaitReady())
+        assertEquals(2, reopened.getDownloadCount(fixture.manga))
+        fixture.verifyFullScans(2)
+        assertEquals(2, fixture.rootListings)
+        persistDebouncedIndex()
+        assertEquals(true, fixture.readIndex().scanComplete)
+    }
+
     /**
      * Guards the cold-start fix without forbidding later source-list observation: initialization
      * alone must not schedule a disk scan or re-index the persisted tree.
@@ -325,12 +711,22 @@ class DownloadCacheTest {
         runCurrent()
     }
 
+    private fun TestScope.cacheScope(uncaught: MutableList<Throwable>): CoroutineScope = CoroutineScope(
+        SupervisorJob() + StandardTestDispatcher(testScheduler) +
+            CoroutineExceptionHandler { _, error -> uncaught += error },
+    )
+
     private class CacheFixture(tempDir: File) {
         private val cacheDirectory = File(tempDir, "cache").apply { mkdirs() }
         val downloadsDirectory = File(tempDir, "downloads").apply { mkdirs() }
         val sourceDirectory = File(downloadsDirectory, SOURCE_NAME).apply { mkdirs() }
         val mangaDirectory = File(sourceDirectory, MANGA_NAME).apply { mkdirs() }
-        val mangaUniFile = requireNotNull(UniFile.fromFile(mangaDirectory))
+        private val rawMangaDirectory = requireNotNull(UniFile.fromFile(mangaDirectory))
+        val mangaUniFile = spyk(rawMangaDirectory)
+        private val rawSourceDirectory = requireNotNull(UniFile.fromFile(sourceDirectory))
+        private val sourceUniFile = spyk(rawSourceDirectory)
+        private val rawDownloadsDirectory = requireNotNull(UniFile.fromFile(downloadsDirectory))
+        private val downloadsUniFile = spyk(rawDownloadsDirectory)
         val manga = Manga.create().copy(source = SOURCE_ID, title = MANGA_NAME, isNovel = true)
 
         val indexFile = File(cacheDirectory, INDEX_FILE_NAME)
@@ -339,27 +735,63 @@ class DownloadCacheTest {
         @Volatile
         var failScan = false
 
+        @Volatile
+        var listingFailure: String? = null
+
+        var sourcesAvailable = true
+        var rootQueries = 0
+            private set
+        var rootListings = 0
+            private set
+
         private val source = mockk<CatalogueSource>(relaxed = true) {
             every { id } returns SOURCE_ID
         }
         private val sourceManager = mockk<SourceManager> {
             every { isInitialized } returns MutableStateFlow(true)
-            every { getAll() } returns listOf(source)
+            every { getAll() } answers { if (sourcesAvailable) listOf(source) else emptyList() }
             every { getStubSources() } returns emptyList()
             every { get(SOURCE_ID) } returns source
         }
         private val provider = mockk<DownloadProvider>(relaxed = true) {
             every { getSourceDirName(source) } returns SOURCE_NAME
-            every { getMangaDirName(MANGA_NAME) } returns MANGA_NAME
+            every { getMangaDirName(any()) } answers { firstArg() }
+            every { getValidChapterDirNames(any(), any(), any()) } answers { listOf(firstArg<String>()) }
+            every { findSourceDir(source) } returns sourceUniFile
         }
         private val storageManager = mockk<StorageManager>(relaxed = true) {
             every { changes } returns MutableSharedFlow()
             every { getDownloadsDirectory() } answers {
-                if (failScan) null else UniFile.fromFile(downloadsDirectory)
+                rootQueries++
+                if (failScan) null else downloadsUniFile
             }
         }
         private val context = mockk<Context> {
             every { cacheDir } returns cacheDirectory
+        }
+
+        init {
+            every { downloadsUniFile.listFiles() } answers { listSources() }
+            every { sourceUniFile.listFiles() } answers {
+                listDirectory("source", rawSourceDirectory)
+                    ?.map { if (it.name == MANGA_NAME) mangaUniFile else it }
+                    ?.toTypedArray()
+            }
+            every { mangaUniFile.listFiles() } answers { listDirectory("novel", rawMangaDirectory) }
+        }
+
+        private fun listSources(): Array<UniFile>? {
+            rootListings++
+            return rawDownloadsDirectory.listFiles()
+                ?.map { if (it.name == SOURCE_NAME) sourceUniFile else it }
+                ?.toTypedArray()
+        }
+
+        private fun listDirectory(level: String, directory: UniFile): Array<UniFile>? = when (listingFailure) {
+            "$level-null" -> null
+            "$level-throw" -> throw IOException("Download listing failed")
+            "$level-cancel" -> throw CancellationException("Download listing cancelled")
+            else -> directory.listFiles()
         }
 
         fun addChapters(vararg names: String) {
@@ -368,15 +800,23 @@ class DownloadCacheTest {
 
         fun blockFullScan(): ScanBarrier {
             val barrier = ScanBarrier()
-            val directory = requireNotNull(UniFile.fromFile(downloadsDirectory))
-            val blockedDirectory = spyk(directory)
-            every { blockedDirectory.listFiles() } answers {
-                val files = directory.listFiles()
+            every { downloadsUniFile.listFiles() } answers {
+                val files = listSources()
                 barrier.pause()
                 files
             }
-            every { storageManager.getDownloadsDirectory() } answers {
-                if (failScan) null else blockedDirectory
+            return barrier
+        }
+
+        fun blockNovelScanAndFailOnce(): ScanBarrier {
+            val barrier = ScanBarrier()
+            val firstAttempt = AtomicBoolean(true)
+            every { mangaUniFile.listFiles() } answers {
+                if (firstAttempt.getAndSet(false)) {
+                    barrier.pause()
+                    throw IOException("Cancelled provider returned a listing error")
+                }
+                rawMangaDirectory.listFiles()
             }
             return barrier
         }
@@ -385,13 +825,22 @@ class DownloadCacheTest {
             verify(exactly = expected) { sourceManager.getAll() }
         }
 
-        fun cache(scope: CoroutineScope) = DownloadCache(
+        fun cache(scope: CoroutineScope, monotonicTimeMillis: () -> Long = { 0L }) = DownloadCache(
             context = context,
             provider = provider,
             sourceManager = sourceManager,
             storageManager = storageManager,
             scope = scope,
+            monotonicTimeMillis = monotonicTimeMillis,
         )
+
+        fun createNovel(title: String, vararg chapters: String): Pair<Manga, UniFile> {
+            val directory = File(sourceDirectory, title).apply { mkdirs() }
+            chapters.forEach { File(directory, it).mkdirs() }
+            return manga.copy(id = 2L, title = title) to requireNotNull(UniFile.fromFile(directory))
+        }
+
+        fun readIndex(): RootDirectory = ProtoBuf.decodeFromByteArray(RootDirectory.serializer(), indexFile.readBytes())
 
         fun writeLegacyPartialIndex(chapter: String) {
             val legacy = RootDirectory(

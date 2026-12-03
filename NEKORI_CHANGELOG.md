@@ -22,7 +22,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Added
 - Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
-- Save optional search text with browse filter presets, restoring it consistently from the preset dialog and quick chips.
+- Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips.
 - Allow selecting duplicate entries and updating their categories directly from the possible-duplicates dialog.
 - Add an optional classic TTS notification with paragraph progress, leaving media controls available to music players.
 - Add an optional Find and Replace pass on translated chapter text, controlled from the reader and Translation settings [#15](https://github.com/Yuneko-dev/Nekori/issues/15).
@@ -34,17 +34,19 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add scrolling to the next unread chapter in the displayed list, with an Appearance setting to place chapter-list scroll actions in the overflow menu; toolbar icons are the default.
 
 ### Improved
-- Bound synchronous find-and-replace work with shared, finite worker capacity; skip timed-out matchers and report rules skipped when capacity is exhausted.
-- Resume interrupted background translations only from checkpoints matching their source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds.
-- Retry transient TTS chapter-preparation failures after a cooldown without creating a second read-ahead owner.
-- Keep theme role colors current when reader styling changes, including links, feedback and TTS highlight alpha.
-- Keep download-index invalidation and disk writes ordered across rescans, and preserve the last usable index when a scan fails.
+- Bound synchronous find-and-replace work with shared, finite worker capacity; report skipped rules, defer optional translation when containment skips rules, and disclose affected chapters in original EPUB export notifications.
+- Resume interrupted background translations only from checkpoints matching their source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds. Keep queued work active across handoffs, count only confirmed translation temporary-file deletions, surface cleanup failures, and preserve known translation status when storage reports a read failure.
+- Retry transient TTS chapter-preparation failures after a cooldown without creating a second read-ahead owner; optional translation failures keep the prepared page ready instead of retrying preparation.
+- Keep reader role and feedback error colors current across theme changes, preserve authored CSS, and retain TTS highlight alpha.
+- Keep download-index invalidation and disk writes ordered, retain the last usable index when enumeration reports a failure, bound automatic scan retries, and add downloaded novels without unnecessary full-tree rescans.
+- Keep submitted Library searches paired with their own metadata and chapter matches, avoid waiting for chapter-name results on explicit non-chapter searches, and avoid repeated category rows from duplicate memberships.
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
 ### Fixed
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
-- Prevent text-chapter search progress from writing a paged-reader index, and replay submitted chapter-search queries after initialization.
+- Preserve saved reading percentages when opening text chapters from search, replay submitted chapter searches after initialization, and use the displayed search text when changing search options.
+- Reject wholly blank translation chunks instead of saving empty text as a completed translation.
 - Keep pending TTS session state from surviving a terminal chapter-load failure.
 - Preserve draft filter values when migration filter dialogs are canceled or reset, and reject empty category names without trimming authored whitespace.
 - Restore novel backup memberships to a same-name Novel category before falling back to legacy All, never to Manga.

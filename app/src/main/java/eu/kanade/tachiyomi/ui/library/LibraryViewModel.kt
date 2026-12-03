@@ -62,7 +62,6 @@ import tachiyomi.core.common.preference.toCommonCheckboxState
 import tachiyomi.core.common.util.lang.compareToWithCollator
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
@@ -187,97 +186,21 @@ class LibraryViewModel(
             // Subscribe to categories filtered by content type based on library type
             val categoriesFlow = categoriesForType()
 
-            // Flow that emits manga IDs with matching chapter names when search is active
             // No debounce needed since search is committed on Enter key press
-            val searchQueryFlow = state.map { it.searchQuery }.distinctUntilChanged()
-
-            val chapterMatchIdsFlow = combine(
-                searchQueryFlow,
+            val searchPreferencesFlow = combine(
                 libraryPreferences.searchChapterNames.changes(),
-            ) { query, searchChapters ->
-                if (query.isNullOrEmpty() || !searchChapters) {
-                    emptySet()
-                } else {
-                    // For "chapter:" prefix, extract the actual query
-                    val actualQuery = if (query.startsWith("chapter:", true)) {
-                        query.substringAfter("chapter:").trim()
-                    } else {
-                        query
-                    }
-                    if (actualQuery.isNotEmpty()) {
-                        withIOContext { searchChapterNames.await(actualQuery).toSet() }
-                    } else {
-                        emptySet()
-                    }
-                }
-            }
-
-            // Author/artist/description aren't loaded into the in-memory library list (they'd add
-            // strings per favorite on a 200k library), so resolve those matches by streaming the
-            // DB cursor. Author and artist are always searchable; description stays gated behind
-            // the content pref in default search.
-            val metadataMatchIdsFlow = combine(
-                searchQueryFlow,
                 libraryPreferences.searchChapterContent.changes(),
                 libraryPreferences.useRegexSearch.changes(),
                 libraryPreferences.searchAlternativeTitles.changes(),
-            ) { query, searchContent, useRegex, searchAltTitles ->
-                if (query.isNullOrEmpty()) {
-                    MetadataMatchIds()
-                } else {
-                    val parsed = LibrarySearchSpec.parse(query, useRegex, searchByUrl = false)
-                    suspend fun ids(
-                        author: Boolean = false,
-                        artist: Boolean = false,
-                        description: Boolean = false,
-                        altTitle: Boolean = false,
-                    ): MetadataMatchIds {
-                        val matches = withIOContext {
-                            searchMangaMetadata.await(
-                                term = parsed.term,
-                                regex = parsed.termRegex,
-                                searchAuthor = author,
-                                searchArtist = artist,
-                                searchDescription = description,
-                                searchAltTitle = altTitle,
-                            )
-                        }
-                        return MetadataMatchIds(
-                            author = matches.author,
-                            artist = matches.artist,
-                            description = matches.description,
-                            altTitle = matches.altTitle,
-                        )
-                    }
-                    when (parsed.field) {
-                        LibrarySearchSpec.Field.AUTHOR -> ids(author = true)
-                        LibrarySearchSpec.Field.ARTIST -> ids(artist = true)
-                        // Explicit desc:/description: prefix is an unambiguous request, so it runs
-                        // regardless of the content checkbox. The checkbox only gates description in
-                        // default (non-prefixed) search, where it adds an expensive full-text scan.
-                        LibrarySearchSpec.Field.DESCRIPTION -> ids(description = true)
-                        LibrarySearchSpec.Field.DEFAULT ->
-                            ids(author = true, artist = true, description = searchContent, altTitle = searchAltTitles)
-                        else -> MetadataMatchIds()
-                    }
-                }
-            }
-
-            val searchWithChapterMatchesFlow = combine(
-                searchQueryFlow,
-                chapterMatchIdsFlow,
-                metadataMatchIdsFlow,
                 libraryPreferences.searchByUrl.changes(),
-                combine(
-                    libraryPreferences.useRegexSearch.changes(),
-                    libraryPreferences.searchChapterContent.changes(),
-                    ::Pair,
-                ),
-            ) { query, chapterMatchIds, metadataMatchIds, searchByUrl, regexAndContent ->
-                val (useRegex, searchContent) = regexAndContent
-                val spec = query?.let { LibrarySearchSpec.parse(it, useRegex, searchByUrl) }
-                SearchConfig(spec, chapterMatchIds, metadataMatchIds, searchContent)
-            }
+                ::LibrarySearchPreferences,
+            )
+            val searchWithChapterMatchesFlow = librarySearchConfigFlow(
+                queries = state.map { it.searchQuery }.distinctUntilChanged(),
+                preferences = searchPreferencesFlow,
+                searchChapterNames = searchChapterNames,
+                searchMangaMetadata = searchMangaMetadata,
+            )
 
             val filteredLibraryDataFlow = combine(
                 categoriesFlow,
@@ -339,7 +262,7 @@ class LibraryViewModel(
                 }
                 .map { data ->
                     data.favorites
-                        .applyGrouping(data.categories, data.showSystemCategory)
+                        .groupByLibraryCategories(data.categories, data.showSystemCategory)
                         .applySort(itemCache, data.tracksMap, data.loggedInTrackerIds)
                 }
                 .collectLatest {
@@ -561,35 +484,6 @@ class LibraryViewModel(
     private fun normalizeTag(tag: String, caseSensitive: Boolean): String {
         val trimmedTag = tag.trim()
         return if (caseSensitive) trimmedTag else trimmedTag.lowercase()
-    }
-
-    private fun List<LibraryItem>.applyGrouping(
-        categories: List<Category>,
-        showSystemCategory: Boolean,
-    ): Map<Category, List</* LibraryItem */ Long>> {
-        val visibleCategories = ArrayList<Category>(categories.size)
-        for (category in categories) {
-            if (showSystemCategory || !category.isSystemCategory) {
-                visibleCategories += category
-            }
-        }
-        if (visibleCategories.isEmpty()) return emptyMap()
-
-        val visibleCategoryById = HashMap<Long, Category>(visibleCategories.size * 2)
-        val groupedItems = LinkedHashMap<Category, MutableList<Long>>(visibleCategories.size)
-        for (category in visibleCategories) {
-            visibleCategoryById[category.id] = category
-            groupedItems[category] = mutableListOf()
-        }
-
-        for (item in this) {
-            for (categoryId in item.libraryManga.categories) {
-                val category = visibleCategoryById[categoryId] ?: continue
-                groupedItems[category]?.add(item.id)
-            }
-        }
-
-        return groupedItems
     }
 
     private fun Map<Category, List</* LibraryItem */ Long>>.applySort(
@@ -1078,12 +972,20 @@ class LibraryViewModel(
                 deleteDownloadsBySource(mangas)
             }
 
+            var translationDeleteFailed = false
             if (deleteTranslations) {
                 mangas.forEach { manga ->
-                    translatedChapterRepository.deleteAllForManga(
-                        sourceManager.getOrStub(manga.source).toString(),
-                        manga.title,
-                    )
+                    try {
+                        translatedChapterRepository.deleteAllForManga(
+                            sourceManager.getOrStub(manga.source).toString(),
+                            manga.title,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.ERROR, e) { "Failed to delete translations for novel ${manga.id}" }
+                        translationDeleteFailed = true
+                    }
                 }
             }
 
@@ -1099,6 +1001,11 @@ class LibraryViewModel(
 
             if ((!deleteFromLibrary || failedLocalNovelDeletes > 0) && (deleteChapters || deleteTranslations)) {
                 getLibraryManga.notifyChanged()
+            }
+            if (translationDeleteFailed) {
+                withUIContext {
+                    snackbarHostState.showSnackbar(context.stringResource(MR.strings.cache_delete_error))
+                }
             }
         }
     }
@@ -1132,6 +1039,7 @@ class LibraryViewModel(
             val ids = mangaRepository.getFavoriteIdsForCategory(categoryId)
             if (ids.isEmpty()) return@launchNonCancellable
 
+            var translationDeleteFailed = false
             val needsManga = deleteChapters || deleteTranslations || deleteFromLibrary
             ids.chunked(500).forEach { chunk ->
                 val mangas = if (needsManga) {
@@ -1146,10 +1054,17 @@ class LibraryViewModel(
 
                 if (deleteTranslations) {
                     mangas.forEach { manga ->
-                        translatedChapterRepository.deleteAllForManga(
-                            sourceManager.getOrStub(manga.source).toString(),
-                            manga.title,
-                        )
+                        try {
+                            translatedChapterRepository.deleteAllForManga(
+                                sourceManager.getOrStub(manga.source).toString(),
+                                manga.title,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to delete translations for novel ${manga.id}" }
+                            translationDeleteFailed = true
+                        }
                     }
                 }
 
@@ -1171,6 +1086,12 @@ class LibraryViewModel(
 
             if (!deleteFromLibrary && (deleteChapters || deleteTranslations)) {
                 getLibraryManga.notifyChanged()
+            }
+            if (translationDeleteFailed) {
+                withUIContext {
+                    val context = Injekt.get<android.app.Application>()
+                    snackbarHostState.showSnackbar(context.stringResource(MR.strings.cache_delete_error))
+                }
             }
         }
     }
@@ -1693,18 +1614,6 @@ class LibraryViewModel(
         val tagCaseSensitive: Boolean,
         val filterChapterCount: TriState = TriState.DISABLED,
         val filterChapterCountThreshold: Int = 10,
-    )
-
-    /**
-     * Configuration for library search.
-     */
-    private data class SearchConfig(
-        val spec: LibrarySearchSpec?,
-        val chapterMatchIds: Set<Long>,
-        val metadataMatchIds: MetadataMatchIds,
-        // Gates in-memory tag/genre matching in default search, matching the "descriptions and
-        // tags" content checkbox (description is already gated DB-side via metadataMatchIds).
-        val searchContent: Boolean,
     )
 
     /** DB-resolved match id-sets for fields not held in the in-memory library list. */

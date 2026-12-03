@@ -32,6 +32,63 @@ const bundle = build({
 });
 const globalFeedbackCss = readFile(new URL('../src/styles/reader-feedback.css', import.meta.url), 'utf8');
 
+browserTest(test, 'feedback uses its live reader error token without rewriting app roles or source colors', async () => {
+  const browser = await chromium.launch({ executablePath: chromiumPath });
+  try {
+    const page = await createPage(browser, '<main id="reader"><nekori-chapter data-nekori-chapter-id="1"><p style="color: rgb(17, 34, 51)">Authored prose</p></nekori-chapter></main>');
+    const results = await page.evaluate(() => {
+      const widgets = window.makeReaderWidgets(document.querySelector('#reader'));
+      widgets.commands.get('feedback.show')({ severity: 'error', category: 'Network', message: 'Load failed' });
+      const feedback = document.querySelector('nekori-reader-feedback');
+      const category = feedback.shadowRoot.querySelector('.category');
+      const card = feedback.shadowRoot.querySelector('.card');
+      const canvas = document.createElement('canvas').getContext('2d');
+      const luminance = (color) => {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+        return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+          const normalized = channel / 255;
+          return normalized <= .03928 ? normalized / 12.92 : ((normalized + .055) / 1.055) ** 2.4;
+        }).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+      };
+      const cases = [
+        { background: '#FFFFFF', text: '#000000', appError: '#FFB4AB', readerError: '#BA1A1A' },
+        { background: '#121212', text: '#E0E0E0', appError: '#BA1A1A', readerError: '#FFB4AB' },
+        { background: '#F4ECD8', text: '#5B4636', appError: '#FFB4AB', readerError: '#BA1A1A' },
+        { background: 'rgba(18,18,18,.502)', text: '#000000', appError: '#BA1A1A', readerError: '#000000', feedbackBackground: '#818181' },
+      ];
+      const results = cases.map((colors) => {
+        const style = document.documentElement.style;
+        style.setProperty('--reader-background-color', colors.background);
+        style.setProperty('--reader-text-color', colors.text);
+        style.setProperty('--md-sys-color-error', colors.appError);
+        style.setProperty('--reader-error-color', colors.readerError);
+        if (colors.feedbackBackground) style.setProperty('--reader-feedback-background-color', colors.feedbackBackground);
+        else style.removeProperty('--reader-feedback-background-color');
+        const foreground = luminance(getComputedStyle(category).color);
+        const background = luminance(getComputedStyle(card).backgroundColor);
+        return {
+          contrast: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05),
+          sameCard: document.querySelector('nekori-reader-feedback') === feedback,
+          appError: style.getPropertyValue('--md-sys-color-error'),
+          sourceColor: getComputedStyle(document.querySelector('p')).color,
+        };
+      });
+      widgets.dispose();
+      return results;
+    });
+    for (const [index, result] of results.entries()) {
+      assert.ok(result.contrast >= 4.5, `case ${index}: ${result.contrast}`);
+      assert.equal(result.sameCard, true);
+      assert.equal(result.sourceColor, 'rgb(17, 34, 51)');
+    }
+    assert.deepEqual(results.map((result) => result.appError), ['#FFB4AB', '#BA1A1A', '#FFB4AB', '#BA1A1A']);
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+});
+
 async function createPage(browser, html = '<main id="reader"><nekori-chapter data-nekori-chapter-id="1"><p>First paragraph.</p><p>Second paragraph.</p></nekori-chapter></main>') {
   const page = await browser.newPage();
   await page.setContent(html);
@@ -310,4 +367,3 @@ browserTest(test, 'missing boundary chapter falls back to the reader root rather
     await browser.close();
   }
 });
-

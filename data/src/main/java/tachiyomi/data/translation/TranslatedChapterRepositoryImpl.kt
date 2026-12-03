@@ -4,7 +4,9 @@ import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.DiskUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -15,7 +17,9 @@ import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import java.io.File
 import java.io.IOException
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Filesystem-only implementation of [TranslatedChapterRepository].
@@ -203,6 +207,75 @@ class TranslatedChapterRepositoryImpl(
         file.delete()
     }
 
+    // A nullable/unnamed listing is not evidence of absence. Deletion and badge reconciliation
+    // must fail conservatively rather than treating an unreadable directory as empty.
+    private fun listNamedFilesOrThrow(dir: UniFile): List<Pair<String, UniFile>> =
+        (dir.listFiles() ?: throw IOException("Could not list translation directory")).map { file ->
+            (file.name ?: throw IOException("Could not identify translation file")) to file
+        }
+
+    private fun sameDocument(first: UniFile, second: UniFile): Boolean = first === second || first.uri == second.uri
+
+    private fun checkedChildLookup(dir: UniFile): (String) -> UniFile? {
+        // This index identifies possible case aliases; it never decides that a provider accepts one.
+        // Keep the common unambiguous exact path in memory, including absent recovery filenames.
+        val candidatesByName = listNamedFilesOrThrow(dir).groupByTo(
+            TreeMap<String, MutableList<Pair<String, UniFile>>>(String.CASE_INSENSITIVE_ORDER),
+        ) { it.first }
+        return lookup@{ name ->
+            val candidates = candidatesByName[name] ?: return@lookup null
+            val exact = candidates.singleOrNull()?.takeIf { it.first == name }
+            if (exact != null) return@lookup exact.second
+
+            // Non-device TreeDocumentFile lookup is case-insensitive; RawFile/device providers keep
+            // their own semantics. A lookup handle's cached name can be the requested spelling, so
+            // verify document identity against our checked snapshot rather than comparing names.
+            val resolved = dir.findFile(name) ?: return@lookup null
+            if (candidates.size > 1) {
+                if (candidates.none { it.first == name }) throw IOException("Ambiguous translation lookup")
+                candidates.forEach { (actualName, listed) ->
+                    val actual = dir.findFile(actualName)
+                    if (actual == null || !sameDocument(actual, listed)) {
+                        throw IOException("Ambiguous translation directory entries")
+                    }
+                }
+            }
+            val member = candidates.singleOrNull { sameDocument(it.second, resolved) }?.second
+            if (member != null) return@lookup member
+
+            // Raw/device providers can accept a path spelling whose URI also uses that spelling.
+            // Only a unique case candidate may use this fallback: the provider must return a direct
+            // child and its lookup of the actual display name must verify the enumerated document.
+            val candidate = candidates.singleOrNull()
+                ?: throw IOException("Translation lookup did not match the checked directory")
+            val parent = resolved.parentFile
+            val actual = dir.findFile(candidate.first)
+            if (parent == null || !sameDocument(parent, dir) || resolved.name != name ||
+                actual == null || !sameDocument(actual, candidate.second)
+            ) {
+                throw IOException("Translation lookup did not match the checked directory")
+            }
+            candidate.second
+        }
+    }
+
+    private fun findChildDirectoryOrThrow(dir: UniFile, name: String): UniFile? {
+        val lookup = checkedChildLookup(dir)
+        val child = lookup(name) ?: return null
+        if (!child.isDirectory) throw IOException("Expected a translation directory")
+        return child
+    }
+
+    private fun findNovelDirOrThrow(sourceName: String, novelTitle: String): UniFile? {
+        val sourceDir = findChildDirectoryOrThrow(translationsDir, sourceDirName(sourceName)) ?: return null
+        return findChildDirectoryOrThrow(sourceDir, novelDirName(novelTitle))
+    }
+
+    private fun findLangDirOrThrow(locator: TranslationLocator, targetLanguage: String): UniFile? {
+        val novelDir = findNovelDirOrThrow(locator.sourceName, locator.novelTitle) ?: return null
+        return findChildDirectoryOrThrow(novelDir, langDirName(targetLanguage))
+    }
+
     // Metadata helpers
 
     private val metaPrefix = "<!-- tsundoku-meta:"
@@ -223,6 +296,8 @@ class TranslatedChapterRepositoryImpl(
         if (!file.exists()) return null
         val raw = try {
             file.openInputStream().bufferedReader().use { it.readText() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to read translation file: ${file.name}" }
             return null
@@ -297,22 +372,20 @@ class TranslatedChapterRepositoryImpl(
     }
 
     /** A failed SAF deletion must not leave a recoverable copy that makes a deleted value reappear. */
-    private fun deleteFile(file: UniFile, name: String) {
-        if (!file.exists()) return
+    private fun deleteFile(file: UniFile, name: String): Boolean {
+        if (!file.exists()) return false
         check(file.delete() && !file.exists()) { "Failed to delete translation file: $name" }
-    }
-
-    private fun deleteIfExists(dir: UniFile, name: String) {
-        dir.findFile(name)?.let { deleteFile(it, name) }
+        return true
     }
 
     // A ".saving" scratch only counts as a real translation once it holds content: a crash right
     // after createFile (before the write) leaves an empty/header-only scratch that recovery discards,
     // so the badge/skip-translated predicates must not treat it as translated either. Read-only: it
     // never promotes or deletes, unlike recoverPendingTranslation.
-    private fun savingHasContent(scratch: UniFile?): Boolean {
-        val file = scratch?.takeIf { it.exists() } ?: return false
+    private fun savingHasContent(scratch: UniFile?, requireReadable: Boolean = false): Boolean {
+        val file = scratch ?: return false
         val meta = parseUniFile(file)
+        if (meta == null && requireReadable) throw IOException("Could not read pending translation")
         return meta != null && meta.content.isNotBlank()
     }
 
@@ -384,26 +457,23 @@ class TranslatedChapterRepositoryImpl(
         chapters: Collection<ChapterRef>,
     ): Set<Long> = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) return@withContext emptySet()
-        val langDir =
-            findNovelDir(sourceName, novelTitle)?.findFile(langDirName(targetLanguage)) ?: return@withContext emptySet()
-        val files = langDir.listFiles() ?: return@withContext emptySet()
-        // Count a recoverable ".saving" scratch as its committed ".html" so a crashed-but-recoverable
-        // write isn't reported as untranslated, but only when it holds content (an empty scratch is
-        // discarded on the read path, so reporting it translated would wrongly skip re-translation).
-        val present = HashSet<String>()
-        files.forEach { file ->
-            val n = file.name ?: return@forEach
-            when {
-                n.endsWith(".html.saving") -> if (savingHasContent(file)) present.add(n.removeSuffix(".saving"))
-                n.endsWith(".previous") -> present.add(n.removeSuffix(".previous") + ".html")
-                n.endsWith(".html") -> present.add(n)
-            }
+        withNovelLock(sourceName, novelTitle) {
+            val novelDir = findNovelDirOrThrow(sourceName, novelTitle) ?: return@withNovelLock emptySet()
+            val langDir = findChildDirectoryOrThrow(novelDir, langDirName(targetLanguage))
+                ?: return@withNovelLock emptySet()
+            // Use the checked listing as evidence for complete files; only parse the scratch file.
+            // Unknown listings/aliases/scratches remain errors, not confirmed untranslated chapters.
+            val lookup = checkedChildLookup(langDir)
+            chapters.asSequence()
+                .filter {
+                    val base = chapterFileBase(it.name, it.url)
+                    lookup("$base.html") != null ||
+                        lookup("$base.previous") != null ||
+                        savingHasContent(lookup("$base.html.saving"), requireReadable = true)
+                }
+                .map { it.id }
+                .toSet()
         }
-        if (present.isEmpty()) return@withContext emptySet()
-        chapters.asSequence()
-            .filter { (chapterFileBase(it.name, it.url) + ".html") in present }
-            .map { it.id }
-            .toSet()
     }
 
     // Write operations
@@ -522,16 +592,21 @@ class TranslatedChapterRepositoryImpl(
     override suspend fun deleteTranslation(locator: TranslationLocator, targetLanguage: String) =
         withContext(Dispatchers.IO) {
             withNovelLock(locator.sourceName, locator.novelTitle) {
-                findLangDir(locator, targetLanguage)?.let { dir ->
+                findLangDirOrThrow(locator, targetLanguage)?.let { dir ->
                     val name = fileName(locator)
                     // Remove recoverable backups/scratches first. If a provider refuses, keep the
                     // canonical file in place and report failure rather than resurrecting a delete.
-                    deleteIfExists(dir, previousFileName(locator))
-                    deleteIfExists(dir, "$name.saving")
-                    deleteIfExists(dir, tmpScratchName(locator))
-                    deleteIfExists(dir, tmpPreviousName(locator))
-                    deleteIfExists(dir, tmpFileName(locator))
-                    deleteIfExists(dir, name)
+                    deleteFiles(
+                        dir,
+                        listOf(
+                            previousFileName(locator),
+                            "$name.saving",
+                            tmpScratchName(locator),
+                            tmpPreviousName(locator),
+                            tmpFileName(locator),
+                            name,
+                        ),
+                    )
                 }
             }
             Unit
@@ -539,20 +614,19 @@ class TranslatedChapterRepositoryImpl(
 
     override suspend fun deleteAllForChapter(locator: TranslationLocator) = withContext(Dispatchers.IO) {
         withNovelLock(locator.sourceName, locator.novelTitle) {
-            val novelDir = findNovelDir(locator.sourceName, locator.novelTitle) ?: return@withNovelLock
+            val novelDir = findNovelDirOrThrow(locator.sourceName, locator.novelTitle) ?: return@withNovelLock
             val target = fileName(locator)
             val tmp = tmpFileName(locator)
             val scratch = tmpScratchName(locator)
             val tmpPrevious = tmpPreviousName(locator)
-            novelDir.listFiles()
-                ?.filter { it.isDirectory }
-                ?.forEach { langDir ->
-                    deleteIfExists(langDir, previousFileName(locator))
-                    deleteIfExists(langDir, "$target.saving")
-                    deleteIfExists(langDir, scratch)
-                    deleteIfExists(langDir, tmpPrevious)
-                    deleteIfExists(langDir, tmp)
-                    deleteIfExists(langDir, target)
+            listNamedFilesOrThrow(novelDir)
+                .map { it.second }
+                .filter { it.isDirectory }
+                .forEach { langDir ->
+                    deleteFiles(
+                        langDir,
+                        listOf(previousFileName(locator), "$target.saving", scratch, tmpPrevious, tmp, target),
+                    )
                 }
         }
         Unit
@@ -565,7 +639,7 @@ class TranslatedChapterRepositoryImpl(
     ) = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) return@withContext
         withNovelLock(sourceName, novelTitle) {
-            val novelDir = findNovelDir(sourceName, novelTitle) ?: return@withNovelLock
+            val novelDir = findNovelDirOrThrow(sourceName, novelTitle) ?: return@withNovelLock
             val wanted = chapters.flatMapTo(HashSet()) {
                 val base = chapterFileBase(it.name, it.url)
                 listOf(
@@ -577,36 +651,53 @@ class TranslatedChapterRepositoryImpl(
                     "$base.tmp.old",
                 )
             }
-            novelDir.listFiles()
-                ?.filter { it.isDirectory }
-                ?.forEach { langDir ->
-                    // Keep the one directory listing per language. In particular, do not turn this
-                    // bulk operation into one SAF findFile query per candidate name.
-                    val files = langDir.listFiles()
-                        ?.mapNotNull { file -> file.name?.let { it to file } }
-                        ?.toMap()
-                        .orEmpty()
-                    wanted.sortedWith(compareBy(::deletionPriority).thenBy { it }).forEach { name ->
-                        files[name]?.let { deleteFile(it, name) }
-                    }
+            listNamedFilesOrThrow(novelDir)
+                .map { it.second }
+                .filter { it.isDirectory }
+                .forEach { langDir ->
+                    // Exact, unambiguous entries use one listing per language. Only case variants
+                    // or collisions need the provider's own findFile semantics.
+                    deleteFiles(langDir, wanted)
                 }
         }
         Unit
     }
 
     private fun deletionPriority(name: String): Int = when {
-        name.endsWith(".previous") ||
-            name.endsWith(".html.saving") ||
-            name.endsWith(".tmp.new") ||
-            name.endsWith(".tmp.old") ||
-            name.endsWith(".html.tmp") -> 0
-        name.endsWith(".html") -> 1
-        else -> 2
+        // Classify provider display-name variants only for ordering, never for stored identity.
+        name.endsWith(".previous", ignoreCase = true) ||
+            name.endsWith(".html.saving", ignoreCase = true) ||
+            name.endsWith(".tmp.new", ignoreCase = true) ||
+            name.endsWith(".tmp.old", ignoreCase = true) -> 0
+        name.endsWith(".html.tmp", ignoreCase = true) -> 1
+        name.endsWith(".html", ignoreCase = true) -> 2
+        else -> 3
+    }
+
+    private fun deleteFiles(dir: UniFile, names: Collection<String>) {
+        val lookup = checkedChildLookup(dir)
+        // Resolve and validate the plan before mutating its snapshot, including ambiguous aliases.
+        val files = names.sortedWith(compareBy(::deletionPriority).thenBy { it })
+            .mapNotNull { name -> lookup(name)?.let { name to it } }
+            .distinctBy { it.second.uri }
+        files.forEach { (name, file) -> deleteFile(file, name) }
+    }
+
+    private fun filesInDeletionOrder(dir: UniFile): List<Pair<String, UniFile>> = listNamedFilesOrThrow(dir)
+        .sortedWith(compareBy<Pair<String, UniFile>> { deletionPriority(it.first) }.thenBy { it.first })
+
+    private fun deleteTranslationTree(file: UniFile, context: CoroutineContext) {
+        context.ensureActive()
+        if (!file.exists()) return
+        if (file.isDirectory) {
+            filesInDeletionOrder(file).forEach { (_, child) -> deleteTranslationTree(child, context) }
+        }
+        deleteFile(file, file.name ?: "directory")
     }
 
     override suspend fun deleteAllForManga(sourceName: String, novelTitle: String) = withContext(Dispatchers.IO) {
         withNovelLock(sourceName, novelTitle) {
-            findNovelDir(sourceName, novelTitle)?.let { deleteRecursive(it) }
+            findNovelDirOrThrow(sourceName, novelTitle)?.let { deleteTranslationTree(it, coroutineContext) }
         }
         Unit
     }
@@ -770,28 +861,30 @@ class TranslatedChapterRepositoryImpl(
         // Delete each novel dir under its own lock so this can't race an in-flight upsert/rename for
         // that novel. The on-disk dir names equal the sanitized lock-key components, so the key
         // built here matches the one writers use (see novelLockKey).
-        translationsDir.listFiles()?.forEach { srcDir ->
-            val srcName = srcDir.name
-            if (srcName == null || !srcDir.isDirectory) {
-                srcDir.delete()
+        filesInDeletionOrder(translationsDir).forEach { (srcName, srcDir) ->
+            coroutineContext.ensureActive()
+            if (!srcDir.isDirectory) {
+                deleteFile(srcDir, srcName)
                 return@forEach
             }
-            srcDir.listFiles()?.forEach { novelDir ->
-                val novelName = novelDir.name
-                if (novelName == null || !novelDir.isDirectory) {
-                    novelDir.delete()
+            filesInDeletionOrder(srcDir).forEach { (novelName, novelDir) ->
+                coroutineContext.ensureActive()
+                if (!novelDir.isDirectory) {
+                    deleteFile(novelDir, novelName)
                     return@forEach
                 }
                 val lock = novelLocks.computeIfAbsent("$srcName/$novelName") { Any() }
-                synchronized(lock) { deleteRecursive(novelDir) }
+                synchronized(lock) { deleteTranslationTree(novelDir, coroutineContext) }
             }
-            srcDir.delete()
+            // Leave the source parent in place: UniFile.delete can recursively remove a novel
+            // created after our snapshot, outside that novel's lock. Empty parents are harmless.
         }
         Unit
     }
 
     override suspend fun clearTmpFiles(): Long = withContext(Dispatchers.IO) {
         var freed = 0L
+        var failure: IOException? = null
         // Same per-novel locking as deleteAll: a tmp sweep must not race the writer creating/renaming
         // scratch files for the novel it is scanning.
         translationsDir.listFiles()?.forEach { srcDir ->
@@ -809,12 +902,24 @@ class TranslatedChapterRepositoryImpl(
                             } == true
                         }
                         .forEach {
-                            freed += it.length()
-                            it.delete()
+                            try {
+                                val size = it.length()
+                                if (deleteFile(it, it.name ?: "temporary translation file")) freed += size
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                val previousFailure = failure
+                                if (previousFailure == null) {
+                                    failure = IOException("Failed to delete temporary translation files", e)
+                                } else {
+                                    previousFailure.addSuppressed(e)
+                                }
+                            }
                         }
                 }
             }
         }
+        failure?.let { throw it }
         freed
     }
 }

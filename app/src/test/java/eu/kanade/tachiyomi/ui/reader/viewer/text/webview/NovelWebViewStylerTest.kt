@@ -46,7 +46,36 @@ class NovelWebViewStylerTest {
         assertFalse("--reader-link-color: var(--md-sys-color-primary" in css)
     }
 
-    private fun styler(preferences: ReaderPreferences, primary: Int? = null): NovelWebViewStyler {
+    @Test
+    fun `feedback error follows live reader colors without replacing material error pairs`() {
+        val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply { novelTheme.set("light") }
+        val styler = styler(preferences, error = 0xFFFFB4AB.toInt())
+        val light = styler.buildPayload().css
+        assertTrue("--reader-error-color: #BA1A1A" in light)
+        assertTrue("--md-sys-color-error: #FFB4AB" in light)
+
+        preferences.novelTheme.set("dark")
+        val dark = styler.buildPayload().css
+        assertTrue("--reader-error-color: #FFB4AB" in dark)
+        assertTrue("--md-sys-color-error: #FFB4AB" in dark)
+
+        preferences.novelTheme.set("custom")
+        preferences.novelBackgroundColor.set(0xFFF4ECD8.toInt())
+        preferences.novelFontColor.set(0xFF5B4636.toInt())
+        assertTrue("--reader-error-color: #BA1A1A" in styler.buildPayload().css)
+
+        preferences.novelBackgroundColor.set(0x80121212.toInt())
+        preferences.novelFontColor.set(0xFF000000.toInt())
+        val translucent = styler.buildPayload().css
+        assertTrue("--reader-feedback-background-color: #818181" in translucent)
+        assertTrue("--reader-error-color: #000000" in translucent)
+    }
+
+    private fun styler(
+        preferences: ReaderPreferences,
+        primary: Int? = null,
+        error: Int? = null,
+    ): NovelWebViewStyler {
         val theme = mockk<Resources.Theme> {
             every { resolveAttribute(any(), any(), any()) } returns false
         }
@@ -55,6 +84,14 @@ class NovelWebViewStylerTest {
                 theme.resolveAttribute(com.google.android.material.R.attr.colorPrimary, any(), true)
             } answers {
                 secondArg<TypedValue>().data = primary
+                true
+            }
+        }
+        if (error != null) {
+            every {
+                theme.resolveAttribute(com.google.android.material.R.attr.colorError, any(), true)
+            } answers {
+                secondArg<TypedValue>().data = error
                 true
             }
         }

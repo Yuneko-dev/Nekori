@@ -57,6 +57,7 @@ import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.setUserAgent
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.Headers
@@ -312,9 +313,16 @@ object SettingsAdvancedScreen : SearchableSettings {
                     TextButton(
                         onClick = {
                             scope.launch {
-                                Injekt.get<TranslatedChapterRepository>().deleteAll()
-                                context.toast(TDMR.strings.pref_all_translations_deleted)
-                                showDeleteTranslationsDialog = false
+                                try {
+                                    Injekt.get<TranslatedChapterRepository>().deleteAll()
+                                    context.toast(TDMR.strings.pref_all_translations_deleted)
+                                    showDeleteTranslationsDialog = false
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    logcat(LogPriority.ERROR, e) { "Failed to delete all translations" }
+                                    context.toast(MR.strings.cache_delete_error)
+                                }
                             }
                         },
                     ) {
@@ -599,10 +607,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 }
 
                                 // Clear translation temp (.tmp) files
-                                try {
-                                    val translationRepo = Injekt.get<TranslatedChapterRepository>()
-                                    clearedSize += translationRepo.clearTmpFiles()
-                                } catch (_: Exception) { }
+                                val translationRepo = Injekt.get<TranslatedChapterRepository>()
+                                clearedSize += translationRepo.clearTmpFiles()
 
                                 val sizeString = when {
                                     clearedSize >= 1024 * 1024 -> "%.2f MB".format(clearedSize / (1024.0 * 1024.0))
@@ -614,6 +620,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                                         context.contextStringResource(TDMR.strings.pref_temp_files_cleared, sizeString),
                                     )
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 logcat(LogPriority.ERROR, e)
                                 withUIContext {

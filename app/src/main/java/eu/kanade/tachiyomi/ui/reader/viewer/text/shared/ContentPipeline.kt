@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import androidx.annotation.WorkerThread
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
 import eu.kanade.tachiyomi.util.TextSplitter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -11,10 +12,20 @@ import kotlinx.coroutines.runInterruptible
  * stripChapterTitle → normalize → regex replacements → forceLowercase → autoSplit →
  * translate → optional regex replacements → sanitizeForRender.
  */
-class ContentPipeline(
+class ContentPipeline internal constructor(
     private val preferences: ReaderPreferences,
-    private val onRuleSkipped: (RegexReplacementsProcessor.SkipReason) -> Unit = {},
+    private val onRuleSkipped: (RegexReplacementsProcessor.SkipReason) -> Unit,
+    private val applyRules: (
+        String,
+        ReaderPreferences,
+        ReplacementTarget?,
+        (RegexReplacementsProcessor.SkipReason) -> Unit,
+    ) -> RegexReplacementsProcessor.Applied,
 ) {
+    constructor(
+        preferences: ReaderPreferences,
+        onRuleSkipped: (RegexReplacementsProcessor.SkipReason) -> Unit = {},
+    ) : this(preferences, onRuleSkipped, RegexReplacementsProcessor::applyWithStatus)
 
     suspend fun process(
         raw: String,
@@ -40,7 +51,8 @@ class ContentPipeline(
             HtmlUtils.normalizeContentForHtml(content, config.chapterUrl)
         }
 
-        content = RegexReplacementsProcessor.apply(content, preferences, config.replacementTarget, onRuleSkipped)
+        val replacements = applyRules(content, preferences, config.replacementTarget, onRuleSkipped)
+        content = replacements.text
 
         if (config.forceLowercase) content = content.lowercase()
 
@@ -49,7 +61,7 @@ class ContentPipeline(
                 TextSplitter.splitText(content, preferences.novelAutoSplitWordCount.get(), isHtml = !plainTextMode)
         }
 
-        return PreTranslated(content, plainTextMode)
+        return PreTranslated(content, plainTextMode, replacements.skips)
     }
 
     suspend fun finalize(
@@ -61,12 +73,9 @@ class ContentPipeline(
         if (translator != null) {
             val translated = translator(content)
             content = if (translated != content && preferences.novelRegexReplacementsAfterTranslation.get()) {
-                RegexReplacementsProcessor.applyCancellable(
-                    translated,
-                    preferences,
-                    config.replacementTarget,
-                    onRuleSkipped,
-                )
+                runInterruptible(Dispatchers.Default) {
+                    applyRules(translated, preferences, config.replacementTarget, onRuleSkipped).text
+                }
             } else {
                 translated
             }
@@ -92,5 +101,6 @@ class ContentPipeline(
     data class PreTranslated(
         val text: String,
         val isPlainText: Boolean,
+        val ruleSkips: RegexReplacementsProcessor.SkipSummary = RegexReplacementsProcessor.SkipSummary(),
     )
 }

@@ -53,6 +53,7 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.toCommonCheckboxState
+import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
@@ -274,7 +275,7 @@ class DuplicateDetectionScreen : Screen {
                     ->
                     val count = state.selection.size
                     scope.launch {
-                        screenModel.deleteSelected(
+                        val translationsDeleted = screenModel.deleteSelected(
                             removeFromLibrary = removeFromLibrary,
                             deleteDownloads = deleteDownloads,
                             clearChaptersFromDb = clearChaptersFromDb,
@@ -284,7 +285,11 @@ class DuplicateDetectionScreen : Screen {
                             clearTags = clearTags,
                         )
                         snackbarHostState.showSnackbar(
-                            context.ctxStringResource(TDMR.strings.duplicate_deleted_count, count),
+                            if (translationsDeleted) {
+                                context.ctxStringResource(TDMR.strings.duplicate_deleted_count, count)
+                            } else {
+                                context.ctxStringResource(MR.strings.cache_delete_error)
+                            },
                         )
                     }
                 },

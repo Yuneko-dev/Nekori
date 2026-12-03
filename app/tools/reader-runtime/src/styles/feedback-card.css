@@ -25,17 +25,17 @@
     border: 1px solid color-mix(in srgb, var(--reader-text-color, CanvasText) 20%, transparent);
     border-inline-start: 3px solid var(--md-sys-color-primary, currentColor);
     border-radius: .75rem;
-    background: color-mix(in srgb, var(--reader-text-color, CanvasText) 5%, var(--reader-background-color, Canvas));
+    background: var(--reader-feedback-background-color, color-mix(in srgb, var(--reader-text-color, CanvasText) 5%, var(--reader-background-color, Canvas)));
     color: var(--reader-text-color, CanvasText);
     overflow-wrap: anywhere;
 }
 
 :host([data-severity="error"]) .card {
-    border-inline-start: 3px solid var(--md-sys-color-error, #b3261e);
+    border-inline-start: 3px solid var(--reader-error-color, var(--md-sys-color-error, #b3261e));
 }
 
 :host([data-severity="error"]) .category {
-    color: var(--md-sys-color-error, #b3261e);
+    color: var(--reader-error-color, var(--md-sys-color-error, #b3261e));
 }
 
 .category {

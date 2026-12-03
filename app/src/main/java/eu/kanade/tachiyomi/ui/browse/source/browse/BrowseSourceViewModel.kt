@@ -52,6 +52,7 @@ import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
@@ -166,6 +167,11 @@ class BrowseSourceViewModel(
     private val _filterPresets = MutableStateFlow<List<FilterPreset>>(emptyList())
     val filterPresets: StateFlow<List<FilterPreset>> = _filterPresets.asStateFlow()
 
+    // Early chips remain usable before JS filter definitions arrive. Replay only these state
+    // transitions (never requests or preference writes) against the hydrated definitions once.
+    private val filterInitializationLock = Any()
+    private val filterInitializationUpdates = mutableListOf<(State) -> State>()
+
     // Cached categories for fast access - loaded once and kept in memory
     private val cachedCategories = MutableStateFlow<List<Category>>(emptyList())
 
@@ -197,6 +203,7 @@ class BrowseSourceViewModel(
         }
 
         if (source is CatalogueSource) {
+            val initialState = state.value
             viewModelScope.launchIO {
                 val initialFilters = if (source is JsSource) {
                     source.getFilterListAsync()
@@ -204,30 +211,45 @@ class BrowseSourceViewModel(
                     source.getFilterList()
                 }
 
-                val defaultPreset = _filterPresets.value
-                    .firstOrNull { it.isDefault }
-                    ?.takeIf { manageFilterPresets.getAutoApplyEnabled() }
-                if (defaultPreset != null) {
-                    ManageFilterPresets.applyPresetState(initialFilters, defaultPreset.filterState)
-                    logcat(LogPriority.INFO) { "BrowseSource: Default preset applied on init" }
-                }
-
-                mutableState.update {
-                    val query = (it.listing as? Listing.Search)?.query
-                    val listing = when {
-                        defaultPreset != null -> Listing.Search(query, initialFilters, defaultPreset.id)
-                        it.listing is Listing.Search -> it.listing.copy(filters = initialFilters)
-                        else -> it.listing
+                withUIContext {
+                    synchronized(filterInitializationLock) {
+                        val defaultPreset = _filterPresets.value
+                            .firstOrNull { it.isDefault }
+                            ?.takeIf { manageFilterPresets.getAutoApplyEnabled() }
+                        if (defaultPreset != null) {
+                            ManageFilterPresets.applyPresetState(initialFilters, defaultPreset.filterState)
+                            logcat(LogPriority.INFO) { "BrowseSource: Default preset applied on init" }
+                        }
+                        val query = (initialState.listing as? Listing.Search)?.query
+                        val listing = when {
+                            defaultPreset != null -> Listing.Search(query, initialFilters, defaultPreset.id)
+                            initialState.listing is Listing.Search ->
+                                initialState.listing.copy(filters = initialFilters)
+                            else -> initialState.listing
+                        }
+                        val initialized = initialState.copy(
+                            listing = listing,
+                            filters = initialFilters,
+                            pendingFilters = initialFilters,
+                            toolbarQuery = query,
+                        )
+                        val replayed = filterInitializationUpdates.fold(initialized) { state, transition ->
+                            transition(state)
+                        }
+                        filterInitializationUpdates.clear()
+                        mutableState.update {
+                            // Keep unrelated live state, including whichever sheet is currently open.
+                            it.copy(
+                                listing = replayed.listing,
+                                filters = replayed.filters,
+                                pendingFilters = replayed.pendingFilters,
+                                toolbarQuery = replayed.toolbarQuery,
+                                pendingPreset = replayed.pendingPreset,
+                                appliedPresetQuery = replayed.appliedPresetQuery,
+                                filtersInitialized = true,
+                            )
+                        }
                     }
-
-                    it.copy(
-                        listing = listing,
-                        filters = initialFilters,
-                        pendingFilters = initialFilters,
-                        toolbarQuery = query,
-                        pendingPreset = null,
-                        appliedPresetQuery = null,
-                    )
                 }
             }
         }
@@ -290,28 +312,19 @@ class BrowseSourceViewModel(
     fun resetFilters() {
         if (source !is CatalogueSource) return
 
-        // Get fresh filter list from source
-        val freshFilters = source.getFilterList()
-
-        // Apply default preset if auto-apply is enabled
-        if (manageFilterPresets.getAutoApplyEnabled()) {
-            val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
-            if (presetState != null) {
-                ManageFilterPresets.applyPresetState(freshFilters, presetState)
-                logcat(LogPriority.INFO) { "resetFilters: Applied default preset" }
-            }
-        }
+        val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
+            .takeIf { manageFilterPresets.getAutoApplyEnabled() }
 
         // Reset pendingFilters to the potentially preset-applied filters. A query introduced by
         // an applied preset is staged for the same Apply/Cancel decision as the filter reset.
-        mutableState.update { BrowseSourcePresetState.reset(it, freshFilters) }
+        updateFilterState { BrowseSourcePresetState.reset(it, filtersWithState(presetState)) }
     }
 
     fun setListing(listing: Listing) {
         // Reset initial page to 1 when listing changes (e.g., switching between Popular, Latest, Search)
         _initialPage.value = 1L
         _targetEndPage.value = null
-        mutableState.update { BrowseSourcePresetState.listingChanged(it, listing) }
+        updateFilterState { BrowseSourcePresetState.listingChanged(it, listing) }
     }
 
     fun setFilters(filters: FilterList) {
@@ -320,8 +333,15 @@ class BrowseSourceViewModel(
             "setFilters called (updating pendingFilters), filters hashCode: ${filters.hashCode()}"
         }
 
-        // Update only pendingFilters - this doesn't trigger search
-        mutableState.update {
+        // Snapshot mutable draft inputs only while replay is needed. Updating pendingFilters
+        // still does not submit a search.
+        val filterState = filters.takeUnless { state.value.filtersInitialized }
+            ?.let(ManageFilterPresets::serializeFilters)
+        updateFilterState(
+            replay = filterState?.let { saved ->
+                { state: State -> state.copy(pendingFilters = filtersWithState(saved)) }
+            },
+        ) {
             it.copy(pendingFilters = filters)
         }
     }
@@ -336,12 +356,9 @@ class BrowseSourceViewModel(
      */
     fun openFilterDialog() {
         if (source !is CatalogueSource) return
-        // Get fresh filters to avoid reference sharing
-        val freshFilters = source.getFilterList()
-        // Copy state from current filters to fresh filters
-        ManageFilterPresets.applyPresetState(freshFilters, ManageFilterPresets.serializeFilters(state.value.filters))
 
-        mutableState.update {
+        updateFilterState {
+            val freshFilters = filtersWithState(ManageFilterPresets.serializeFilters(it.filters))
             it.copy(
                 pendingFilters = freshFilters, // Use fresh filters with copied state
                 dialog = Dialog.Filter,
@@ -353,14 +370,21 @@ class BrowseSourceViewModel(
         if (source !is CatalogueSource) return
         logcat(LogPriority.DEBUG) { "search called: query='$query', filters=${filters?.hashCode()}" }
 
-        val defaultFilters = (state.value.listing as? Listing.Search)?.filters ?: source.getFilterList()
-
         // Reset initial page to 1 when search/filters change
         _initialPage.value = 1L
         _targetEndPage.value = null
 
-        mutableState.update {
-            BrowseSourcePresetState.search(it, query, filters, filterPresetId, defaultFilters)
+        fun submit(state: State, searchFilters: FilterList?): State = BrowseSourcePresetState.search(
+            state,
+            query,
+            searchFilters,
+            filterPresetId,
+            (state.listing as? Listing.Search)?.filters ?: source.getFilterList(),
+        )
+        val filterState = filters.takeUnless { state.value.filtersInitialized }
+            ?.let(ManageFilterPresets::serializeFilters)
+        updateFilterState(replay = { submit(it, filterState?.let(::filtersWithState)) }) {
+            submit(it, filters)
         }
     }
 
@@ -369,48 +393,48 @@ class BrowseSourceViewModel(
         if (source !is CatalogueSource) return
         _initialPage.value = 1L
         _targetEndPage.value = null
-        mutableState.update { BrowseSourcePresetState.apply(it) }
+        updateFilterState { BrowseSourcePresetState.apply(it) }
     }
 
     /** Discards a staged preset and restores the query/filter draft from before the first load. */
     fun dismissFilterDialog() {
-        mutableState.update { BrowseSourcePresetState.dismiss(it) }
+        updateFilterState { BrowseSourcePresetState.dismiss(it) }
     }
 
     fun searchGenre(genreName: String) {
-        val defaultFilters = source.getFilterList()
-        var genreExists = false
-
-        filter@ for (sourceFilter in defaultFilters) {
-            if (sourceFilter is SourceModelFilter.Group<*>) {
-                for (filter in sourceFilter.state) {
-                    if (filter is SourceModelFilter<*> && filter.name.equals(genreName, true)) {
-                        when (filter) {
-                            is SourceModelFilter.TriState -> filter.state = 1
-                            is SourceModelFilter.CheckBox -> filter.state = true
-                            else -> {}
-                        }
-                        genreExists = true
-                        break@filter
-                    }
-                }
-            } else if (sourceFilter is SourceModelFilter.Select<*>) {
-                val index = sourceFilter.values.filterIsInstance<String>()
-                    .indexOfFirst { it.equals(genreName, true) }
-
-                if (index != -1) {
-                    sourceFilter.state = index
-                    genreExists = true
-                    break
-                }
-            }
-        }
-
         // Reset initial page to 1 when genre search changes
         _initialPage.value = 1L
         _targetEndPage.value = null
 
-        mutableState.update {
+        updateFilterState {
+            val defaultFilters = source.getFilterList()
+            var genreExists = false
+
+            filter@ for (sourceFilter in defaultFilters) {
+                if (sourceFilter is SourceModelFilter.Group<*>) {
+                    for (filter in sourceFilter.state) {
+                        if (filter is SourceModelFilter<*> && filter.name.equals(genreName, true)) {
+                            when (filter) {
+                                is SourceModelFilter.TriState -> filter.state = 1
+                                is SourceModelFilter.CheckBox -> filter.state = true
+                                else -> {}
+                            }
+                            genreExists = true
+                            break@filter
+                        }
+                    }
+                } else if (sourceFilter is SourceModelFilter.Select<*>) {
+                    val index = sourceFilter.values.filterIsInstance<String>()
+                        .indexOfFirst { it.equals(genreName, true) }
+
+                    if (index != -1) {
+                        sourceFilter.state = index
+                        genreExists = true
+                        break
+                    }
+                }
+            }
+
             val listing = if (genreExists) {
                 Listing.Search(query = null, filters = defaultFilters)
             } else {
@@ -591,23 +615,31 @@ class BrowseSourceViewModel(
     }
 
     fun loadFilterPreset(presetId: Long) {
-        val (preset, filters) = prepareFilterPreset(presetId) ?: return
-        mutableState.update { BrowseSourcePresetState.stage(it, preset, filters) }
+        if (source !is CatalogueSource) return
+        val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
+        updateFilterState { BrowseSourcePresetState.stage(it, preset, filtersWithState(preset.filterState)) }
     }
 
     fun applyFilterPreset(presetId: Long) {
-        val (preset, filters) = prepareFilterPreset(presetId) ?: return
+        if (source !is CatalogueSource) return
+        val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
         _initialPage.value = 1L
         _targetEndPage.value = null
-        mutableState.update { BrowseSourcePresetState.applyPreset(it, preset, filters) }
+        updateFilterState { BrowseSourcePresetState.applyPreset(it, preset, filtersWithState(preset.filterState)) }
     }
 
-    private fun prepareFilterPreset(presetId: Long): Pair<FilterPreset, FilterList>? {
-        if (source !is CatalogueSource) return null
-        val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return null
-        val filters = source.getFilterList()
-        ManageFilterPresets.applyPresetState(filters, preset.filterState)
-        return preset to filters
+    private fun filtersWithState(filterState: String?): FilterList = source.getFilterList().also { filters ->
+        if (filterState != null) ManageFilterPresets.applyPresetState(filters, filterState)
+    }
+
+    private fun updateFilterState(
+        replay: ((State) -> State)? = null,
+        transition: (State) -> State,
+    ) = synchronized(filterInitializationLock) {
+        if (source is CatalogueSource && !state.value.filtersInitialized) {
+            filterInitializationUpdates += replay ?: transition
+        }
+        mutableState.update(transition)
     }
 
     fun deleteFilterPreset(presetId: Long) {
@@ -615,7 +647,7 @@ class BrowseSourceViewModel(
         manageFilterPresets.deletePreset(sourceId, presetId)
         // Immediately refresh the presets list
         refreshFilterPresets()
-        mutableState.update { state ->
+        updateFilterState { state ->
             val listing = state.listing as? Listing.Search
             if (listing?.filterPresetId == presetId) {
                 state.copy(listing = listing.copy(filterPresetId = null))
@@ -646,7 +678,7 @@ class BrowseSourceViewModel(
 
     fun setToolbarQuery(query: String?) {
         // This is only the unsubmitted toolbar draft; it does not transfer query ownership.
-        mutableState.update { it.copy(toolbarQuery = query) }
+        updateFilterState { it.copy(toolbarQuery = query) }
     }
 
     sealed class Listing(open val query: String?, open val filters: FilterList) {
@@ -931,6 +963,7 @@ class BrowseSourceViewModel(
         val listing: Listing,
         val filters: FilterList = FilterList(),
         val pendingFilters: FilterList = FilterList(), // Filters being edited in dialog
+        val filtersInitialized: Boolean = false, // An empty filter definition list is also ready.
         val toolbarQuery: String? = null,
         val pendingPreset: PendingPreset? = null,
         val appliedPresetQuery: String? = null,

@@ -3086,15 +3086,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val progress = ttsController.ttsCurrentChunkIndex.toFloat() / ttsController.ttsChunks.size.coerceAtLeast(1)
         val threshold = preferences.novelAutoLoadNextChapterAt.get().coerceIn(0, 100) / 100f
         handoffState.prefetch(anchorId, progress, threshold) {
-            try {
-                val preparation = withTimeout(30_000L) { prepareTtsChapter(anchor) }
-                if (preparation is TtsHandoffOutcome.Ready) {
-                    val cached = preparation.value
-                    if (activity.isTranslationEnabled() && translationPreferences.autoTranslateNextChapter().get()) {
-                        activity.viewModel.translateChapterAhead(cached.first, cached.first.chapter.id!!)
-                    }
-                }
-                preparation
+            val preparation = try {
+                withTimeout(30_000L) { prepareTtsChapter(anchor) }
             } catch (e: TimeoutCancellationException) {
                 logcat(LogPriority.WARN) { "TTS chapter prefetch timed out" }
                 TtsHandoffOutcome.RetryableFailure
@@ -3104,6 +3097,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 logcat(LogPriority.WARN) { "TTS chapter prefetch failed: ${e.javaClass.simpleName}" }
                 TtsHandoffOutcome.RetryableFailure
             }
+            if (preparation is TtsHandoffOutcome.Ready &&
+                activity.isTranslationEnabled() && translationPreferences.autoTranslateNextChapter().get()
+            ) {
+                val cached = preparation.value
+                try {
+                    activity.viewModel.translateChapterAhead(cached.first, cached.first.chapter.id!!)
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    logcat(LogPriority.WARN) { "TTS optional chapter translation cancelled" }
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN) { "TTS optional chapter translation failed: ${e.javaClass.simpleName}" }
+                }
+            }
+            preparation
         }
     }
 

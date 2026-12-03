@@ -117,6 +117,73 @@ class NovelWebViewTtsSessionTest {
     }
 
     @Test
+    fun `optional translation failure keeps the prepared page and does not retry after cooldown`() = runTest {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val viewModel = mockk<ReaderViewModel>(relaxed = true)
+        every { activity.viewModel } returns viewModel
+        every { activity.isTranslationEnabled() } returns true
+        val preferences = mockk<ReaderPreferences> {
+            every { novelAutoLoadNextChapterAt.get() } returns 0
+        }
+        val translations = mockk<TranslationPreferences> {
+            every { autoTranslateNextChapter().get() } returns true
+        }
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { isTtsAutoPlay } returns true
+            every { ttsChunks } returns listOf("Chapter ten")
+            every { ttsPlaybackChapterIndex } returns 0
+            every { ttsCurrentChunkIndex } returns 0
+        }
+        val anchor = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val next = ReaderChapter(mockk<Chapter> { every { id } returns 11L })
+        val page = ReaderPage(0, text = "<p>Chapter eleven</p>").apply { chapter = next }
+        next.state = ReaderChapter.State.Loaded(listOf(page))
+        next.pageLoader = object : PageLoader() {
+            override var isLocal = true
+            override suspend fun getPages() = listOf(page)
+        }
+        coEvery { viewModel.prepareNextChapterForInfiniteScroll(anchor) } returns next
+        coEvery { viewModel.translateChapterAhead(next, 11L) } throws IllegalStateException("No usable output")
+
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.activity } returns activity
+        every { viewer["preFetchNextChapterForTts"]() } answers { callOriginal() }
+        every { viewer.isInfiniteScrollEnabled() } returns true
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer getProperty "translationPreferences" } returns translations
+        coEvery { viewer["awaitPageText"](any<ReaderPage>(), any<PageLoader>(), any<Long>()) } returns true
+        coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+        val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
+        val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
+            scope = backgroundScope,
+            retryCooldownMs = 100,
+            nowMs = { testScheduler.currentTime },
+        )
+        viewer.setField("activity", activity)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", queue)
+        viewer.setField("handoffState", handoff)
+        viewer.setField("docState", readyDocState())
+
+        val prefetch = NovelWebViewViewer::class.java.getDeclaredMethod("preFetchNextChapterForTts")
+            .apply { isAccessible = true }
+        prefetch.invoke(viewer)
+        runCurrent()
+        advanceTimeBy(500)
+        repeat(3) {
+            prefetch.invoke(viewer)
+            runCurrent()
+            advanceTimeBy(100)
+        }
+
+        assertEquals(next to page, handoff.take(10))
+        coVerify(exactly = 1) { viewModel.prepareNextChapterForInfiniteScroll(anchor) }
+        coVerify(exactly = 1) { viewModel.translateChapterAhead(next, 11L) }
+        assertEquals(anchor, queue.current(), "Preparing the next chapter must not select it")
+        assertEquals(1, queue.size, "Preparation must not append the next chapter")
+    }
+
+    @Test
     fun `null next chapter retries only when a paged page remains`() = runTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
         val viewModel = mockk<ReaderViewModel>(relaxed = true)

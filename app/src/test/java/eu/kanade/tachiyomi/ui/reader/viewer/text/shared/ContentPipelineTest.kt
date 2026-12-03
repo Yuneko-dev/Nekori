@@ -4,14 +4,17 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.domain.manga.model.WordDensity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
 import eu.kanade.tachiyomi.util.TextSplitter
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.core.common.preference.Preference
 
 class ContentPipelineTest {
@@ -370,5 +373,44 @@ class ContentPipelineTest {
         // Running pre-translate again on its own output should not introduce changes
         // for HTML chapters (normalize is passthrough on HTML).
         assertEquals(pre1.text, pre2.text)
+    }
+
+    @Test
+    fun `cancellable pretranslation carries containment status while foreground stays fail open`() = runBlocking {
+        for (quarantined in listOf(false, true)) {
+            ReplacementContainmentTestFixture(quarantined).use { fixture ->
+                val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply {
+                    novelRegexReplacements.set(Json.encodeToString(listOf(fixture.rule)))
+                }
+                val reported = mutableListOf<RegexReplacementsProcessor.SkipReason>()
+                val pipeline = ContentPipeline(preferences, { reported += it }, fixture.processor::applyWithStatus)
+                val config = cfg(url = "chapter.txt")
+                val pre = pipeline.preTranslateCancellable("foo", config)
+                val expected = if (quarantined) {
+                    RegexReplacementsProcessor.SkipSummary(quarantined = 1)
+                } else {
+                    RegexReplacementsProcessor.SkipSummary(capacity = 1)
+                }
+                assertEquals(expected, pre.ruleSkips)
+                assertEquals("foo", pre.text)
+                assertEquals("foo", pipeline.process("foo", config).text)
+                assertEquals(2, reported.size)
+            }
+        }
+    }
+
+    @Test
+    fun `invalid replacement status does not become a containment deferral`() = runBlocking {
+        val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply {
+            novelRegexReplacements.set(Json.encodeToString(listOf(RegexReplacement("invalid", "[", "x"))))
+        }
+        RegexTimeout<RegexReplacementsProcessor.MatcherKey>().use { timeout ->
+            val processor = RegexReplacementsProcessor.Processor(timeout)
+            val pre = ContentPipeline(preferences, {}, processor::applyWithStatus)
+                .preTranslateCancellable("foo", cfg(url = "chapter.txt"))
+            assertEquals("foo", pre.text)
+            assertEquals(RegexReplacementsProcessor.SkipSummary(invalid = 1), pre.ruleSkips)
+            assertFalse(pre.ruleSkips.hasContainmentSkips)
+        }
     }
 }
