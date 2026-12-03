@@ -1382,6 +1382,14 @@ class ReaderViewModel @JvmOverloads constructor(
             !readerChapter.isCheckpoint &&
             page.status !is Page.State.Error
         ) {
+            // Novel progress is a scroll percentage kept in last_page_read, not the one text Page's
+            // index (always zero). Persisting this selection used to erase the saved scroll position.
+            val isNovelChapter = manga?.isNovel == true && (readerChapter.pages?.size ?: 0) <= 1
+            if (isNovelChapter) {
+                if (pageIndex == 0) maybeTriggerSyncOnChapterOpen()
+                return
+            }
+
             readerChapter.chapter.last_page_read = pageIndex
 
             // For novel chapters each chapter has exactly 1 page (the full text).

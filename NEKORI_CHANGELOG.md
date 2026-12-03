@@ -35,6 +35,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
+- Avoid persisting text-chapter page indexes over saved scroll progress, and replay the submitted chapter-search query after initialization.
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
 - Reject empty category names without trimming authored whitespace.

@@ -103,6 +103,28 @@ class ChapterSearchScreenTest {
     }
 
     @Test
+    fun `initialization replays the submitted query rather than later field edits`() = runBlocking {
+        val manga = CompletableDeferred<Manga>()
+        coEvery { getManga.await(10L) } coAnswers { manga.await() }
+        coEvery { source.fetchPageText(any()) } returns "submitted needle"
+
+        val model = createModel()
+        model.updateQuery("needle")
+        model.search()
+        assertTrue(model.state.value.pendingSearch)
+
+        // The user edits the field but does not submit this newer text while initialization is pending.
+        model.updateQuery("not submitted")
+        manga.complete(Manga.create().copy(id = 10L, source = 1L))
+
+        withTimeout(5_000) {
+            model.state.first { !it.pendingSearch && !it.isSearching && it.submittedQuery == "needle" }
+        }
+        assertTrue(model.state.value.results.isNotEmpty())
+        coVerify(exactly = 1) { source.fetchPageText(any()) }
+    }
+
+    @Test
     fun `range bounds accept comma decimals, filter chapters in order, and reject invalid bounds`() = runBlocking {
         coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns listOf(
             Chapter.create().copy(id = 21L, mangaId = 10L, chapterNumber = 1.0, sourceOrder = 3, url = "/c1"),

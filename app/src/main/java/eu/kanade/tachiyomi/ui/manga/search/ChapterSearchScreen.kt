@@ -137,7 +137,10 @@ class ChapterSearchScreen(
                         )
                     }
                 mutableState.update { it.copy(manga = manga, chapters = chapters, searchTotal = chapters.size) }
-                withUIContext { if (state.value.pendingSearch) search() }
+                withUIContext {
+                    val submitted = state.value.submittedQuery
+                    if (state.value.pendingSearch && submitted != null) searchQuery(submitted)
+                }
             }
         }
 
@@ -148,25 +151,26 @@ class ChapterSearchScreen(
 
         fun updateOptions(options: ChapterSearchOptions) {
             mutableState.update { it.copy(options = options, regexError = null) }
-            if (state.value.submittedQuery != null) search()
+            state.value.submittedQuery?.let(::searchQuery)
         }
 
         fun updateRange(from: String, to: String) {
             mutableState.update { it.copy(rangeFrom = from, rangeTo = to) }
             rangeJob?.cancel()
-            if (state.value.submittedQuery == null) return
+            val submitted = state.value.submittedQuery ?: return
             rangeJob = viewModelScope.launch {
                 delay(RANGE_SEARCH_DELAY)
-                search()
+                searchQuery(submitted)
             }
         }
 
-        fun search() {
+        fun search() = searchQuery(state.value.query)
+
+        private fun searchQuery(query: String) {
             rangeJob?.cancel()
             searchJob?.cancel()
             val generation = searchGeneration.incrementAndGet()
             val current = state.value
-            val query = current.query
             if (query.isBlank()) {
                 mutableState.update {
                     it.copy(
@@ -183,12 +187,16 @@ class ChapterSearchScreen(
                 return
             }
 
+            // Record the query being submitted before validation or any asynchronous initialization.
+            mutableState.update { it.copy(submittedQuery = query) }
+
             val regex = try {
                 ChapterTextSearch.buildRegex(query, current.options)
             } catch (e: PatternSyntaxException) {
                 mutableState.update { it.copy(regexError = e.description, isSearching = false, pendingSearch = false) }
                 return
             }
+            mutableState.update { it.copy(regexError = null) }
 
             val manga = current.manga
             val allChapters = current.chapters
@@ -225,7 +233,6 @@ class ChapterSearchScreen(
 
             mutableState.update {
                 it.copy(
-                    submittedQuery = query,
                     pendingSearch = false,
                     isSearching = true,
                     searchTotal = chapters.size,
