@@ -12,7 +12,8 @@ class ManageFilterPresets(
 ) {
     fun getPresets(sourceId: Long): FilterPresetList {
         val presets = preferences.filterPresets(sourceId).get()
-        return presets
+        val queries = preferences.filterPresetQueries(sourceId).get()
+        return FilterPresetList(presets.presets.map { it.copy(searchQuery = queries[it.id]) })
     }
 
     fun savePreset(
@@ -20,6 +21,7 @@ class ManageFilterPresets(
         name: String,
         filters: FilterList,
         setAsDefault: Boolean = false,
+        searchQuery: String? = null,
     ): Result<Unit> {
         return runCatching {
             val filterState = serializeFilters(filters)
@@ -39,6 +41,12 @@ class ManageFilterPresets(
                 currentPresets.presets + newPreset
             }
 
+            val query = searchQuery.takeIf { !setAsDefault }
+            if (query != null) {
+                val queries = preferences.filterPresetQueries(sourceId)
+                queries.set(queries.get() + (newPreset.id to query))
+            }
+
             preferences.filterPresets(sourceId).set(
                 FilterPresetList(updatedPresets),
             )
@@ -48,13 +56,8 @@ class ManageFilterPresets(
         }
     }
 
-    fun loadPresetState(sourceId: Long, presetId: Long): String? {
-        val preset = getPresets(sourceId).presets.find { it.id == presetId }
-        if (preset == null) {
-            logcat(LogPriority.WARN) { "FilterPresets: Preset $presetId not found for sourceId=$sourceId" }
-        }
-        return preset?.filterState
-    }
+    fun getPreset(sourceId: Long, presetId: Long): FilterPreset? =
+        getPresets(sourceId).presets.find { it.id == presetId }
 
     fun deletePreset(sourceId: Long, presetId: Long) {
         val currentPresets = preferences.filterPresets(sourceId).get()
@@ -63,10 +66,14 @@ class ManageFilterPresets(
         preferences.filterPresets(sourceId).set(
             FilterPresetList(updatedPresets),
         )
+        val queries = preferences.filterPresetQueries(sourceId)
+        val storedQueries = queries.get()
+        if (presetId in storedQueries) queries.set(storedQueries - presetId)
         logcat(LogPriority.INFO) { "FilterPresets: Deleted preset ${presetToDelete?.name ?: presetId}" }
     }
 
     fun setDefaultPreset(sourceId: Long, presetId: Long?) {
+        if (presetId != null && getPreset(sourceId, presetId)?.searchQuery != null) return
         val currentPresets = preferences.filterPresets(sourceId).get()
         val updatedPresets = currentPresets.presets.map { preset ->
             preset.copy(isDefault = preset.id == presetId)
@@ -79,7 +86,7 @@ class ManageFilterPresets(
     }
 
     fun getDefaultPresetState(sourceId: Long): String? {
-        val preset = getPresets(sourceId).presets.find { it.isDefault }
+        val preset = preferences.filterPresets(sourceId).get().presets.find { it.isDefault }
         return preset?.filterState
     }
 

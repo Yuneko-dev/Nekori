@@ -21,8 +21,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -105,10 +102,8 @@ fun SourceFilterDialog(
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
     onOpenPresets: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") presets: List<FilterPreset>,
-    onSavePreset: (name: String, setAsDefault: Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onLoadPreset: (Long) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onDeletePreset: (Long) -> Unit,
+    currentSearchQuery: String?,
+    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
     onFetchFilterSuggestions: FilterSuggestionsFetcher? = null,
 ) {
     val updateFilters = { onUpdate(filters) }
@@ -181,9 +176,10 @@ fun SourceFilterDialog(
 
     if (showSaveDialog) {
         SavePresetDialog(
+            hasSearchText = !currentSearchQuery.isNullOrBlank(),
             onDismiss = { showSaveDialog = false },
-            onSave = { name, setAsDefault ->
-                onSavePreset(name, setAsDefault)
+            onSave = { name, setAsDefault, includeSearchText ->
+                onSavePreset(name, setAsDefault, includeSearchText)
                 showSaveDialog = false
             },
         )
@@ -689,58 +685,4 @@ private fun TriState.toTriStateInt(): Int {
         TriState.ENABLED_IS -> Filter.TriState.STATE_INCLUDE
         TriState.ENABLED_NOT -> Filter.TriState.STATE_EXCLUDE
     }
-}
-
-@Composable
-private fun SavePresetDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, Boolean) -> Unit,
-) {
-    var presetName by remember { mutableStateOf("") }
-    var setAsDefault by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(TDMR.strings.browse_filter_preset_save_dialog_title)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = presetName,
-                    onValueChange = { presetName = it },
-                    label = { Text(stringResource(TDMR.strings.browse_filter_preset_name_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = setAsDefault,
-                        onCheckedChange = { setAsDefault = it },
-                    )
-                    Text(
-                        text = stringResource(TDMR.strings.browse_filter_preset_set_default_label),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(presetName, setAsDefault) },
-                enabled = presetName.isNotBlank(),
-            ) {
-                Text(stringResource(MR.strings.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(MR.strings.action_cancel))
-            }
-        },
-    )
 }

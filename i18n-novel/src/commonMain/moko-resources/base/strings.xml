@@ -1333,6 +1333,9 @@
     <string name="browse_filter_preset_save_dialog_title">Save Filter Preset</string>
     <string name="browse_filter_preset_name_label">Preset Name</string>
     <string name="browse_filter_preset_set_default_label">Set as default preset</string>
+    <string name="browse_filter_include_search_text">Also include current search text</string>
+    <string name="browse_filter_preset_search_text">Search: %1$s</string>
+    <string name="browse_filter_preset_search_not_default">Includes search text, so it cannot be the default</string>
     <string name="browse_filter_save_preset_cd">Save preset</string>
     <string name="browse_filter_presets_cd">Presets</string>
 

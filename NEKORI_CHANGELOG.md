@@ -22,6 +22,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Added
 - Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
+- Save optional search text with browse filter presets, restoring it consistently from the preset dialog and quick chips.
 - Allow selecting duplicate entries and updating their categories directly from the possible-duplicates dialog.
 - Add an optional classic TTS notification with paragraph progress, leaving media controls available to music players.
 - Add an optional Find and Replace pass on translated chapter text, controlled from the reader and Translation settings [#15](https://github.com/Yuneko-dev/Nekori/issues/15).

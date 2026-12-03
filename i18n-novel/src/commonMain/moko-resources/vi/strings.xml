@@ -1178,6 +1178,9 @@
     <string name="browse_filter_preset_save_dialog_title">Lưu bộ lọc</string>
     <string name="browse_filter_preset_name_label">Tên bộ lọc</string>
     <string name="browse_filter_preset_set_default_label">Đặt làm bộ lọc mặc định</string>
+    <string name="browse_filter_include_search_text">Bao gồm cả nội dung tìm kiếm hiện tại</string>
+    <string name="browse_filter_preset_search_text">Tìm kiếm: %1$s</string>
+    <string name="browse_filter_preset_search_not_default">Có kèm nội dung tìm kiếm nên không thể đặt làm mặc định</string>
     <string name="browse_filter_save_preset_cd">Lưu bộ lọc</string>
     <string name="browse_filter_presets_cd">Bộ lọc đã lưu</string>
 

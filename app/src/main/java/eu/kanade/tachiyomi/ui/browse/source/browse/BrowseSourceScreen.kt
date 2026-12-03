@@ -605,18 +605,15 @@ data class BrowseSourceScreen(
         val onDismissRequest = { viewModel.setDialog(null) }
         when (val dialog = state.dialog) {
             is BrowseSourceViewModel.Dialog.Filter -> {
-                val presets by viewModel.filterPresets.collectAsState()
                 SourceFilterDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = viewModel::dismissFilterDialog,
                     filters = state.pendingFilters, // Use pendingFilters for editing
                     onReset = viewModel::resetFilters,
-                    onFilter = { viewModel.search(filters = state.pendingFilters) }, // Apply pendingFilters on search
+                    onFilter = viewModel::applyFilters,
                     onUpdate = viewModel::setFilters,
                     onOpenPresets = viewModel::openPresetSheet,
-                    presets = presets,
+                    currentSearchQuery = state.pendingQuery,
                     onSavePreset = viewModel::saveFilterPreset,
-                    onLoadPreset = viewModel::loadFilterPreset,
-                    onDeletePreset = viewModel::deleteFilterPreset,
                     onFetchFilterSuggestions = viewModel::fetchFilterSuggestions,
                 )
             }
@@ -624,13 +621,11 @@ data class BrowseSourceScreen(
                 val presets by viewModel.filterPresets.collectAsState()
                 val autoApplyEnabled by viewModel.autoApplyFilterPresets.collectAsState()
                 FilterPresetsDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = viewModel::closePresetSheet,
                     presets = presets,
-                    currentFilters = state.filters,
+                    currentSearchQuery = state.pendingQuery,
                     autoApplyEnabled = autoApplyEnabled,
-                    onSavePreset = { name, setAsDefault ->
-                        viewModel.saveFilterPreset(name, setAsDefault)
-                    },
+                    onSavePreset = viewModel::saveFilterPreset,
                     onLoadPreset = { presetId ->
                         viewModel.loadFilterPreset(presetId)
                         // loadFilterPreset now opens the filter dialog automatically
