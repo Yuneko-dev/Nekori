@@ -39,6 +39,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Clear pending TTS session state when a chapter load reaches a terminal error.
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
+- Preserve migration filter drafts when canceling or resetting source-filter dialogs.
+- Restore novel backup memberships to same-name Novel categories before falling back to legacy All.
 - Reject empty category names without trimming authored whitespace.
 - Show the saved novel cover in individual new-chapter notifications.
 - Let users keep saved translations when manually marking chapters as read, independently of the setting that removes chapter downloads.
