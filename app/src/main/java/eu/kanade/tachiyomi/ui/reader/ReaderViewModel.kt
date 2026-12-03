@@ -1392,11 +1392,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
             readerChapter.chapter.last_page_read = pageIndex
 
-            // For novel chapters each chapter has exactly 1 page (the full text).
-            // Marking complete via page-index would always fire on selection.
-            // Novel completion is handled by saveNovelProgress (marks at >=95%).
-            val isNovelChapter = manga?.isNovel == true && (readerChapter.pages?.size ?: 0) <= 1
-            val isComplete = !isNovelChapter && readerChapter.pages?.lastIndex == pageIndex &&
+            val isComplete = readerChapter.pages?.lastIndex == pageIndex &&
                 !isSearchJumpGuarded(readerChapter.chapter.id)
             if (isComplete) {
                 readerChapter.chapter.read = true
