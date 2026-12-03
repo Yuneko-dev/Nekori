@@ -1,5 +1,7 @@
 package tachiyomi.domain.translation.model
 
+import java.util.UUID
+
 /**
  * Locates a translated chapter on disk using portable, human-readable identifiers
  * (mirrors the download layout: source name / novel title / language / chapter).
@@ -51,6 +53,8 @@ data class TranslationTask(
     val retryCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val forceRetranslate: Boolean = false,
+    // Independent of the mutable FIFO id and of millisecond timestamp collisions; retained by retries.
+    val runId: String = UUID.randomUUID().toString(),
 )
 
 /**

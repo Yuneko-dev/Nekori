@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.AIProviderType
+import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.AiExecutionConfig
 import tachiyomi.domain.translation.model.NovelAiTask
 import tachiyomi.domain.translation.model.NovelGuidelinesChoice
@@ -16,6 +17,7 @@ import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationPurpose
 import tachiyomi.domain.translation.model.TranslationRequest
 import tachiyomi.domain.translation.model.TranslationResult
+import tachiyomi.domain.translation.model.TranslationTask
 import tachiyomi.domain.translation.model.UserGuidelines
 import tachiyomi.domain.translation.service.TranslationPreferences
 
@@ -101,16 +103,113 @@ class TranslationEngineManagerTest {
     fun `chapter snapshot keeps novel guidelines and engine after settings change`() = runTest {
         aiSettings.saveProvider(provider("active"))
         useEngine(TranslationPurpose.CHAPTER, TranslationEngineId.LLM)
+        preferences.requestRetryCount().set(1)
+        preferences.structuredOutput().set(true)
         val target = NovelTarget(Long.MAX_VALUE, "/novel/a#part")
         aiSettings.saveChoice(target, NovelAiTask.TRANSLATION, NovelGuidelinesChoice("custom", text = "For A"), "[]")
         val snapshot = manager.resolve(TranslationPurpose.CHAPTER, target)
         useEngine(TranslationPurpose.CHAPTER, TranslationEngineId.GOOGLE_FREE)
         preferences.novelGuidelinesJson().set("[]")
+        preferences.requestRetryCount().set(0)
+        preferences.structuredOutput().set(false)
         manager.translate(snapshot, TranslationRequest(listOf("title"), "en", "vi"))
         llm.lastRequest?.config?.guidelines shouldBe "For A"
+        llm.lastRequest?.structuredOutput shouldBe true
+        snapshot.requestRetries shouldBe 1
         manager.translate(snapshot, TranslationRequest(listOf("chunk"), "en", "vi"))
         llm.lastRequest?.config?.guidelines shouldBe "For A"
+        llm.lastRequest?.structuredOutput shouldBe true
         free.lastRequest shouldBe null
+    }
+
+    @Test
+    fun `request retry count stays fixed after resolving the chapter`() = runTest {
+        useEngine(TranslationPurpose.CHAPTER, TranslationEngineId.GOOGLE_FREE)
+        preferences.requestRetryCount().set(1)
+        val snapshot = manager.resolve(TranslationPurpose.CHAPTER)
+        preferences.requestRetryCount().set(0)
+        var calls = 0
+        free.translateBlock = { request ->
+            calls++
+            if (calls == 1) {
+                TranslationResult.Error("retry once", AiErrorCode.RATE_LIMITED)
+            } else {
+                TranslationResult.Success(request.texts)
+            }
+        }
+
+        manager.translate(snapshot, TranslationRequest(listOf("text"), "en", "vi"))
+
+        calls shouldBe 2
+    }
+
+    @Test
+    fun `active dependency cancellation restores the exact task identity without replacing a newer task`() {
+        val task = TranslationTask(
+            chapterId = 9,
+            mangaId = 3,
+            sourceLanguage = "en",
+            targetLanguage = "vi",
+            forceRetranslate = true,
+            runId = "active-run",
+        )
+        val pending = java.util.concurrent.ConcurrentHashMap<Long, TranslationTask>()
+
+        preserveTaskForQueueCancellation(
+            queueMap = pending,
+            task = task,
+            queueJobActive = true,
+            userRequestedCancel = false,
+            completed = false,
+        ) shouldBe QueueCancellationDisposition.PROPAGATE
+
+        pending[task.chapterId] shouldBe task
+        pending[task.chapterId]?.runId shouldBe "active-run"
+
+        val newer = task.copy(runId = "newer-force")
+        pending[task.chapterId] = newer
+        preserveTaskForQueueCancellation(
+            queueMap = pending,
+            task = task,
+            queueJobActive = true,
+            userRequestedCancel = false,
+            completed = false,
+        ) shouldBe QueueCancellationDisposition.PROPAGATE
+        pending[task.chapterId] shouldBe newer
+    }
+
+    @Test
+    fun `queue cancellation handling retains stop semantics and consumes only explicit cancel`() {
+        val task = TranslationTask(chapterId = 10, mangaId = 3, sourceLanguage = "en", targetLanguage = "vi")
+        val pending = java.util.concurrent.ConcurrentHashMap<Long, TranslationTask>()
+
+        preserveTaskForQueueCancellation(
+            pending,
+            task,
+            queueJobActive = true,
+            userRequestedCancel = true,
+            completed = false,
+        ) shouldBe QueueCancellationDisposition.CONSUME_USER_CANCEL
+        pending.isEmpty() shouldBe true
+
+        preserveTaskForQueueCancellation(
+            pending,
+            task,
+            queueJobActive = false,
+            userRequestedCancel = false,
+            completed = false,
+        ) shouldBe QueueCancellationDisposition.PROPAGATE
+        pending[task.chapterId] shouldBe task
+
+        pending.clear()
+        preserveTaskForQueueCancellation(
+            pending,
+            task,
+            queueJobActive = false,
+            userRequestedCancel = false,
+            completed = true,
+        ) shouldBe QueueCancellationDisposition.PROPAGATE
+        pending.isEmpty() shouldBe true
     }
 
     @Test
@@ -144,6 +243,9 @@ class TranslationEngineManagerTest {
         var configChecked: AiExecutionConfig? = null
         var lastRequest: TranslationRequest? = null
         var configurationChecks = 0
+        var translateBlock: (TranslationRequest) -> TranslationResult = { request ->
+            TranslationResult.Success(request.texts)
+        }
 
         override fun isConfigured(config: AiExecutionConfig?): Boolean {
             configurationChecks++
@@ -153,7 +255,7 @@ class TranslationEngineManagerTest {
 
         override suspend fun translate(request: TranslationRequest): TranslationResult {
             lastRequest = request
-            return TranslationResult.Success(request.texts)
+            return translateBlock(request)
         }
     }
 }

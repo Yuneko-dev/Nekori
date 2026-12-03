@@ -82,6 +82,8 @@ data class TranslationRequest(
     val context: TranslationContext? = null,
     /** Filled in by TranslationEngineManager; callers name a purpose instead of building this. */
     val config: AiExecutionConfig? = null,
+    /** Snapshotted by the manager so every request in one chapter uses the same output contract. */
+    val structuredOutput: Boolean? = null,
 )
 
 @Serializable

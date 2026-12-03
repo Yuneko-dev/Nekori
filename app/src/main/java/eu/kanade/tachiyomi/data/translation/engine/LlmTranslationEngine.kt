@@ -40,7 +40,7 @@ class LlmTranslationEngine(
     override suspend fun translate(request: TranslationRequest): TranslationResult {
         val config = request.config
             ?: return TranslationResult.Error("No AI provider configured", AiErrorCode.REQUEST_INVALID)
-        val structured = preferences.structuredOutput().get()
+        val structured = request.structuredOutput ?: preferences.structuredOutput().get()
         val prompt = LlmPromptBuilder.build(
             texts = request.texts,
             sourceLanguage = LanguageCodes.getDisplayName(request.sourceLanguage),

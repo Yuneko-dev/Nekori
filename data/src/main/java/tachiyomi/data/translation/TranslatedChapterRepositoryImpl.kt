@@ -159,8 +159,19 @@ class TranslatedChapterRepositoryImpl(
     private fun fileName(locator: TranslationLocator): String =
         chapterFileBase(locator.chapterName, locator.chapterUrl) + ".html"
 
+    // A previous complete is retained until the replacement has been promoted successfully.
+    private fun previousFileName(locator: TranslationLocator): String =
+        chapterFileBase(locator.chapterName, locator.chapterUrl) + ".previous"
+
     private fun tmpFileName(locator: TranslationLocator): String =
         chapterFileBase(locator.chapterName, locator.chapterUrl) + ".html.tmp"
+
+    // Not read as a checkpoint or a complete translation. Fits the existing filename byte budget.
+    private fun tmpScratchName(locator: TranslationLocator): String =
+        chapterFileBase(locator.chapterName, locator.chapterUrl) + ".tmp.new"
+
+    private fun tmpPreviousName(locator: TranslationLocator): String =
+        chapterFileBase(locator.chapterName, locator.chapterUrl) + ".tmp.old"
 
     private fun findNovelDir(sourceName: String, novelTitle: String): UniFile? =
         translationsDir.findFile(sourceDirName(sourceName))?.findFile(novelDirName(novelTitle))
@@ -251,14 +262,15 @@ class TranslatedChapterRepositoryImpl(
         // concurrent read could win the promotion and make the writer's own rename fail.
         val file = withNovelLock(locator.sourceName, locator.novelTitle) {
             langDir.findFile(name)?.takeIf { it.exists() }
+                ?: recoverPreviousTranslation(langDir, name, previousFileName(locator))
                 ?: recoverPendingTranslation(langDir, name)
         } ?: return@withContext null
         val meta = parseUniFile(file) ?: return@withContext null
         toTranslatedChapter(meta, targetLanguage)
     }
 
-    // If upsertTranslation crashed after deleting the destination but before renaming its scratch
-    // in, the data survives only as "<name>.saving". Promote it so no committed write is lost, but
+    // If upsertTranslation crashed after moving the destination aside but before renaming its scratch
+    // in, the data survives only as "<name>.previous". Promote it so no committed write is lost, but
     // only when it holds content: a crash right after createFile leaves an empty/header-only scratch
     // that must not be promoted and served as a complete translation.
     private fun recoverPendingTranslation(langDir: UniFile, name: String): UniFile? {
@@ -269,6 +281,29 @@ class TranslatedChapterRepositoryImpl(
             return null
         }
         return if (scratch.renameTo(name)) langDir.findFile(name)?.takeIf { it.exists() } else null
+    }
+
+    // Prefer the last committed complete over a replacement still waiting in .saving. If SAF
+    // cannot rename the backup back, it is still readable in place and remains the fallback.
+    private fun recoverPreviousTranslation(langDir: UniFile, name: String, previousName: String): UniFile? {
+        val previous = langDir.findFile(previousName)?.takeIf { it.exists() } ?: return null
+        return if (previous.renameTo(name)) langDir.findFile(name)?.takeIf { it.exists() } ?: previous else previous
+    }
+
+    private fun restorePreviousTranslation(dir: UniFile, previousName: String, name: String, hadPrevious: Boolean) {
+        if (hadPrevious && dir.findFile(name)?.exists() != true) {
+            dir.findFile(previousName)?.renameTo(name)
+        }
+    }
+
+    /** A failed SAF deletion must not leave a recoverable copy that makes a deleted value reappear. */
+    private fun deleteFile(file: UniFile, name: String) {
+        if (!file.exists()) return
+        check(file.delete() && !file.exists()) { "Failed to delete translation file: $name" }
+    }
+
+    private fun deleteIfExists(dir: UniFile, name: String) {
+        dir.findFile(name)?.let { deleteFile(it, name) }
     }
 
     // A ".saving" scratch only counts as a real translation once it holds content: a crash right
@@ -289,7 +324,9 @@ class TranslatedChapterRepositoryImpl(
                 ?.filter { it.isDirectory }
                 ?.mapNotNull { langDir ->
                     val lang = langDir.name ?: return@mapNotNull null
-                    val file = langDir.findFile(target) ?: return@mapNotNull null
+                    val file = langDir.findFile(target)
+                        ?: langDir.findFile(previousFileName(locator))
+                        ?: return@mapNotNull null
                     val meta = parseUniFile(file) ?: return@mapNotNull null
                     toTranslatedChapter(meta, lang)
                 }
@@ -318,7 +355,8 @@ class TranslatedChapterRepositoryImpl(
         chapters.forEach { ref ->
             val target = "${chapterFileBase(ref.name, ref.url)}.html"
             val translations = langFiles.mapNotNull { (lang, files) ->
-                val file = files[target] ?: return@mapNotNull null
+                val previous = "${chapterFileBase(ref.name, ref.url)}.previous"
+                val file = files[target] ?: files[previous] ?: return@mapNotNull null
                 val meta = parseUniFile(file) ?: return@mapNotNull null
                 toTranslatedChapter(meta, lang)
             }
@@ -334,7 +372,9 @@ class TranslatedChapterRepositoryImpl(
             // A recoverable ".saving" scratch counts as translated so a crash before the final rename
             // doesn't make the badge/skip-translated logic re-translate over the recovered write; an
             // empty scratch (crash before the write) does not, matching recoverPendingTranslation.
-            langDir.findFile(name) != null || savingHasContent(langDir.findFile("$name.saving"))
+            langDir.findFile(name)?.exists() == true ||
+                langDir.findFile(previousFileName(locator))?.exists() == true ||
+                savingHasContent(langDir.findFile("$name.saving"))
         }
 
     override suspend fun filterTranslatedChapters(
@@ -355,6 +395,7 @@ class TranslatedChapterRepositoryImpl(
             val n = file.name ?: return@forEach
             when {
                 n.endsWith(".html.saving") -> if (savingHasContent(file)) present.add(n.removeSuffix(".saving"))
+                n.endsWith(".previous") -> present.add(n.removeSuffix(".previous") + ".html")
                 n.endsWith(".html") -> present.add(n)
             }
         }
@@ -373,8 +414,17 @@ class TranslatedChapterRepositoryImpl(
                 val dir = getOrCreateLangDir(locator, translatedChapter.targetLanguage)
                     ?: throw IllegalStateException("Failed to create translation dir for ${locator.novelTitle}")
                 val name = fileName(locator)
+                val previousName = previousFileName(locator)
                 val meta = buildMetaComment(translatedChapter.engineId, translatedChapter.dateTranslated)
                 val content = (meta + translatedChapter.translatedContent).toByteArray()
+
+                // Recover a prior interrupted swap before beginning another one; do not delete the
+                // only committed copy if its provider cannot restore it.
+                if (dir.findFile(name)?.exists() != true) {
+                    val previous = dir.findFile(previousName)?.takeIf { it.exists() }
+                    if (previous != null) check(previous.renameTo(name)) { "Failed to restore previous translation" }
+                }
+                dir.findFile(previousName)?.let { check(it.delete()) { "Failed to clear previous translation" } }
 
                 // Write to a scratch file then swap it in so a crash mid-write can't leave a
                 // truncated translation. ".saving" is not read back (reads require ".html").
@@ -384,14 +434,25 @@ class TranslatedChapterRepositoryImpl(
                     ?: throw IllegalStateException("Failed to create translation file: $name")
                 scratch.openOutputStream().use { it.write(content) }
 
-                dir.findFile(name)?.delete()
-                if (!scratch.renameTo(name)) {
-                    // Leave the scratch; getTranslatedChapter recovers it, so a failed rename
-                    // (or a crash before this point) doesn't lose the just-written translation.
+                val current = dir.findFile(name)?.takeIf { it.exists() }
+                if (current != null && !current.renameTo(previousName)) {
+                    throw IllegalStateException("Failed to retain previous translation: $name")
+                }
+                val promoted = try {
+                    scratch.renameTo(name)
+                } catch (e: Exception) {
+                    restorePreviousTranslation(dir, previousName, name, current != null)
+                    throw e
+                }
+                if (!promoted) {
+                    restorePreviousTranslation(dir, previousName, name, current != null)
                     throw IllegalStateException("Failed to finalize translation file: $name")
                 }
+                dir.findFile(previousName)?.delete()
 
                 dir.findFile(tmpFileName(locator))?.delete()
+                dir.findFile(tmpScratchName(locator))?.delete()
+                dir.findFile(tmpPreviousName(locator))?.delete()
                 Unit
             }
         }
@@ -405,10 +466,40 @@ class TranslatedChapterRepositoryImpl(
                 val meta = buildMetaComment(translatedChapter.engineId, translatedChapter.dateTranslated)
                 val content = (meta + translatedChapter.translatedContent).toByteArray()
 
-                dir.findFile(name)?.delete()
-                val file = dir.createFile(name)
+                // A failed open/write/close must not truncate the previous checkpoint. The app
+                // additionally requires the envelope's end sentinel before accepting a resume.
+                val scratchName = tmpScratchName(locator)
+                dir.findFile(scratchName)?.let { check(it.delete()) { "Failed to remove checkpoint scratch" } }
+                val previousName = tmpPreviousName(locator)
+                if (dir.findFile(name)?.exists() != true) {
+                    val previous = dir.findFile(previousName)?.takeIf { it.exists() }
+                    if (previous != null) check(previous.renameTo(name)) { "Failed to restore old checkpoint" }
+                }
+                dir.findFile(previousName)?.let { check(it.delete()) { "Failed to clear old checkpoint" } }
+                val scratch = dir.createFile(scratchName)
                     ?: throw IllegalStateException("Failed to create tmp translation file: $name")
-                file.openOutputStream().use { it.write(content) }
+                try {
+                    scratch.openOutputStream().use { it.write(content) }
+                } catch (e: Exception) {
+                    scratch.delete()
+                    throw e
+                }
+                val current = dir.findFile(name)?.takeIf { it.exists() }
+                if (current != null) check(current.renameTo(previousName)) { "Failed to retain old checkpoint" }
+                val promoted = try {
+                    scratch.renameTo(name)
+                } catch (e: Exception) {
+                    if (current != null) dir.findFile(previousName)?.renameTo(name)
+                    throw e
+                }
+                if (!promoted) {
+                    if (current != null) {
+                        check(dir.findFile(previousName)?.renameTo(name) == true) { "Failed to restore old checkpoint" }
+                    }
+                    throw IllegalStateException("Failed to finalize checkpoint")
+                }
+                dir.findFile(previousName)?.delete()
+                Unit
             }
         }
 
@@ -416,9 +507,14 @@ class TranslatedChapterRepositoryImpl(
         locator: TranslationLocator,
         targetLanguage: String,
     ): TranslatedChapter? = withContext(Dispatchers.IO) {
-        val file = findLangDir(locator, targetLanguage)?.findFile(tmpFileName(locator)) ?: return@withContext null
-        val meta = parseUniFile(file) ?: return@withContext null
-        toTranslatedChapter(meta, targetLanguage)
+        withNovelLock(locator.sourceName, locator.novelTitle) {
+            val langDir = findLangDir(locator, targetLanguage) ?: return@withNovelLock null
+            val file = langDir.findFile(tmpFileName(locator))
+                ?: langDir.findFile(tmpPreviousName(locator))
+                ?: return@withNovelLock null
+            val meta = parseUniFile(file) ?: return@withNovelLock null
+            toTranslatedChapter(meta, targetLanguage)
+        }
     }
 
     // Delete operations
@@ -428,9 +524,14 @@ class TranslatedChapterRepositoryImpl(
             withNovelLock(locator.sourceName, locator.novelTitle) {
                 findLangDir(locator, targetLanguage)?.let { dir ->
                     val name = fileName(locator)
-                    dir.findFile(name)?.delete()
-                    dir.findFile("$name.saving")?.delete()
-                    dir.findFile(tmpFileName(locator))?.delete()
+                    // Remove recoverable backups/scratches first. If a provider refuses, keep the
+                    // canonical file in place and report failure rather than resurrecting a delete.
+                    deleteIfExists(dir, previousFileName(locator))
+                    deleteIfExists(dir, "$name.saving")
+                    deleteIfExists(dir, tmpScratchName(locator))
+                    deleteIfExists(dir, tmpPreviousName(locator))
+                    deleteIfExists(dir, tmpFileName(locator))
+                    deleteIfExists(dir, name)
                 }
             }
             Unit
@@ -441,12 +542,17 @@ class TranslatedChapterRepositoryImpl(
             val novelDir = findNovelDir(locator.sourceName, locator.novelTitle) ?: return@withNovelLock
             val target = fileName(locator)
             val tmp = tmpFileName(locator)
+            val scratch = tmpScratchName(locator)
+            val tmpPrevious = tmpPreviousName(locator)
             novelDir.listFiles()
                 ?.filter { it.isDirectory }
                 ?.forEach { langDir ->
-                    langDir.findFile(target)?.delete()
-                    langDir.findFile("$target.saving")?.delete()
-                    langDir.findFile(tmp)?.delete()
+                    deleteIfExists(langDir, previousFileName(locator))
+                    deleteIfExists(langDir, "$target.saving")
+                    deleteIfExists(langDir, scratch)
+                    deleteIfExists(langDir, tmpPrevious)
+                    deleteIfExists(langDir, tmp)
+                    deleteIfExists(langDir, target)
                 }
         }
         Unit
@@ -462,17 +568,40 @@ class TranslatedChapterRepositoryImpl(
             val novelDir = findNovelDir(sourceName, novelTitle) ?: return@withNovelLock
             val wanted = chapters.flatMapTo(HashSet()) {
                 val base = chapterFileBase(it.name, it.url)
-                listOf("$base.html", "$base.html.saving", "$base.html.tmp")
+                listOf(
+                    "$base.html",
+                    "$base.html.saving",
+                    "$base.previous",
+                    "$base.html.tmp",
+                    "$base.tmp.new",
+                    "$base.tmp.old",
+                )
             }
             novelDir.listFiles()
                 ?.filter { it.isDirectory }
                 ?.forEach { langDir ->
-                    langDir.listFiles()
-                        ?.filter { it.name in wanted }
-                        ?.forEach { it.delete() }
+                    // Keep the one directory listing per language. In particular, do not turn this
+                    // bulk operation into one SAF findFile query per candidate name.
+                    val files = langDir.listFiles()
+                        ?.mapNotNull { file -> file.name?.let { it to file } }
+                        ?.toMap()
+                        .orEmpty()
+                    wanted.sortedWith(compareBy(::deletionPriority).thenBy { it }).forEach { name ->
+                        files[name]?.let { deleteFile(it, name) }
+                    }
                 }
         }
         Unit
+    }
+
+    private fun deletionPriority(name: String): Int = when {
+        name.endsWith(".previous") ||
+            name.endsWith(".html.saving") ||
+            name.endsWith(".tmp.new") ||
+            name.endsWith(".tmp.old") ||
+            name.endsWith(".html.tmp") -> 0
+        name.endsWith(".html") -> 1
+        else -> 2
     }
 
     override suspend fun deleteAllForManga(sourceName: String, novelTitle: String) = withContext(Dispatchers.IO) {
@@ -497,17 +626,18 @@ class TranslatedChapterRepositoryImpl(
             novelDir.listFiles()
                 ?.filter { it.isDirectory }
                 ?.forEach { langDir ->
-                    listOf(".html", ".html.saving", ".html.tmp").forEach { suffix ->
-                        val oldFile = langDir.findFile("$oldBase$suffix") ?: return@forEach
-                        val newName = "$newBase$suffix"
-                        if (langDir.findFile(newName) == null) {
-                            if (!oldFile.renameTo(newName)) {
-                                logcat(LogPriority.ERROR) {
-                                    "Failed to rename translation file '$oldBase$suffix' -> '$newName'"
+                    listOf(".html", ".html.saving", ".previous", ".html.tmp", ".tmp.new", ".tmp.old")
+                        .forEach { suffix ->
+                            val oldFile = langDir.findFile("$oldBase$suffix") ?: return@forEach
+                            val newName = "$newBase$suffix"
+                            if (langDir.findFile(newName) == null) {
+                                if (!oldFile.renameTo(newName)) {
+                                    logcat(LogPriority.ERROR) {
+                                        "Failed to rename translation file '$oldBase$suffix' -> '$newName'"
+                                    }
                                 }
                             }
                         }
-                    }
                 }
         }
         Unit
@@ -673,7 +803,11 @@ class TranslatedChapterRepositoryImpl(
                 val lock = novelLocks.computeIfAbsent("$srcName/$novelName") { Any() }
                 synchronized(lock) {
                     allFilesRecursive(novelDir)
-                        .filter { it.name?.endsWith(".html.tmp") == true }
+                        .filter {
+                            it.name?.let { name ->
+                                name.endsWith(".html.tmp") || name.endsWith(".tmp.new") || name.endsWith(".tmp.old")
+                            } == true
+                        }
                         .forEach {
                             freed += it.length()
                             it.delete()

@@ -79,6 +79,16 @@ class LlmTranslationEngineTest {
     }
 
     @Test
+    fun `resolved structured output overrides a later preference change`() = runTest {
+        preferences.structuredOutput().set(true)
+        val sent = captureRequest()
+
+        engine.translate(request().copy(structuredOutput = false))
+
+        sent().outputFormat shouldBe LlmOutputFormat.Text
+    }
+
+    @Test
     fun `a response the parser cannot read is a structured output error`() = runTest {
         preferences.structuredOutput().set(true)
         coEvery { generator.generate(any(), any()) } returns LlmResult.Success("""{"unexpected":true}""")

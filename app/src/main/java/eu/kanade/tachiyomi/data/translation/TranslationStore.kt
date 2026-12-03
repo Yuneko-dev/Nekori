@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import tachiyomi.domain.translation.model.TranslationStatus
 import tachiyomi.domain.translation.model.TranslationTask
 import java.io.File
+import java.util.UUID
 
 /**
  * Store for persisting the translation queue across app restarts.
@@ -42,6 +43,7 @@ class TranslationStore(
                     retryCount = task.retryCount,
                     createdAt = task.createdAt,
                     forceRetranslate = task.forceRetranslate,
+                    runId = task.runId,
                 )
             }
             storeFile.writeText(json.encodeToString(serializable))
@@ -74,6 +76,7 @@ class TranslationStore(
                         retryCount = task.retryCount,
                         createdAt = task.createdAt,
                         forceRetranslate = task.forceRetranslate,
+                        runId = task.runId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
                     )
                 } catch (e: Exception) {
                     null
@@ -112,5 +115,6 @@ class TranslationStore(
         val retryCount: Int = 0,
         val createdAt: Long,
         val forceRetranslate: Boolean = false,
+        val runId: String? = null,
     )
 }

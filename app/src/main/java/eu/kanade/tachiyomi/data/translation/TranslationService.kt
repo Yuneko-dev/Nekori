@@ -12,10 +12,11 @@ import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +30,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChapter
@@ -123,8 +126,6 @@ class TranslationService(
         queue.map { it.copy(sourceLanguage = sourceLanguage, targetLanguage = targetLanguage) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    private var translationJob: Job? = null
-
     private val _progressState = MutableStateFlow(
         TranslationProgress(
             totalChapters = 0,
@@ -139,6 +140,27 @@ class TranslationService(
 
     private val _isPaused = MutableStateFlow(false)
     val isPaused = _isPaused.asStateFlow()
+
+    private val queueRunner = TranslationQueueRunner(
+        scope = scope,
+        hasWork = { queueMap.isNotEmpty() },
+        onRunningChanged = { running ->
+            _isPaused.value = false
+            if (!running) _currentTranslatingChapterId.value = null
+            _progressState.update {
+                it.copy(
+                    isRunning = running,
+                    isPaused = false,
+                    isCancelling = false,
+                    currentChapterName = null,
+                    currentChapterProgress = 0f,
+                    currentChunkIndex = 0,
+                    totalChunks = 0,
+                )
+            }
+        },
+        process = { processQueue() },
+    )
 
     init {
         // Restore persisted queue; synchronous so an early enqueue can't clobber the file before restore
@@ -254,98 +276,97 @@ class TranslationService(
      * Start processing the translation queue.
      */
     fun start() {
-        if (translationJob?.isActive == true) return
+        queueRunner.start()
+    }
 
-        _isPaused.value = false
+    private suspend fun processQueue() = coroutineScope {
+        while (isActive && queueMap.isNotEmpty()) {
+            if (_isPaused.value) {
+                delay(PAUSE_POLL_DELAY_MS)
+                continue
+            }
 
-        translationJob = scope.launch {
-            while (isActive && queueMap.isNotEmpty()) {
-                if (_isPaused.value) {
-                    delay(PAUSE_POLL_DELAY_MS)
-                    continue
+            // Pick highest-priority task (fix 4.3)
+            val polled = pollHighestPriority() ?: break
+            // Languages follow current prefs, matching engine selection which resolves at translate time
+            val task = polled.copy(
+                sourceLanguage = translationPreferences.sourceLanguage().get(),
+                targetLanguage = translationPreferences.targetLanguage().get(),
+            )
+
+            currentTask = task
+            _currentTranslatingChapterId.value = task.chapterId
+            var completed = false
+
+            try {
+                // Resolve chapter name for progress display
+                val chapterNameForProgress = try {
+                    getChapter.await(task.chapterId)?.name ?: "Chapter ${task.chapterId}"
+                } catch (_: Exception) {
+                    "Chapter ${task.chapterId}"
                 }
 
-                // Pick highest-priority task (fix 4.3)
-                val polled = pollHighestPriority() ?: break
-                // Languages follow current prefs, matching engine selection which resolves at translate time
-                val task = polled.copy(
-                    sourceLanguage = translationPreferences.sourceLanguage().get(),
-                    targetLanguage = translationPreferences.targetLanguage().get(),
-                )
+                _progressState.update { current ->
+                    current.copy(
+                        currentChapterName = chapterNameForProgress,
+                        currentChapterProgress = 0f,
+                    )
+                }
 
-                currentTask = task
-                _currentTranslatingChapterId.value = task.chapterId
+                translateChapter(task)
+                completed = true
 
-                try {
-                    // Resolve chapter name for progress display
-                    val chapterNameForProgress = try {
-                        getChapter.await(task.chapterId)?.name ?: "Chapter ${task.chapterId}"
-                    } catch (_: Exception) {
-                        "Chapter ${task.chapterId}"
-                    }
+                _progressState.update { current ->
+                    current.copy(
+                        completedChapters = current.completedChapters + 1,
+                        currentChapterProgress = 1f,
+                    )
+                }
 
-                    _progressState.update { current ->
-                        current.copy(
-                            isRunning = true,
-                            currentChapterName = chapterNameForProgress,
-                            currentChapterProgress = 0f,
-                        )
-                    }
-
-                    translateChapter(task)
-
-                    _progressState.update { current ->
-                        current.copy(
-                            completedChapters = current.completedChapters + 1,
-                            currentChapterProgress = 1f,
-                        )
-                    }
-
-                    // Rate limiting delay
-                    val delayMs = translationPreferences.rateLimitDelayMs().get()
-                    if (delayMs > 0) {
-                        delay(delayMs.toLong())
-                    }
-                } catch (e: CancellationException) {
-                    // Two different things land here. A user cancel ([cancel]) asks to drop *this*
-                    // chapter - its partial progress is already saved as .tmp - so the queue keeps
-                    // going, matching what the button offers ("Cancel current translation"). A
-                    // cancellation raised while the flag is clear came from the job itself (scope
-                    // teardown) and has to keep propagating; swallowing it would spin this loop
-                    // against a dead coroutine.
-                    if (!_progressState.value.isCancelling) throw e
-                    logcat(LogPriority.DEBUG) { "Translation cancelled by user for chapter ${task.chapterId}" }
-                } catch (e: Exception) {
-                    logcat(LogPriority.ERROR, e) { "Translation failed for chapter ${task.chapterId}" }
-                    // Re-queue failed task with lower priority if retry count is low
-                    val retryCount = task.retryCount + 1
-                    if (retryCount < MAX_TASK_RETRIES) {
-                        queueMap[task.chapterId] = task.copy(
+                // Rate limiting delay
+                val delayMs = translationPreferences.rateLimitDelayMs().get()
+                if (delayMs > 0) {
+                    delay(delayMs.toLong())
+                }
+            } catch (e: CancellationException) {
+                // stop() must retain the task identity for its saved checkpoint, but an explicit
+                // chapter cancel drops only this task. A newer queued force supersedes it.
+                when (
+                    preserveTaskForQueueCancellation(
+                        queueMap = queueMap,
+                        task = task,
+                        queueJobActive = currentCoroutineContext().isActive,
+                        userRequestedCancel = _progressState.value.isCancelling,
+                        completed = completed,
+                    )
+                ) {
+                    QueueCancellationDisposition.PROPAGATE -> throw e
+                    QueueCancellationDisposition.CONSUME_USER_CANCEL -> Unit
+                }
+                logcat(LogPriority.DEBUG) { "Translation cancelled by user for chapter ${task.chapterId}" }
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Translation failed for chapter ${task.chapterId}" }
+                // Preserve a newer forced task for this chapter. It owns a different checkpoint;
+                // retrying this task must never overwrite it in the queue.
+                val retryCount = task.retryCount + 1
+                if (retryCount < MAX_TASK_RETRIES) {
+                    queueMap.putIfAbsent(
+                        task.chapterId,
+                        task.copy(
                             status = TranslationStatus.FAILED,
                             errorMessage = e.message,
                             retryCount = retryCount,
-                        )
-                    } else {
-                        logcat(LogPriority.ERROR) { "Max retries reached for chapter ${task.chapterId}, skipping" }
-                    }
-                } finally {
-                    currentTask = null
-                    _currentTranslatingChapterId.value = null
-                    // The cancel request is scoped to one chapter, so it is consumed here on every
-                    // exit path - including the chapter that finished before any chunk read it.
-                    // Nothing else clears it in practice ([stop] does, but has no caller), and a
-                    // flag left set made every later chapter die on its first chunk.
-                    _progressState.update { it.copy(isCancelling = false) }
-                    publishQueueState()
+                        ),
+                    )
+                } else {
+                    logcat(LogPriority.ERROR) { "Max retries reached for chapter ${task.chapterId}, skipping" }
                 }
-            }
-
-            _progressState.update { current ->
-                current.copy(
-                    isRunning = false,
-                    currentChapterName = null,
-                    currentChapterProgress = 0f,
-                )
+            } finally {
+                currentTask = null
+                _currentTranslatingChapterId.value = null
+                // The cancel request is scoped to one chapter and must not poison the next task.
+                _progressState.update { it.copy(isCancelling = false) }
+                publishQueueState()
             }
         }
     }
@@ -374,7 +395,7 @@ class TranslationService(
     fun resume() {
         _isPaused.value = false
         _progressState.update { it.copy(isPaused = false) }
-        if (translationJob?.isActive != true && queueMap.isNotEmpty()) {
+        if (!queueRunner.isRunning() && queueMap.isNotEmpty()) {
             start()
         }
     }
@@ -383,20 +404,7 @@ class TranslationService(
      * Stop translation processing.
      */
     fun stop() {
-        translationJob?.cancel()
-        translationJob = null
-        _currentTranslatingChapterId.value = null
-        _progressState.update {
-            it.copy(
-                isRunning = false,
-                isPaused = false,
-                isCancelling = false,
-                currentChapterName = null,
-                currentChapterProgress = 0f,
-                currentChunkIndex = 0,
-                totalChunks = 0,
-            )
-        }
+        queueRunner.stop()
     }
 
     /**
@@ -404,13 +412,15 @@ class TranslationService(
      * The current chunk will finish, then partial progress will be saved.
      */
     fun cancel() {
-        _progressState.update { it.copy(isCancelling = true) }
+        if (currentTask != null && queueRunner.isRunning()) {
+            _progressState.update { it.copy(isCancelling = true) }
+        }
     }
 
     /**
      * Check if translation service is running.
      */
-    fun isRunning(): Boolean = translationJob?.isActive == true
+    fun isRunning(): Boolean = queueRunner.isRunning()
 
     /**
      * Get the current queue size.
@@ -484,78 +494,82 @@ class TranslationService(
             }
         }
 
-        // Extract and preserve media tags (delegated — fix SRP)
-        val translationPlan = TranslationHtmlUtils.prepareTranslation(allContent)
+        translateDocument(allContent, chapter.name, locator, task, resolved)
+    }
+
+    /** Background-only path. Inline reader translation deliberately has no partial-resume contract. */
+    internal suspend fun translateDocument(
+        content: String,
+        title: String,
+        locator: TranslationLocator,
+        task: TranslationTask,
+        resolved: TranslationEngineManager.Resolved,
+    ) {
+        val engine = resolved.engine
+        val requestRetries = resolved.requestRetries
+        val structuredOutput = resolved.structuredOutput
+        val translationPlan = TranslationHtmlUtils.prepareTranslation(content)
         val paragraphs = translationPlan.texts
 
         if (paragraphs.isEmpty()) {
-            logcat(LogPriority.WARN) { "No translatable text in chapter ${chapter.name}, skipping" }
-            return@withContext
+            logcat(LogPriority.WARN) { "No translatable text in chapter, skipping" }
+            return
         }
 
-        logcat(LogPriority.DEBUG) { "Translating ${paragraphs.size} paragraphs for chapter ${chapter.name}" }
-
         val chunks = chunkForTranslation(paragraphs, engine.id)
-
-        logcat(LogPriority.DEBUG) { "Grouped into ${chunks.size} chunks for ${engine.name}" }
+        val dispatch = chunkDispatchFor(engine.id)
+        // Compare recipes across queue retries/restores without persisting keys, headers or Guidelines.
+        // Title/chunks/request retries still all receive the same resolved AI snapshot.
+        val recipeHash = translationFingerprint(
+            listOf(
+                "nekori-html-slots-v1",
+                engine.id.key,
+                task.sourceLanguage,
+                task.targetLanguage,
+                resolved.config?.provider?.let { Json.encodeToString(it) },
+                resolved.config?.apiKey,
+                resolved.config?.guidelines,
+                dispatch.anchoringParagraphs.toString(),
+                structuredOutput.toString(),
+                requestRetries.toString(),
+                translationPreferences.splitLargeChapters().get().toString(),
+                translationPreferences.translationChunkMode().get(),
+                translationPreferences.translationChunkSize().get().toString(),
+                translationPreferences.translationChunkWordLimit().get().toString(),
+            ) + when (engine.id) {
+                TranslationEngineId.LIBRE -> listOf(
+                    translationPreferences.libreTranslateUrl().get(),
+                    translationPreferences.libreTranslateApiKey().get(),
+                )
+                TranslationEngineId.DEEPL -> listOf(translationPreferences.deepLApiKey().get())
+                TranslationEngineId.GOOGLE_CLOUD -> listOf(translationPreferences.googleApiKey().get())
+                else -> emptyList()
+            } + listOf(translationPreferences.translationTimeoutMs().get().toString()),
+        )
 
         // Update progress with chunk info
         _progressState.update { current ->
             current.copy(totalChunks = chunks.size, currentChunkIndex = 0)
         }
 
-        // Check for existing partial translation to resume from
-        val existingTmpParagraphs = run {
-            val tmp = translatedChapterRepository.getTmpTranslation(locator, task.targetLanguage)
-            if (tmp != null) {
-                TranslationHtmlUtils.extractTranslatedParagraphs(tmp.translatedContent)
-            } else {
-                emptyList()
-            }
-        }
-
-        // Resume only where the saved paragraphs land exactly on a chunk boundary. Partial data written
-        // against a different split (older build, changed source) would land on the wrong paragraphs.
         val chunkOffsets = chunks.runningFold(0) { covered, chunk -> covered + chunk.size }
-        val resumeFromChunk = if (task.forceRetranslate) {
-            0
-        } else {
-            chunkOffsets.indexOf(existingTmpParagraphs.size).coerceAtLeast(0)
-        }
-        if (resumeFromChunk > 0) {
-            logcat(LogPriority.INFO) { "Resuming from chunk $resumeFromChunk/${chunks.size}" }
-        } else if (existingTmpParagraphs.isNotEmpty()) {
-            logcat(LogPriority.WARN) {
-                "Ignoring misaligned partial translation (${existingTmpParagraphs.size} paragraphs " +
-                    "vs ${paragraphs.size} in this chapter)"
-            }
-        }
-
-        // Translate chapter title
-        var translatedTitle: String? = null
-        try {
-            val titleResult = translationEngineManager.translate(
-                resolved,
-                TranslationRequest(listOf(chapter.name), task.sourceLanguage, task.targetLanguage),
-            )
-            if (titleResult is TranslationResult.Success) {
-                translatedTitle = titleResult.translatedTexts.firstOrNull()?.trim()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "Failed to translate chapter title: ${chapter.name}" }
-        }
-
+        val saved = translatedChapterRepository.getTmpTranslation(locator, task.targetLanguage)
+            ?.let { TranslationCheckpoint.decode(it.translatedContent) }
+        val resume = saved?.resumeChunkCount(task, title, paragraphs, chunks.map { it.size }, recipeHash)
+        val checkpoint = saved.takeIf { resume != null }
+        val resumeFromChunk = resume ?: 0
         val translatedChunks = MutableList<List<String>?>(chunks.size) { null }
         repeat(resumeFromChunk) { chunkIndex ->
-            translatedChunks[chunkIndex] = existingTmpParagraphs.subList(
+            translatedChunks[chunkIndex] = checkpoint!!.paragraphs.subList(
                 chunkOffsets[chunkIndex],
                 chunkOffsets[chunkIndex + 1],
             )
         }
+        if (resumeFromChunk > 0) {
+            logcat(LogPriority.INFO) { "Resuming from chunk $resumeFromChunk/${chunks.size}" }
+        }
 
-        val dispatch = chunkDispatchFor(engine.id)
+        var translatedTitle = checkpoint?.title
         val completedChunks = AtomicInteger(resumeFromChunk)
         if (resumeFromChunk > 0) {
             _progressState.update { current ->
@@ -567,10 +581,25 @@ class TranslationService(
             }
         }
 
-        val pendingChunks = chunks.drop(resumeFromChunk)
-        val failure = try {
-            parallelCatchingFirstFailure(
-                values = pendingChunks,
+        try {
+            if (translatedTitle == null) {
+                try {
+                    val titleResult = translationEngineManager.translate(
+                        resolved,
+                        TranslationRequest(listOf(title), task.sourceLanguage, task.targetLanguage),
+                    )
+                    if (titleResult is TranslationResult.Success) {
+                        translatedTitle = titleResult.translatedTexts.firstOrNull()?.trim()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN, e) { "Failed to translate chapter title" }
+                }
+            }
+
+            val failure = parallelCatchingFirstFailure(
+                values = chunks.drop(resumeFromChunk),
                 maxParallel = dispatch.maxParallel,
             ) { pendingIndex, chunk ->
                 val chunkIndex = resumeFromChunk + pendingIndex
@@ -597,55 +626,47 @@ class TranslationService(
                     )
                 }
             }
-        } catch (e: CancellationException) {
-            savePartialTranslation(
+            // A user cancel takes precedence over a request failure from an in-flight chunk:
+            // checkpoint the contiguous prefix and consume this task instead of queue-retrying it.
+            if (_progressState.value.isCancelling) throw CancellationException("Translation cancelled by user")
+            if (failure != null) {
+                throw IllegalStateException(
+                    "Translation incomplete: failed at chunk ${resumeFromChunk + failure.index + 1}/${chunks.size}",
+                    failure.cause,
+                )
+            }
+            val translatedBody = translationPlan.apply(contiguousTranslationPrefix(translatedChunks))
+            val translatedHtml = if (translatedTitle.isNullOrBlank()) {
+                translatedBody
+            } else {
+                "<h1>${TranslationHtmlUtils.escapeHtml(translatedTitle.trim())}</h1>$translatedBody"
+            }
+            translatedChapterRepository.upsertTranslation(
                 locator,
-                task,
-                engine.id.key,
-                contiguousTranslationPrefix(translatedChunks),
-                translatedTitle,
+                TranslatedChapter(
+                    chapterId = task.chapterId,
+                    mangaId = task.mangaId,
+                    targetLanguage = task.targetLanguage,
+                    engineId = engine.id.key,
+                    translatedContent = translatedHtml,
+                    dateTranslated = System.currentTimeMillis(),
+                ),
+            )
+        } catch (e: Exception) {
+            // The parallel helper has joined every child before returning/throwing. Only the
+            // prefix before the first gap is durable, including a full prefix on final-save failure.
+            savePartialTranslation(
+                locator = locator,
+                task = task,
+                engineId = engine.id.key,
+                sourceTitle = title,
+                sourceParagraphs = paragraphs,
+                recipeHash = recipeHash,
+                translatedParagraphs = contiguousTranslationPrefix(translatedChunks),
+                translatedTitle = translatedTitle,
             )
             throw e
         }
-
-        if (failure != null) {
-            val failedChunkIndex = resumeFromChunk + failure.index
-            val partial = contiguousTranslationPrefix(translatedChunks)
-            if (partial.isNotEmpty()) {
-                savePartialTranslation(locator, task, engine.id.key, partial, translatedTitle)
-                logcat(LogPriority.WARN) {
-                    "Saved partial translation (${partial.size} paragraphs) for chapter ${chapter.name}"
-                }
-            }
-            throw Exception(
-                "Translation incomplete: failed at chunk ${failedChunkIndex + 1}/${chunks.size}. " +
-                    "${partial.size} paragraphs translated, will resume on next attempt.",
-                failure.cause,
-            )
-        }
-
-        val allTranslated = contiguousTranslationPrefix(translatedChunks)
-
-        // Build final HTML (single source of truth — fix DRY 2.1, HTML escaping — fix 6.5)
-        val translatedBody = translationPlan.apply(allTranslated)
-        val translatedHtml = if (translatedTitle.isNullOrBlank()) {
-            translatedBody
-        } else {
-            "<h1>${TranslationHtmlUtils.escapeHtml(translatedTitle.trim())}</h1>$translatedBody"
-        }
-
-        // Save the complete translation
-        val translatedChapter = TranslatedChapter(
-            chapterId = task.chapterId,
-            mangaId = task.mangaId,
-            targetLanguage = task.targetLanguage,
-            engineId = engine.id.key,
-            translatedContent = translatedHtml,
-            dateTranslated = System.currentTimeMillis(),
-        )
-        translatedChapterRepository.upsertTranslation(locator, translatedChapter)
-
-        logcat(LogPriority.DEBUG) { "Successfully translated and saved chapter ${chapter.name}" }
 
         _progressState.update { current ->
             current.copy(currentChapterProgress = 1f)
@@ -712,20 +733,27 @@ class TranslationService(
         }
     }
 
-    /**
-     * Save a partial translation as a .tmp file for later resume.
-     * Uses [TranslationHtmlUtils.buildTranslatedHtml] (fix DRY 2.1).
-     */
+    /** Checkpoint only; no provider/network work is allowed in the NonCancellable section. */
     private suspend fun savePartialTranslation(
         locator: TranslationLocator,
         task: TranslationTask,
         engineId: String,
+        sourceTitle: String,
+        sourceParagraphs: List<String>,
+        recipeHash: String,
         translatedParagraphs: List<String>,
         translatedTitle: String?,
     ) {
-        if (translatedParagraphs.isEmpty()) return
+        if (translatedParagraphs.isEmpty() && translatedTitle == null) return
 
-        val html = TranslationHtmlUtils.buildTranslatedHtml(translatedTitle, translatedParagraphs)
+        val html = TranslationCheckpoint(
+            runId = task.runId,
+            sourceParagraphs = translatedParagraphs.size,
+            sourceHash = translationFingerprint(listOf(sourceTitle) + sourceParagraphs.take(translatedParagraphs.size)),
+            recipeHash = recipeHash,
+            title = translatedTitle,
+            paragraphs = translatedParagraphs,
+        ).encode()
 
         val partial = TranslatedChapter(
             chapterId = task.chapterId,
@@ -735,10 +763,12 @@ class TranslationService(
             translatedContent = html,
             dateTranslated = System.currentTimeMillis(),
         )
-        try {
-            translatedChapterRepository.upsertTmpTranslation(locator, partial)
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to save partial translation" }
+        withContext(NonCancellable) {
+            try {
+                translatedChapterRepository.upsertTmpTranslation(locator, partial)
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Failed to save partial translation" }
+            }
         }
     }
 
@@ -866,6 +896,8 @@ class TranslationService(
                 saveRequested.set(false)
                 val snapshot = sortedQueueSnapshot()
                 val inFlight = currentTask
+                // One pending task per chapter: an explicit newer queued force supersedes the
+                // in-flight run on restore, just as it takes precedence over that run's retry.
                 val toSave = if (inFlight != null && snapshot.none { it.chapterId == inFlight.chapterId }) {
                     listOf(inFlight) + snapshot
                 } else {
@@ -1108,4 +1140,28 @@ class TranslationService(
         /** Number of characters to sample for language detection. */
         private const val DETECT_SAMPLE_SIZE = 500
     }
+}
+
+internal enum class QueueCancellationDisposition {
+    PROPAGATE,
+    CONSUME_USER_CANCEL,
+}
+
+/** Retain an interrupted task before propagation, without replacing a newer queued task for its chapter. */
+internal fun preserveTaskForQueueCancellation(
+    queueMap: ConcurrentHashMap<Long, TranslationTask>,
+    task: TranslationTask,
+    queueJobActive: Boolean,
+    userRequestedCancel: Boolean,
+    completed: Boolean,
+): QueueCancellationDisposition = when {
+    !queueJobActive -> {
+        if (!completed) queueMap.putIfAbsent(task.chapterId, task)
+        QueueCancellationDisposition.PROPAGATE
+    }
+    !userRequestedCancel -> {
+        queueMap.putIfAbsent(task.chapterId, task)
+        QueueCancellationDisposition.PROPAGATE
+    }
+    else -> QueueCancellationDisposition.CONSUME_USER_CANCEL
 }

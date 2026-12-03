@@ -41,8 +41,13 @@ class TranslationEngineManager(
         )
     }
 
-    /** Engine plus the execution overrides for one purpose. */
-    data class Resolved(val engine: TranslationEngine, val config: AiExecutionConfig?)
+    /** Engine and execution settings captured for one operation/chapter. */
+    data class Resolved(
+        val engine: TranslationEngine,
+        val config: AiExecutionConfig?,
+        val requestRetries: Int = 0,
+        val structuredOutput: Boolean = false,
+    )
 
     /** The engine and overrides [purpose] should use. */
     fun resolve(purpose: TranslationPurpose, target: NovelTarget? = null): Resolved {
@@ -59,7 +64,12 @@ class TranslationEngineManager(
         } else {
             null
         }
-        return Resolved(engine, config)
+        return Resolved(
+            engine = engine,
+            config = config,
+            requestRetries = preferences.requestRetryCount().get(),
+            structuredOutput = preferences.structuredOutput().get(),
+        )
     }
 
     /**
@@ -93,8 +103,15 @@ class TranslationEngineManager(
     suspend fun translate(resolved: Resolved, request: TranslationRequest): TranslationResult {
         val (engine, config) = resolved
         return AiRetryPolicy.execute(
-            retries = preferences.requestRetryCount().get(),
+            retries = resolved.requestRetries,
             failureCode = { (it as? TranslationResult.Error)?.errorCode },
-        ) { engine.translate(request.copy(config = config)) }
+        ) {
+            engine.translate(
+                request.copy(
+                    config = config,
+                    structuredOutput = resolved.structuredOutput,
+                ),
+            )
+        }
     }
 }
