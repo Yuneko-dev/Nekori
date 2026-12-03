@@ -20,7 +20,7 @@ internal object NovelWebViewLoadingSkeleton {
     fun buildHtml(style: Style, message: String): String {
         val (baseColor, highlightColor) = shimmerColors(style.backgroundColor)
         val config = buildJsonObject {
-            put("background", ThemeUtils.colorToHex(style.backgroundColor))
+            put("background", ThemeUtils.colorToCss(style.backgroundColor))
             put("base", baseColor)
             put("highlight", highlightColor)
             put("fontSize", style.fontSize)

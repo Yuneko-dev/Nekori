@@ -91,6 +91,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Resume interrupted background translations only from checkpoints matching source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds.
 - Bound synchronous find-and-replace work with shared, finite worker capacity; skip timed-out matchers and report rules skipped when capacity is exhausted.
 - Retry transient TTS chapter-preparation failures after a cooldown without creating a second read-ahead owner.
+- Keep theme role colors current when reader styling changes, including links, feedback and TTS highlight alpha.
 - Remember novel information translation checkboxes across novels and app restarts when Save is pressed; Cancel keeps the previous choices.
 - Dock the floating TTS control to either edge and remember its position per site.
 

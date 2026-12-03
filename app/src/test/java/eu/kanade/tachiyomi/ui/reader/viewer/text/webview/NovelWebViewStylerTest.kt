@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.util.DisplayMetrics
+import android.util.TypedValue
 import eu.kanade.presentation.reader.settings.CodeSnippet
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import io.mockk.every
@@ -18,18 +21,10 @@ class NovelWebViewStylerTest {
     @Test
     fun `separator class requires both preferences and leaves margin CSS unchanged`() {
         val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply { novelTheme.set("light") }
-        val context = mockk<Context> {
-            every { resources.displayMetrics } returns DisplayMetrics().apply { density = 1f }
-        }
-        val styler = mockk<NovelWebViewStyler>(relaxed = true)
-        val background = mockk<NovelWebViewBackground> { every { configJson() } returns "{}" }
-        for ((name, value) in mapOf("context" to context, "preferences" to preferences, "background" to background)) {
-            NovelWebViewStyler::class.java.getDeclaredField(name).apply { isAccessible = true }.set(styler, value)
-        }
-        every { styler.buildPayload() } answers { callOriginal() }
-        every { styler["resolveFontFace"](any<String>(), any<Boolean>()) } returns ("" to "inherit")
-        every { styler["decodedSnippets"](false) } returns emptyList<CodeSnippet>()
+        val styler = styler(preferences)
         val original = styler.buildPayload()
+        assertTrue("--reader-link-color: #000000" in original.css)
+        assertTrue("a { color: var(--reader-link-color); }" in original.css)
         val className = "nekori-reader-hide-chapter-separator"
         assertFalse(className in original.bodyClasses)
         preferences.novelHideChapterSeparator.set(true)
@@ -39,6 +34,46 @@ class NovelWebViewStylerTest {
         assertEquals(original.css, styler.buildPayload().css)
         preferences.novelHideChapterSeparator.set(false)
         assertFalse(className in styler.buildPayload().bodyClasses)
+    }
+
+    @Test
+    fun `low contrast app primary cannot override the reader link fallback`() {
+        val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply { novelTheme.set("dark") }
+        val css = styler(preferences, primary = 0xFF121212.toInt()).buildPayload().css
+
+        assertTrue("--md-sys-color-primary: #121212" in css)
+        assertTrue("--reader-link-color: #E0E0E0" in css)
+        assertFalse("--reader-link-color: var(--md-sys-color-primary" in css)
+    }
+
+    private fun styler(preferences: ReaderPreferences, primary: Int? = null): NovelWebViewStyler {
+        val theme = mockk<Resources.Theme> {
+            every { resolveAttribute(any(), any(), any()) } returns false
+        }
+        if (primary != null) {
+            every {
+                theme.resolveAttribute(com.google.android.material.R.attr.colorPrimary, any(), true)
+            } answers {
+                secondArg<TypedValue>().data = primary
+                true
+            }
+        }
+        val resources = mockk<Resources> {
+            every { displayMetrics } returns DisplayMetrics().apply { density = 1f }
+            every { configuration } returns Configuration()
+        }
+        val context = mockk<Context>()
+        every { context.resources } returns resources
+        every { context.theme } returns theme
+        val styler = mockk<NovelWebViewStyler>(relaxed = true)
+        val background = mockk<NovelWebViewBackground> { every { configJson() } returns "{}" }
+        for ((name, value) in mapOf("context" to context, "preferences" to preferences, "background" to background)) {
+            NovelWebViewStyler::class.java.getDeclaredField(name).apply { isAccessible = true }.set(styler, value)
+        }
+        every { styler.buildPayload() } answers { callOriginal() }
+        every { styler["resolveFontFace"](any<String>(), any<Boolean>()) } returns ("" to "inherit")
+        every { styler["decodedSnippets"](false) } returns emptyList<CodeSnippet>()
+        return styler
     }
 
     @Test

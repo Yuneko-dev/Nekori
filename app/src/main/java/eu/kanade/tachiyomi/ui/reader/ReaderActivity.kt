@@ -1427,7 +1427,9 @@ class ReaderActivity : BaseActivity() {
     private fun updateSystemBarsVisibility(menuVisible: Boolean) {
         val theme = if (menuVisible) "app" else readerPreferences.novelTheme.get()
         val background = ThemeUtils.getThemeColors(this, readerPreferences, theme).first
-        val lightBackground = ColorUtils.calculateLuminance(background) > 0.5
+        val appSurface = ThemeUtils.getThemeColors(this, readerPreferences, "app").first
+        val systemBarBackground = ThemeUtils.effectiveSystemBarBackground(background, appSurface)
+        val lightBackground = ColorUtils.calculateLuminance(systemBarBackground) > 0.5
         windowInsetsController.isAppearanceLightStatusBars = lightBackground
         windowInsetsController.isAppearanceLightNavigationBars = lightBackground
         val videoFullscreen = (viewModel.state.value.viewer as? NovelWebViewViewer)?.isVideoFullscreen == true

@@ -639,8 +639,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun applyTtsHighlight(chunkIndex: Int, paragraphIndex: Int) {
         if (chunkIndex < 0 || chunkIndex >= ttsController.ttsChunks.size) return
 
-        val highlightColor = ThemeUtils.colorToHex(preferences.novelTtsHighlightColor.get())
-        val highlightTextColor = ThemeUtils.colorToHex(preferences.novelTtsHighlightTextColor.get())
+        val highlightColor = ThemeUtils.colorToCss(preferences.novelTtsHighlightColor.get())
+        val highlightTextColor = ThemeUtils.colorToCss(preferences.novelTtsHighlightTextColor.get())
         val keepInView = preferences.novelTtsKeepHighlightInView.get()
         val chapterId = ttsController.ttsPlaybackChapterId
         executeReaderCommand(

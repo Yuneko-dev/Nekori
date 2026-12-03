@@ -8,7 +8,7 @@ hr {
 }
 
 a {
-    color: var(--md-sys-color-primary);
+    color: var(--reader-link-color, var(--md-sys-color-primary));
 }
 
 sup {

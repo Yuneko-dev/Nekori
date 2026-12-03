@@ -284,7 +284,7 @@ internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel
             initialColor = resolvedBackgroundColor,
             onDismiss = { showBgColorPicker = false },
             onConfirm = { color ->
-                applyCustomColors(customBackgroundColor = color)
+                applyCustomColors(customBackgroundColor = color, customFontColor = fontColor)
                 showBgColorPicker = false
             },
         )
@@ -295,7 +295,13 @@ internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel
         novelThemes.forEach { (labelRes, value) ->
             FilterChip(
                 selected = theme == value,
-                onClick = { preferences.novelTheme.set(value) },
+                onClick = {
+                    if (value == "custom" && backgroundColor == 0) {
+                        showBgColorPicker = true
+                    } else {
+                        preferences.novelTheme.set(value)
+                    }
+                },
                 label = { Text(stringResource(labelRes)) },
             )
         }
@@ -379,6 +385,7 @@ internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel
                             applyCustomColors(customBackgroundColor = colorValue)
                         } else {
                             preferences.novelBackgroundColor.set(0)
+                            if (theme == "custom") preferences.novelTheme.set("app")
                         }
                     }
                 },

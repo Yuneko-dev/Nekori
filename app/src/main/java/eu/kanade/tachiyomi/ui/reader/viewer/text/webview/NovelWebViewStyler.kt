@@ -83,8 +83,12 @@ internal class NovelWebViewStyler(
         val theme = preferences.novelTheme.get()
         val hideChapterTitle = preferences.novelHideChapterTitle.get()
         val (finalBgColor, finalTextColor) = ThemeUtils.getThemeColors(context, preferences, theme)
-        val bgColorHex = ThemeUtils.colorToHex(finalBgColor)
-        val textColorHex = ThemeUtils.colorToHex(finalTextColor)
+        val bgColorCss = ThemeUtils.colorToCss(finalBgColor)
+        val textColorCss = ThemeUtils.colorToCss(finalTextColor)
+        val linkColorCss = ThemeUtils.colorToCss(ThemeUtils.getLinkColor(context, finalBgColor, finalTextColor))
+        // Included in the same live style update as reader preferences. The document's initial
+        // token sheet is assembled separately; replacing this style keeps runtime controls in sync.
+        val themeTokensCss = ThemeUtils.getThemeTokens(context, preferences, theme).cssVariables
         val customCss = preferences.novelCustomCss.get()
         val pluginCustomCss = currentJsSource()?.customCSS.orEmpty()
             .takeIf { preferences.novelPluginUseCustomCss.get() }.orEmpty()
@@ -106,8 +110,9 @@ internal class NovelWebViewStyler(
         val marginLeftCss = marginLeft.toString() + "px"
         val paragraphIndentCss = paragraphIndent.toString() + "em"
         val paragraphSpacingCss = paragraphSpacing.toString() + "em"
-        val css = """
+        val readerCss = """
             $fontFaceDeclaration
+            $themeTokensCss
             :root {
                 --reader-font-size: $fontSizeCss;
                 --reader-font-family: $effectiveFontFamily;
@@ -117,17 +122,18 @@ internal class NovelWebViewStyler(
                 --reader-margin-bottom: $marginBottomCss;
                 --reader-min-fragment-lines: $minFragmentLines;
                 --reader-margin-left: $marginLeftCss;
-                --reader-text-color: $textColorHex;
-                --reader-background-color: $bgColorHex;
+                --reader-text-color: $textColorCss;
+                --reader-background-color: $bgColorCss;
                 --reader-text-align: $textAlign;
                 --reader-user-select: $textSelect;
                 --reader-paragraph-indent: $paragraphIndentCss;
                 --reader-paragraph-spacing: $paragraphSpacingCss;
+                --reader-link-color: $linkColorCss;
             }
-            $pluginCustomCss
-            $customCss
-            $enabledSnippetsCss
+            a { color: var(--reader-link-color); }
         """.trimIndent().replace("\n", " ")
+        // Only generated CSS is compacted; preserve authored/source CSS bytes and cascade order.
+        val css = listOf(readerCss, pluginCustomCss, customCss, enabledSnippetsCss).joinToString("\n")
         return CustomStylePayload(
             css = css,
             bodyClasses = buildList {

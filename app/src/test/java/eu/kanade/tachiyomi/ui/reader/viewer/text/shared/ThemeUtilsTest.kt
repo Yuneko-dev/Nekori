@@ -68,4 +68,84 @@ class ThemeUtilsTest {
         assertEquals("css", tokens.cssVariables)
         assertEquals("js", tokens.jsObject)
     }
+
+    @Test
+    fun `default custom text follows the effective background`() {
+        assertEquals(
+            0xFFE0E0E0.toInt(),
+            ThemeUtils.customThemeColors(0xFF121212.toInt(), 0, 0xFFFFFFFF.toInt()).second,
+        )
+        assertEquals(
+            0xFF000000.toInt(),
+            ThemeUtils.customThemeColors(0xFFF4ECD8.toInt(), 0, 0xFFFFFFFF.toInt()).second,
+        )
+    }
+
+    @Test
+    fun `alpha custom background chooses default text against its app surface`() {
+        val onLight = ThemeUtils.customThemeColors(0x80121212.toInt(), 0, 0xFFFFFFFF.toInt())
+        val onDark = ThemeUtils.customThemeColors(0x80121212.toInt(), 0, 0xFF121212.toInt())
+
+        assertEquals(0xFF000000.toInt(), onLight.second)
+        assertEquals(0xFFE0E0E0.toInt(), onDark.second)
+        assertEquals(0x80121212.toInt(), onDark.first)
+    }
+
+    @Test
+    fun `explicit custom text remains authored even when low contrast`() {
+        assertEquals(
+            0xFF222222.toInt(),
+            ThemeUtils.customThemeColors(0xFFFFFFFF.toInt(), 0xFF222222.toInt(), 0xFFFFFFFF.toInt()).second,
+        )
+    }
+
+    @Test
+    fun `contrast ratio accounts for alpha`() {
+        val opaque = ThemeUtils.contrastRatio(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
+        val translucent = ThemeUtils.contrastRatio(0x80000000.toInt(), 0xFFFFFFFF.toInt())
+        assertTrue(translucent in 3.9..4.1)
+        assertTrue(translucent < opaque)
+    }
+
+    @Test
+    fun `non app surface roles follow reader colors`() {
+        val roles = requireNotNull(ThemeUtils.readerSurfaceRoles("dark", 0xFF121212.toInt(), 0xFFE0E0E0.toInt()))
+        assertEquals(0xFF121212.toInt(), roles.background)
+        assertEquals(0xFFE0E0E0.toInt(), roles.onSurface)
+    }
+
+    @Test
+    fun `app surface roles remain delegated to material theme`() {
+        assertEquals(null, ThemeUtils.readerSurfaceRoles("app", 0xFFFFFFFF.toInt(), 0xFF000000.toInt()))
+    }
+
+    @Test
+    fun `reader accent falls back only when it lacks contrast`() {
+        assertEquals(
+            0xFFE0E0E0.toInt(),
+            ThemeUtils.readableAccentColor(0xFF121212.toInt(), 0xFF121212.toInt(), 0xFFE0E0E0.toInt()),
+        )
+        assertEquals(
+            0xFF006A6A.toInt(),
+            ThemeUtils.readableAccentColor(0xFF006A6A.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt()),
+        )
+    }
+
+    @Test
+    fun `colorToCss preserves alpha`() {
+        assertEquals("#123456", ThemeUtils.colorToCss(0xFF123456.toInt()))
+        assertEquals("rgba(18,52,86,0.502)", ThemeUtils.colorToCss(0x80123456.toInt()))
+    }
+
+    @Test
+    fun `system bar contrast uses custom background composited over app surface`() {
+        assertEquals(
+            0xFF888888.toInt(),
+            ThemeUtils.effectiveSystemBarBackground(0x80121212.toInt(), 0xFFFFFFFF.toInt()),
+        )
+        assertEquals(
+            0xFF121212.toInt(),
+            ThemeUtils.effectiveSystemBarBackground(0xFF121212.toInt(), 0xFFFFFFFF.toInt()),
+        )
+    }
 }
