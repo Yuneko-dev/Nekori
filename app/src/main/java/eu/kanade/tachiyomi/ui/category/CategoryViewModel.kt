@@ -92,6 +92,7 @@ class CategoryViewModel(
     }
 
     fun renameCategory(category: Category, name: String) {
+        if (!isValidCategoryRename(name)) return
         viewModelScope.launch {
             when (renameCategory.await(category, name)) {
                 is RenameCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
@@ -118,6 +119,8 @@ class CategoryViewModel(
         }
     }
 }
+
+internal fun isValidCategoryRename(name: String): Boolean = name.isNotEmpty()
 
 sealed interface CategoryDialog {
     data object Create : CategoryDialog

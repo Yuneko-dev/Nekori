@@ -50,3 +50,12 @@ class CategoriesRestorer(
 
 internal fun List<Category>.restoreMatch(contentType: Int): Category? =
     firstOrNull { it.contentType == contentType } ?: firstOrNull { it.contentType == Category.CONTENT_TYPE_ALL }
+
+/** Memberships for restored novels prefer a typed Novel category, then legacy All, never Manga. */
+internal fun List<Category>.restoreMatchForManga(contentType: Int, isNovel: Boolean): Category? =
+    if (isNovel) {
+        firstOrNull { it.contentType == Category.CONTENT_TYPE_NOVEL }
+            ?: firstOrNull { it.contentType == Category.CONTENT_TYPE_ALL }
+    } else {
+        restoreMatch(contentType)
+    }

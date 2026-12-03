@@ -315,7 +315,7 @@ class MangaRestorer(
         val categoryIdsToRestore = categories.mapNotNull { backupCategoryOrder ->
             backupCategoriesByOrder[backupCategoryOrder]?.let { backupCategory ->
                 dbCategoriesByName[backupCategory.name].orEmpty()
-                    .restoreMatch(backupCategory.contentType)?.id
+                    .restoreMatchForManga(backupCategory.contentType, manga.isNovel)?.id
             }
         }.distinct()
 

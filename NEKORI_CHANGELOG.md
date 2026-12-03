@@ -37,6 +37,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
+- Reject empty category names without trimming authored whitespace.
 - Show the saved novel cover in individual new-chapter notifications.
 - Let users keep saved translations when manually marking chapters as read, independently of the setting that removes chapter downloads.
 - Display the default book cover drawable instead of the broken-image error icon when a novel cover is null, missing, or an LNReader/Nekori unavailable-cover placeholder, without extracting placeholder colors for cover-based themes.

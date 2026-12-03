@@ -82,7 +82,21 @@ class CategoryRestoreSqlTest {
     }
 
     @Test
-    fun `an incoming All category cannot reuse a same-name typed category`() = runBlocking {
+    fun `novel membership does not reuse same-name Manga for incoming legacy All`() = runBlocking {
+        CategoryRestoreSqlFixture.create().use { fixture ->
+            val mangaOnly = fixture.seedCategory("Shelf", Category.CONTENT_TYPE_MANGA)
+            val definitions = listOf(incoming("Shelf", 1, Category.CONTENT_TYPE_ALL))
+            fixture.categoryRestorer(definitions)
+            val novelId = fixture.restoreNovel("/legacy-all", listOf(1), definitions)
+            val all = fixture.userCategories().single { it.contentType == Category.CONTENT_TYPE_ALL }
+
+            assertNotEquals(mangaOnly.id, all.id)
+            assertEquals(listOf(novelId to all.id), fixture.pairs())
+        }
+    }
+
+    @Test
+    fun `novel membership prefers the same-name Novel category over an incoming All definition`() = runBlocking {
         CategoryRestoreSqlFixture.create().use { fixture ->
             val typed = fixture.seedCategory("Shared", Category.CONTENT_TYPE_NOVEL)
             val definitions = listOf(incoming("Shared", 1, Category.CONTENT_TYPE_ALL))
@@ -90,7 +104,7 @@ class CategoryRestoreSqlTest {
             val legacy = fixture.userCategories().single { it.contentType == Category.CONTENT_TYPE_ALL }
             val novelId = fixture.restoreNovel("/all", listOf(1), definitions)
             assertNotEquals(typed.id, legacy.id)
-            assertEquals(listOf(novelId to legacy.id), fixture.pairs())
+            assertEquals(listOf(novelId to typed.id), fixture.pairs())
         }
     }
 

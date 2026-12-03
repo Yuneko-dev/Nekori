@@ -114,7 +114,7 @@ fun CategoryRenameDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             TextButton(
-                enabled = valueHasChanged && !nameAlreadyExists,
+                enabled = valueHasChanged && name.isNotEmpty() && !nameAlreadyExists,
                 onClick = {
                     onRename(name)
                     onDismissRequest()
@@ -141,14 +141,16 @@ fun CategoryRenameDialog(
                 },
                 label = { Text(text = stringResource(MR.strings.name)) },
                 supportingText = {
-                    val msgRes = if (valueHasChanged && nameAlreadyExists) {
+                    val msgRes = if (valueHasChanged && name.isEmpty()) {
+                        MR.strings.information_required_plain
+                    } else if (valueHasChanged && nameAlreadyExists) {
                         MR.strings.error_category_exists
                     } else {
                         MR.strings.information_required_plain
                     }
                     Text(text = stringResource(msgRes))
                 },
-                isError = valueHasChanged && nameAlreadyExists,
+                isError = valueHasChanged && (name.isEmpty() || nameAlreadyExists),
                 singleLine = true,
             )
         },
