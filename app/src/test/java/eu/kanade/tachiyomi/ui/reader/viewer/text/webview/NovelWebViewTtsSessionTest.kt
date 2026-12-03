@@ -178,23 +178,28 @@ class NovelWebViewTtsSessionTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
         val displayed = mockk<ReaderChapter>(relaxed = true)
         val page = ReaderPage(0, text = "<p>Chapter ten</p>").apply { chapter = displayed }
-        val viewer = mockk<NovelWebViewViewer>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
         every { viewer.reloadWithTranslation() } answers { callOriginal() }
+        every { viewer.stopTts() } returns Unit
         every { viewer["displayContent"](displayed, page, false) } returns Unit
         viewer.setField("activity", activity)
+        viewer.setField("ttsController", mockk<TtsController>(relaxed = true))
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
+        viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
         viewer.setField("scope", backgroundScope)
         viewer.setField("currentPage", page)
         viewer.setField("currentChapters", mockk<ViewerChapters>(relaxed = true))
 
         viewer.reloadWithTranslation()
 
+        verify(exactly = 1) { viewer.stopTts() }
         verify(exactly = 1) { viewer["displayContent"](displayed, page, false) }
     }
 
     @Test
     fun `chapter handoff remains active after the speech queue stops`() {
         val controller = mockk<TtsController>(relaxed = true)
-        val viewer = mockk<NovelWebViewViewer>()
+        val viewer = spyk(mockk<NovelWebViewViewer>(), recordPrivateCalls = true)
         every { viewer.isTtsActive() } answers { callOriginal() }
         every { viewer["currentTtsState"]() } answers { callOriginal() }
         viewer.setField("ttsController", controller)
@@ -280,10 +285,29 @@ class NovelWebViewTtsSessionTest {
     }
 
     @Test
+    fun `replacement skip toast is deduplicated by reason for the viewer`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.isDestroyed } returns false
+        every { viewer["onReplacementRuleSkipped"](any<RegexReplacementsProcessor.SkipReason>()) } answers {
+            callOriginal()
+        }
+        viewer.setField("activity", activity)
+        viewer.setField("reportedReplacementSkips", mutableSetOf<RegexReplacementsProcessor.SkipReason>())
+
+        val skipped = NovelWebViewViewer::class.java
+            .getDeclaredMethod("onReplacementRuleSkipped", RegexReplacementsProcessor.SkipReason::class.java)
+            .apply { isAccessible = true }
+        repeat(2) { skipped.invoke(viewer, RegexReplacementsProcessor.SkipReason.TIMED_OUT) }
+
+        verify(exactly = 1) { activity.runOnUiThread(any()) }
+    }
+
+    @Test
     fun `viewer playback events immediately update notification and UI state`() {
         val activity = mockk<ReaderActivity>(relaxed = true)
         val controller = mockk<TtsController>(relaxed = true)
-        val viewer = mockk<NovelWebViewViewer>()
+        val viewer = spyk(mockk<NovelWebViewViewer>(), recordPrivateCalls = true)
         val state = MutableStateFlow(NovelWebViewViewer.TtsPlaybackState.STOPPED)
         every { viewer["currentTtsState"]() } answers { callOriginal() }
         every { viewer["dispatchTtsState"]() } answers { callOriginal() }
@@ -309,26 +333,10 @@ class NovelWebViewTtsSessionTest {
         NovelWebViewViewer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
     }
 
-    @Test
-    fun `replacement skip toast is deduplicated by reason for the viewer`() {
-        val activity = mockk<ReaderActivity>(relaxed = true)
-        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
-        every { viewer.isDestroyed } returns false
-        every { viewer["onReplacementRuleSkipped"](any<RegexReplacementsProcessor.SkipReason>()) } answers {
-            callOriginal()
-        }
-        viewer.setField("activity", activity)
-        viewer.setField("reportedReplacementSkips", mutableSetOf<RegexReplacementsProcessor.SkipReason>())
-
-        val skipped = NovelWebViewViewer::class.java
-            .getDeclaredMethod("onReplacementRuleSkipped", RegexReplacementsProcessor.SkipReason::class.java)
-            .apply { isAccessible = true }
-        repeat(2) { skipped.invoke(viewer, RegexReplacementsProcessor.SkipReason.TIMED_OUT) }
-
-        verify(exactly = 1) { activity.runOnUiThread(any()) }
-    }
+    private fun readyDocState(): Any = NovelWebViewViewer::class.java.declaredClasses
+        .single { it.simpleName == "DocState" }
+        .enumConstants!!.single { it.toString() == "READY" }
 
     private inline fun <reified T> NovelWebViewViewer.getField(name: String): T =
         NovelWebViewViewer::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this) as T
-
 }
