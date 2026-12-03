@@ -578,7 +578,8 @@ class DownloadManager(
             .mapNotNull { mangaDir.findFile(it) }
             .firstOrNull() ?: return
 
-        var newName = provider.getChapterDirName(newChapter.name, newChapter.scanlator, newChapter.url)
+        val newDirName = provider.getChapterDirName(newChapter.name, newChapter.scanlator, newChapter.url)
+        var newName = newDirName
         if (oldDownload.isFile && (oldDownload.extension == "cbz" || oldDownload.extension == "zip")) {
             newName += ".${oldDownload.extension}"
         }
@@ -587,7 +588,9 @@ class DownloadManager(
 
         if (oldDownload.renameTo(newName)) {
             cache.removeChapter(oldChapter, manga)
-            cache.addChapter(newName, mangaDir, manga)
+            // The cache stores logical chapter directory names. Archive files carry their
+            // container suffix only on disk, so do not make the cache key suffix-dependent.
+            cache.addChapter(newDirName, mangaDir, manga)
         } else {
             logcat(LogPriority.ERROR) { "Could not rename downloaded chapter: ${oldNames.joinToString()}" }
         }
