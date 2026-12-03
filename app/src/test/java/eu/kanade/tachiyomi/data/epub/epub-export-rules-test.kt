@@ -5,6 +5,7 @@ package eu.kanade.tachiyomi.data.epub
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import mihon.core.archive.EpubWriter
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,7 +14,7 @@ import tachiyomi.core.common.preference.InMemoryPreferenceStore
 
 class EpubExportRulesTest {
     @Test
-    fun `original export applies Global then exact Novel once while translated cache stays as stored`() {
+    fun `original export applies Global then exact Novel once while translated cache stays as stored`() = runTest {
         val target = ReplacementTarget(Long.MAX_VALUE, "/Novel//A#part/")
         val preferences = ReaderPreferences(InMemoryPreferenceStore())
         val novel =

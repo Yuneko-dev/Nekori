@@ -3,19 +3,27 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 import androidx.annotation.WorkerThread
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.TextSplitter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Order (kept stable — changing it changes user-visible output for some chapters):
  * stripChapterTitle → normalize → regex replacements → forceLowercase → autoSplit →
  * translate → optional regex replacements → sanitizeForRender.
  */
-class ContentPipeline(private val preferences: ReaderPreferences) {
+class ContentPipeline(
+    private val preferences: ReaderPreferences,
+    private val onRuleSkipped: (RegexReplacementsProcessor.SkipReason) -> Unit = {},
+) {
 
     suspend fun process(
         raw: String,
         config: ContentConfig,
         translator: (suspend (String) -> String)? = null,
-    ): ProcessedContent = finalize(preTranslate(raw, config), config, translator)
+    ): ProcessedContent = finalize(preTranslateCancellable(raw, config), config, translator)
+
+    suspend fun preTranslateCancellable(raw: String, config: ContentConfig): PreTranslated =
+        runInterruptible(Dispatchers.Default) { preTranslate(raw, config) }
 
     @WorkerThread
     fun preTranslate(raw: String, config: ContentConfig): PreTranslated {
@@ -32,7 +40,7 @@ class ContentPipeline(private val preferences: ReaderPreferences) {
             HtmlUtils.normalizeContentForHtml(content, config.chapterUrl)
         }
 
-        content = RegexReplacementsProcessor.apply(content, preferences, config.replacementTarget)
+        content = RegexReplacementsProcessor.apply(content, preferences, config.replacementTarget, onRuleSkipped)
 
         if (config.forceLowercase) content = content.lowercase()
 
@@ -53,7 +61,12 @@ class ContentPipeline(private val preferences: ReaderPreferences) {
         if (translator != null) {
             val translated = translator(content)
             content = if (translated != content && preferences.novelRegexReplacementsAfterTranslation.get()) {
-                RegexReplacementsProcessor.apply(translated, preferences, config.replacementTarget)
+                RegexReplacementsProcessor.applyCancellable(
+                    translated,
+                    preferences,
+                    config.replacementTarget,
+                    onRuleSkipped,
+                )
             } else {
                 translated
             }

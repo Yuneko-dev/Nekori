@@ -9,12 +9,14 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -180,4 +182,24 @@ class NovelWebViewTtsSessionTest {
     private fun NovelWebViewViewer.setField(name: String, value: Any) {
         NovelWebViewViewer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
     }
+
+    @Test
+    fun `replacement skip toast is deduplicated by reason for the viewer`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.isDestroyed } returns false
+        every { viewer["onReplacementRuleSkipped"](any<RegexReplacementsProcessor.SkipReason>()) } answers {
+            callOriginal()
+        }
+        viewer.setField("activity", activity)
+        viewer.setField("reportedReplacementSkips", mutableSetOf<RegexReplacementsProcessor.SkipReason>())
+
+        val skipped = NovelWebViewViewer::class.java
+            .getDeclaredMethod("onReplacementRuleSkipped", RegexReplacementsProcessor.SkipReason::class.java)
+            .apply { isAccessible = true }
+        repeat(2) { skipped.invoke(viewer, RegexReplacementsProcessor.SkipReason.TIMED_OUT) }
+
+        verify(exactly = 1) { activity.runOnUiThread(any()) }
+    }
+
 }

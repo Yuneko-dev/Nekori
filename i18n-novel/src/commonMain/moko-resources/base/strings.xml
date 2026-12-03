@@ -343,6 +343,13 @@
     <string name="novel_sample_input">Sample Input</string>
     <string name="novel_pattern_empty">Pattern is empty</string>
     <string name="novel_invalid_regex">Invalid regex</string>
+    <string name="novel_regex_test_timeout">The test timed out. Matching may still be running in the background.</string>
+    <string name="novel_regex_test_quarantined">An earlier test did not finish; this pattern is blocked for this session.</string>
+    <string name="novel_regex_test_capacity">Safe test capacity is unavailable; this rule was not run.</string>
+    <string name="novel_regex_rule_skipped_timeout">A find-and-replace rule was skipped after timing out. Matching may still be running in the background.</string>
+    <string name="novel_regex_rule_skipped_quarantined">A find-and-replace rule was skipped because an earlier matcher may still be running.</string>
+    <string name="novel_regex_rule_skipped_capacity">A find-and-replace rule was skipped because safe matching capacity is unavailable. Other matching work may still be running.</string>
+    <string name="novel_regex_rule_skipped_invalid">A find-and-replace rule was skipped because it could not be applied.</string>
     <string name="novel_run_test">Run Test</string>
     <string name="novel_output_format">Output: %s</string>
     <string name="novel_error_format">Error: %s</string>

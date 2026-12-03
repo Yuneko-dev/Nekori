@@ -69,6 +69,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.HtmlUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
@@ -167,7 +168,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val networkHelper: NetworkHelper by injectLazy()
     private val getIncognitoState: eu.kanade.domain.source.interactor.GetIncognitoState by injectLazy()
     private val chapterSummaryService: ChapterSummaryService by injectLazy()
-    private val contentPipeline = ContentPipeline(preferences)
+    private val reportedReplacementSkips = mutableSetOf<RegexReplacementsProcessor.SkipReason>()
+    private val contentPipeline = ContentPipeline(preferences, ::onReplacementRuleSkipped)
     private val assetLoader = NovelWebViewAssetLoader(activity.assets)
     private var proxyServer: NovelReaderProxyServer? = null
     private val pluginAllowsInfiniteScroll by lazy {
@@ -175,6 +177,23 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private fun onReplacementRuleSkipped(reason: RegexReplacementsProcessor.SkipReason) {
+        val shouldReport = synchronized(reportedReplacementSkips) {
+            !isDestroyed && reportedReplacementSkips.add(reason)
+        }
+        if (!shouldReport) return
+
+        val message = when (reason) {
+            RegexReplacementsProcessor.SkipReason.TIMED_OUT -> TDMR.strings.novel_regex_rule_skipped_timeout
+            RegexReplacementsProcessor.SkipReason.QUARANTINED -> TDMR.strings.novel_regex_rule_skipped_quarantined
+            RegexReplacementsProcessor.SkipReason.CAPACITY -> TDMR.strings.novel_regex_rule_skipped_capacity
+            RegexReplacementsProcessor.SkipReason.INVALID -> TDMR.strings.novel_regex_rule_skipped_invalid
+        }
+        activity.runOnUiThread {
+            if (!isDestroyed) activity.toast(message)
+        }
+    }
 
     // Jobs launched in `scope`, so destroy()'s scope.cancel() already stops any request in flight.
     private val summaryController by lazy {

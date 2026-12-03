@@ -1064,7 +1064,7 @@ class ReaderViewModel @JvmOverloads constructor(
             chapter.chapter.name,
             replacementTarget = manga?.let { ReplacementTarget(it.source, it.url) },
         )
-        translateContent(contentPipeline.preTranslate(raw, config).text, chapterId)
+        translateContent(contentPipeline.preTranslateCancellable(raw, config).text, chapterId)
     }
 
     fun onViewerLoaded(viewer: Viewer?) {

@@ -3,11 +3,17 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class RegexReplacementsProcessorTest {
 
@@ -146,5 +152,172 @@ class RegexReplacementsProcessorTest {
         val rules = rulesJson(rule("(foo)", "[$1]", isRegex = true))
         val result = RegexReplacementsProcessor.apply("foo", prefs(rules))
         assertEquals("[foo]", result)
+    }
+
+    @Test
+    fun `single rule test hook preserves production replacement semantics`() = kotlinx.coroutines.runBlocking {
+        val replacement = RegexReplacement(
+            title = "capture",
+            pattern = "(foo)",
+            replacement = "[$1]",
+            isRegex = true,
+        )
+        assertEquals(
+            replacement.replace("foo"),
+            RegexReplacementsProcessor.testRule(replacement, "foo"),
+        )
+    }
+
+    @Test
+    fun `single rule test hook bounds work and quarantines a timed out matcher`() {
+        val release = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        val timeout = RegexTimeout<RegexReplacementsProcessor.MatcherKey>(workerCount = 1, timeoutMs = 50)
+        val processor = RegexReplacementsProcessor.Processor(
+            timeout = timeout,
+            replace = { _, _, _ ->
+                entered.countDown()
+                while (!release.await(10, TimeUnit.MILLISECONDS)) Unit
+                "late"
+            },
+        )
+        val rule = RegexReplacement(title = "slow", pattern = "slow", replacement = "fast")
+        try {
+            assertThrows(RegexTimeoutException::class.java) { processor.testRule(rule, "input") }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertThrows(RegexQuarantinedException::class.java) { processor.testRule(rule, "input") }
+        } finally {
+            release.countDown()
+            assertTrue(await { timeout.snapshot().outstanding == 0 })
+            timeout.close()
+        }
+    }
+
+    @Test
+    fun `single rule test hook rejects work when the bounded executor is full`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val timeout = RegexTimeout<RegexReplacementsProcessor.MatcherKey>(workerCount = 1, timeoutMs = 2_000)
+        val processor = RegexReplacementsProcessor.Processor(timeout = timeout)
+        val holder = thread(start = true) {
+            timeout.run(RegexReplacementsProcessor.MatcherKey("occupied", true, false, false)) {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                "done"
+            }
+        }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertThrows(RegexCapacityException::class.java) {
+                processor.testRule(RegexReplacement(title = "test", pattern = "a", replacement = "b"), "a")
+            }
+        } finally {
+            release.countDown()
+            holder.join(2_000)
+            timeout.close()
+        }
+    }
+
+    @Test
+    fun `single rule test hook fails safely for invalid patterns and replacements`() {
+        val processor = RegexReplacementsProcessor.Processor()
+        assertThrows(IllegalArgumentException::class.java) {
+            processor.testRule(
+                RegexReplacement(title = "invalid pattern", pattern = "[", replacement = "x", isRegex = true),
+                "input",
+            )
+        }
+        assertThrows(IndexOutOfBoundsException::class.java) {
+            processor.testRule(
+                RegexReplacement(title = "invalid replacement", pattern = "(a)", replacement = "$2", isRegex = true),
+                "a",
+            )
+        }
+    }
+
+    @Test
+    fun `single rule test hook allows stack overflow to become a safe preview failure`() {
+        val processor = RegexReplacementsProcessor.Processor(
+            replace = { _, _, _ -> throw StackOverflowError("synthetic test failure") },
+        )
+        assertThrows(StackOverflowError::class.java) {
+            processor.testRule(RegexReplacement(title = "test", pattern = "a", replacement = "b"), "a")
+        }
+    }
+
+    @Test
+    fun `timed out rule is skipped and a later rule still applies`() {
+        val release = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        val skipped = mutableListOf<RegexReplacementsProcessor.SkipReason>()
+        val timeout = RegexTimeout<RegexReplacementsProcessor.MatcherKey>(workerCount = 2, timeoutMs = 50)
+        val processor = RegexReplacementsProcessor.Processor(
+            timeout = timeout,
+            replace = { rule, text, regex ->
+                if (rule.pattern == "slow") {
+                    entered.countDown()
+                    while (!release.await(10, TimeUnit.MILLISECONDS)) Unit
+                }
+                rule.replace(text, regex)
+            },
+        )
+        val rules = rulesJson(rule("slow", "ignored"), rule("foo", "bar"))
+        try {
+            assertEquals(
+                "bar",
+                processor.apply("foo", prefs(rules)) { skipped += it },
+            )
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(RegexReplacementsProcessor.SkipReason.TIMED_OUT in skipped)
+            release.countDown()
+        } finally {
+            release.countDown()
+            timeout.close()
+        }
+    }
+
+    @Test
+    fun `capacity saturation leaves text unchanged and reports each skipped rule`() {
+        val timeout = RegexTimeout<RegexReplacementsProcessor.MatcherKey>(workerCount = 1, timeoutMs = 2_000)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = thread(start = true) {
+            timeout.run(RegexReplacementsProcessor.MatcherKey("occupy", true, false, false)) {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                "done"
+            }
+        }
+        val skipped = mutableListOf<RegexReplacementsProcessor.SkipReason>()
+        val processor = RegexReplacementsProcessor.Processor(timeout)
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertEquals(
+                "foo",
+                processor.apply("foo", prefs(rulesJson(rule("foo", "bar"), rule("bar", "baz")))) {
+                    skipped += it
+                },
+            )
+            assertEquals(
+                listOf(
+                    RegexReplacementsProcessor.SkipReason.CAPACITY,
+                    RegexReplacementsProcessor.SkipReason.CAPACITY,
+                ),
+                skipped,
+            )
+        } finally {
+            release.countDown()
+            holder.join(2_000)
+            timeout.close()
+        }
+    }
+
+    private fun await(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(1)
+        }
+        return condition()
     }
 }

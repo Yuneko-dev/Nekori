@@ -32,9 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
-import kotlinx.coroutines.Dispatchers
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexCapacityException
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexQuarantinedException
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexTimeoutException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -83,7 +86,15 @@ internal fun ReplacementRuleTest(rule: RegexReplacement) {
                     coroutineScope.launch {
                         running = true
                         try {
-                            val output = withContext(Dispatchers.Default) { runCatching { rule.replace(sample) } }
+                            val output = try {
+                                Result.success(RegexReplacementsProcessor.testRule(rule, sample))
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                Result.failure(error)
+                            } catch (error: StackOverflowError) {
+                                Result.failure(error)
+                            }
                             if (currentRule == rule && currentInput == sample) result = output
                         } finally {
                             running = false
@@ -126,7 +137,18 @@ internal fun ReplacementRuleTest(rule: RegexReplacement) {
                             text = output.fold(
                                 onSuccess = { stringResource(TDMR.strings.novel_output_format, it) },
                                 onFailure = {
-                                    it.localizedMessage ?: stringResource(TDMR.strings.novel_invalid_regex)
+                                    when (it) {
+                                        is RegexTimeoutException -> stringResource(
+                                            TDMR.strings.novel_regex_test_timeout,
+                                        )
+                                        is RegexQuarantinedException -> stringResource(
+                                            TDMR.strings.novel_regex_test_quarantined,
+                                        )
+                                        is RegexCapacityException -> stringResource(
+                                            TDMR.strings.novel_regex_test_capacity,
+                                        )
+                                        else -> stringResource(TDMR.strings.novel_invalid_regex)
+                                    }
                                 },
                             ),
                             modifier = Modifier.padding(12.dp),

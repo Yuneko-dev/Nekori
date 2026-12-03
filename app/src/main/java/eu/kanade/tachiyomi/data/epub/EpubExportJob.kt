@@ -33,9 +33,11 @@ import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -1315,13 +1317,17 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     }
 
     companion object {
-        internal fun applyOriginalExportRules(
+        internal suspend fun applyOriginalExportRules(
             chapter: EpubWriter.Chapter,
             writeOriginal: Boolean,
             preferences: ReaderPreferences,
             target: ReplacementTarget,
         ): EpubWriter.Chapter = if (writeOriginal) {
-            chapter.copy(content = RegexReplacementsProcessor.apply(chapter.content, preferences, target))
+            chapter.copy(
+                content = runInterruptible(Dispatchers.IO) {
+                    RegexReplacementsProcessor.apply(chapter.content, preferences, target)
+                },
+            )
         } else {
             // Reader translations may already include replacements; export cached text verbatim.
             chapter

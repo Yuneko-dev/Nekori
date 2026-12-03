@@ -313,6 +313,13 @@
     <string name="novel_sample_input">Dữ liệu mẫu</string>
     <string name="novel_pattern_empty">Mẫu trống</string>
     <string name="novel_invalid_regex">Regex không hợp lệ</string>
+    <string name="novel_regex_test_timeout">Kiểm tra đã hết thời gian chờ. Tác vụ khớp có thể vẫn đang chạy nền.</string>
+    <string name="novel_regex_test_quarantined">Lần kiểm tra trước chưa kết thúc; mẫu này bị chặn trong phiên hiện tại.</string>
+    <string name="novel_regex_test_capacity">Không còn dung lượng kiểm tra an toàn; quy tắc này chưa được chạy.</string>
+    <string name="novel_regex_rule_skipped_timeout">Đã bỏ qua quy tắc tìm và thay thế vì quá thời gian chờ. Tác vụ khớp có thể vẫn đang chạy nền.</string>
+    <string name="novel_regex_rule_skipped_quarantined">Đã bỏ qua quy tắc tìm và thay thế vì một tác vụ khớp trước đó có thể vẫn đang chạy.</string>
+    <string name="novel_regex_rule_skipped_capacity">Đã bỏ qua quy tắc tìm và thay thế vì không còn dung lượng khớp an toàn. Tác vụ khớp khác có thể vẫn đang chạy.</string>
+    <string name="novel_regex_rule_skipped_invalid">Đã bỏ qua quy tắc tìm và thay thế vì không thể áp dụng.</string>
     <string name="novel_run_test">Chạy kiểm tra</string>
     <string name="novel_output_format">Đầu ra: %s</string>
     <string name="novel_error_format">Lỗi: %s</string>
