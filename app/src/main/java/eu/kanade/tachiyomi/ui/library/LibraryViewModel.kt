@@ -1438,12 +1438,12 @@ class LibraryViewModel(
                 val lastMangaIndex = items.indexOf(lastSelected)
                 val curMangaIndex = items.indexOf(manga.id)
 
-                val selectionRange = when {
-                    lastMangaIndex < curMangaIndex -> lastMangaIndex..curMangaIndex
-                    curMangaIndex < lastMangaIndex -> curMangaIndex..lastMangaIndex
-                    // We shouldn't reach this point
-                    else -> return@mutate
-                }
+                val selectionRange = librarySelectionRange(lastMangaIndex, curMangaIndex, items.size)
+                    ?: run {
+                        // The anchor may have left the filtered category; don't select from index zero.
+                        list.add(manga.id)
+                        return@mutate
+                    }
                 selectionRange.mapNotNull { items[it] }.let(list::addAll)
             }
             lastSelectionCategory = category.id
@@ -1813,4 +1813,11 @@ class LibraryViewModel(
             return LibraryToolbarTitle(title, count)
         }
     }
+}
+
+internal fun librarySelectionRange(anchorIndex: Int, targetIndex: Int, itemCount: Int): IntRange? {
+    if (anchorIndex !in 0 until itemCount || targetIndex !in 0 until itemCount || anchorIndex == targetIndex) {
+        return null
+    }
+    return minOf(anchorIndex, targetIndex)..maxOf(anchorIndex, targetIndex)
 }
