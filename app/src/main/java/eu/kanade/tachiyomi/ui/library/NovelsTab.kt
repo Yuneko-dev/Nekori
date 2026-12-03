@@ -126,9 +126,8 @@ data object NovelsTab : Tab {
         }
 
         // Global update - fetches from sources
-        val restrictToNovel = if (isJoined) null else true
         val onGlobalUpdate: (Category?) -> Boolean = { category ->
-            val started = LibraryUpdateJob.startNow(context, category, restrictToNovel = restrictToNovel)
+            val started = LibraryUpdateJob.startNow(context, category, restrictToNovel = true)
             scope.launch {
                 val msgRes = when {
                     !started -> MR.strings.update_already_running
