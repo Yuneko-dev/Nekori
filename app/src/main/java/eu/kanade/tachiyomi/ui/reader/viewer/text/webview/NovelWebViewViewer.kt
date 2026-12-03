@@ -73,6 +73,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcess
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
@@ -3072,28 +3073,41 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val threshold = preferences.novelAutoLoadNextChapterAt.get().coerceIn(0, 100) / 100f
         handoffState.prefetch(anchorId, progress, threshold) {
             try {
-                val cached = withTimeout(30_000L) {
-                    val chapter =
-                        activity.viewModel.prepareNextChapterForInfiniteScroll(anchor) ?: return@withTimeout null
-                    val page = chapter.pages?.firstOrNull() ?: return@withTimeout null
-                    val loader = chapter.pageLoader ?: return@withTimeout null
-                    if (!awaitPageText(page, loader, 30_000)) return@withTimeout null
-                    chapter to page
-                } ?: return@prefetch null
-                if (activity.isTranslationEnabled() && translationPreferences.autoTranslateNextChapter().get()) {
-                    activity.viewModel.translateChapterAhead(cached.first, cached.first.chapter.id!!)
+                val preparation = withTimeout(30_000L) { prepareTtsChapter(anchor) }
+                if (preparation is TtsHandoffOutcome.Ready) {
+                    val cached = preparation.value
+                    if (activity.isTranslationEnabled() && translationPreferences.autoTranslateNextChapter().get()) {
+                        activity.viewModel.translateChapterAhead(cached.first, cached.first.chapter.id!!)
+                    }
                 }
-                cached
+                preparation
             } catch (e: TimeoutCancellationException) {
                 logcat(LogPriority.WARN) { "TTS chapter prefetch timed out" }
-                null
+                TtsHandoffOutcome.RetryableFailure
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 logcat(LogPriority.WARN) { "TTS chapter prefetch failed: ${e.javaClass.simpleName}" }
-                null
+                TtsHandoffOutcome.RetryableFailure
             }
         }
+    }
+
+    private suspend fun prepareTtsChapter(
+        anchor: ReaderChapter,
+    ): TtsHandoffOutcome<Pair<ReaderChapter, ReaderPage>> {
+        val chapter = activity.viewModel.prepareNextChapterForInfiniteScroll(anchor)
+        if (chapter == null) {
+            return if (activity.viewModel.hasNextPagedPage(anchor)) {
+                TtsHandoffOutcome.RetryableFailure
+            } else {
+                TtsHandoffOutcome.NoNext
+            }
+        }
+        val page = chapter.pages?.firstOrNull() ?: return TtsHandoffOutcome.RetryableFailure
+        val loader = chapter.pageLoader ?: return TtsHandoffOutcome.RetryableFailure
+        if (!awaitPageText(page, loader, 30_000)) return TtsHandoffOutcome.RetryableFailure
+        return TtsHandoffOutcome.Ready(chapter to page)
     }
 
     private fun cancelTtsChapterPreparation() {

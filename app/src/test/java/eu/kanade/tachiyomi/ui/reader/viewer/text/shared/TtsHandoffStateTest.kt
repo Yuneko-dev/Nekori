@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -22,7 +23,7 @@ class TtsHandoffStateTest {
             state.prefetch(10, 0f, 0f) {
                 requests++
                 delay(60_000)
-                "translated chapter 11"
+                TtsHandoffOutcome.Ready("translated chapter 11")
             }
         }
         val handoff = async { state.take(10) }
@@ -41,18 +42,18 @@ class TtsHandoffStateTest {
         var requests = 0
         state.prefetch(10, 0.5f, 0.95f) {
             requests++
-            11L
+            TtsHandoffOutcome.Ready(11L)
         }
         runCurrent()
         assertEquals(0, requests)
         state.prefetch(10, 0.95f, 0.95f) {
             requests++
-            11L
+            TtsHandoffOutcome.Ready(11L)
         }
         assertEquals(11L, state.take(10))
         state.prefetch(11, 0f, 0f) {
             requests++
-            12L
+            TtsHandoffOutcome.Ready(12L)
         }
         assertEquals(12L, state.take(11))
         assertEquals(2, requests)
@@ -65,7 +66,7 @@ class TtsHandoffStateTest {
         state.prefetch(10, 0f, 0f) {
             try {
                 CompletableDeferred<Unit>().await()
-                "unreachable"
+                TtsHandoffOutcome.Ready("unreachable")
             } finally {
                 cancelled = true
             }
@@ -75,7 +76,7 @@ class TtsHandoffStateTest {
         runCurrent()
         assertTrue(cancelled)
         assertNull(state.take(10))
-        state.prefetch(10, 0f, 0f) { "ready" }
+        state.prefetch(10, 0f, 0f) { TtsHandoffOutcome.Ready("ready") }
         runCurrent()
         state.cancel()
         assertNull(state.take(10))
@@ -84,20 +85,21 @@ class TtsHandoffStateTest {
     @Test
     fun `navigation cannot consume preparation from a different chapter`() = runTest {
         val state = TtsHandoffState<String>(backgroundScope)
-        state.prefetch(10, 0f, 0f) { "chapter 11" }
+        state.prefetch(10, 0f, 0f) { TtsHandoffOutcome.Ready("chapter 11") }
         runCurrent()
         assertNull(state.take(20))
-        state.prefetch(20, 0f, 0f) { "chapter 21" }
+        state.prefetch(20, 0f, 0f) { TtsHandoffOutcome.Ready("chapter 21") }
         assertEquals("chapter 21", state.take(20))
     }
 
     @Test
-    fun `cancelling a waiting handoff cancels its provider request`() = runTest {
+    fun `cancelling a waiting handoff cancels its coroutine wait`() = runTest {
         val state = TtsHandoffState<String>(backgroundScope)
         var cancelled = false
         state.prefetch(10, 0f, 0f) {
             try {
                 CompletableDeferred<String>().await()
+                TtsHandoffOutcome.Ready("unreachable")
             } finally {
                 cancelled = true
             }
@@ -107,5 +109,118 @@ class TtsHandoffStateTest {
         handoff.cancel()
         runCurrent()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun `retryable failure can be retried once cooldown expires`() = runTest {
+        var requests = 0
+        var nowMs = 0L
+        val state = TtsHandoffState<String>(
+            scope = backgroundScope,
+            nowMs = { nowMs },
+        )
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.RetryableFailure
+        }
+        runCurrent()
+
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.Ready("retried chapter")
+        }
+        runCurrent()
+        assertEquals(1, requests, "A failure must not be retried before the cooldown")
+
+        nowMs = 29_999
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.Ready("retried chapter")
+        }
+        runCurrent()
+        assertEquals(1, requests, "A failure must not be retried before the cooldown")
+
+        nowMs = 30_000
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.Ready("retried chapter")
+        }
+        runCurrent()
+        assertEquals(2, requests)
+        assertEquals("retried chapter", state.take(10))
+    }
+
+    @Test
+    fun `source cancellation while owner remains active can retry after cooldown`() = runTest {
+        var requests = 0
+        var nowMs = 0L
+        val state = TtsHandoffState<String>(
+            scope = backgroundScope,
+            retryCooldownMs = 100,
+            nowMs = { nowMs },
+        )
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            throw CancellationException("source cancelled its request")
+        }
+        runCurrent()
+
+        nowMs = 100
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.Ready("retried chapter")
+        }
+        runCurrent()
+
+        assertEquals(2, requests)
+        assertEquals("retried chapter", state.take(10))
+    }
+
+    @Test
+    fun `successful preparation is retained without repeated prefetch`() = runTest {
+        var requests = 0
+        var nowMs = 0L
+        val state = TtsHandoffState<String>(
+            scope = backgroundScope,
+            nowMs = { nowMs },
+        )
+        repeat(2) {
+            state.prefetch(10, 0f, 0f) {
+                requests++
+                TtsHandoffOutcome.Ready("chapter")
+            }
+            runCurrent()
+        }
+
+        nowMs = 60_000
+        state.prefetch(10, 0f, 0f) {
+            requests++
+            TtsHandoffOutcome.Ready("duplicate")
+        }
+        runCurrent()
+
+        assertEquals(1, requests)
+        assertEquals("chapter", state.take(10))
+    }
+
+    @Test
+    fun `terminal no-next outcome does not retry after cooldown`() = runTest {
+        var requests = 0
+        var nowMs = 0L
+        val state = TtsHandoffState<String>(
+            scope = backgroundScope,
+            nowMs = { nowMs },
+        )
+        repeat(2) {
+            state.prefetch(10, 0f, 0f) {
+                requests++
+                TtsHandoffOutcome.NoNext
+            }
+            runCurrent()
+            nowMs = 60_000
+        }
+
+        assertEquals(1, requests)
+        assertNull(state.take(10))
     }
 }
