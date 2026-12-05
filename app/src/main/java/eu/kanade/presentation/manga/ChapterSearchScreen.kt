@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +47,7 @@ import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchOptions
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchResult
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchScreen
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchSnippet
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -303,7 +305,10 @@ private fun SearchResultHeader(
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         content = {
             Text(
-                result.chapter.name,
+                LocalContext.current.chapterTitleOrNumber(
+                    result.chapter.name,
+                    result.chapter.chapterNumber,
+                ),
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

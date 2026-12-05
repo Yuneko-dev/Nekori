@@ -1,13 +1,5 @@
 package eu.kanade.presentation.util
 
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
-
-private val formatter = DecimalFormat(
-    "#.###",
-    DecimalFormatSymbols().apply { decimalSeparator = '.' },
-)
-
-fun formatChapterNumber(chapterNumber: Double): String {
-    return formatter.format(chapterNumber)
-}
+// Keep the presentation entry point for existing callers; downloads share the app-level utility.
+fun formatChapterNumber(chapterNumber: Double): String =
+    eu.kanade.tachiyomi.util.chapter.formatChapterNumber(chapterNumber)

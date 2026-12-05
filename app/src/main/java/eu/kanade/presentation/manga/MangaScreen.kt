@@ -1,5 +1,6 @@
 package eu.kanade.presentation.manga
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.toast
@@ -575,6 +577,7 @@ private fun MangaScreenSmallImpl(
                     }
 
                     sharedChapterItems(
+                        context = context,
                         manga = state.manga,
                         chapters = listItem,
                         isAnyChapterSelected = chapters.fastAny { it.selected },
@@ -890,6 +893,7 @@ fun MangaScreenLargeImpl(
                             }
 
                             sharedChapterItems(
+                                context = context,
                                 manga = state.manga,
                                 chapters = listItem,
                                 isAnyChapterSelected = chapters.fastAny { it.selected },
@@ -984,6 +988,7 @@ private fun SharedMangaBottomActionMenu(
 }
 
 private fun LazyListScope.sharedChapterItems(
+    context: Context,
     manga: Manga,
     chapters: List<ChapterList>,
     isAnyChapterSelected: Boolean,
@@ -1012,24 +1017,28 @@ private fun LazyListScope.sharedChapterItems(
             is ChapterList.Item -> {
                 MangaChapterListItem(
                     title = when (manga.displayMode) {
-                        Manga.CHAPTER_DISPLAY_NUMBER -> stringResource(
-                            MR.strings.display_mode_chapter,
-                            formatChapterNumber(item.chapter.chapterNumber),
-                        )
+                        Manga.CHAPTER_DISPLAY_NUMBER -> context.chapterTitleOrNumber("", item.chapter.chapterNumber)
                         Manga.CHAPTER_DISPLAY_BOTH -> {
-                            val chapterNum = stringResource(
-                                MR.strings.display_mode_chapter,
-                                formatChapterNumber(item.chapter.chapterNumber),
-                            )
-                            if (item.chapter.name.isNotBlank() &&
-                                !item.chapter.name.equals(chapterNum, ignoreCase = true)
-                            ) {
-                                "$chapterNum - ${item.chapter.name}"
+                            if (item.chapter.chapterNumber.isFinite() && item.chapter.chapterNumber >= 0) {
+                                val chapterNum = stringResource(
+                                    MR.strings.display_mode_chapter,
+                                    formatChapterNumber(item.chapter.chapterNumber),
+                                )
+                                if (item.chapter.name.isNotBlank() &&
+                                    !item.chapter.name.equals(chapterNum, ignoreCase = true)
+                                ) {
+                                    "$chapterNum - ${item.chapter.name}"
+                                } else {
+                                    chapterNum
+                                }
                             } else {
-                                chapterNum
+                                context.chapterTitleOrNumber(item.chapter.name, item.chapter.chapterNumber)
                             }
                         }
-                        else -> item.chapter.name
+                        else -> context.chapterTitleOrNumber(
+                            item.chapter.name,
+                            item.chapter.chapterNumber,
+                        )
                     },
                     date = relativeDateText(item.chapter.dateUpload),
                     readProgress = item.chapter.lastPageRead

@@ -66,12 +66,32 @@ class UpdatesUiModelTest {
         assertTrue(completedGroup.allSelected)
     }
 
+    @Test
+    fun `grouped and direct rows retain blank names and their own raw numbers`() {
+        val date = LocalDate(2026, 8, 24)
+        val rows = listOf(
+            item(mangaId = 1, chapterId = 11, date = date, name = "", number = 0.0),
+            item(mangaId = 1, chapterId = 12, date = date, name = " \t", number = 2.5),
+            item(mangaId = 2, chapterId = 21, date = date, name = "", number = -1.0),
+        )
+        val models = UpdatesViewModel.State(items = rows).getUiModel()
+        val group = models.filterIsInstance<UpdatesUiModel.Group>().single()
+        val direct = models.filterIsInstance<UpdatesUiModel.Item>().single()
+
+        assertEquals(listOf("", " \t"), group.items.map { it.update.chapterName })
+        assertEquals(listOf(0.0, 2.5), group.items.map { it.update.chapterNumber })
+        assertEquals("", direct.item.update.chapterName)
+        assertEquals(-1.0, direct.item.update.chapterNumber)
+    }
+
     private fun item(
         mangaId: Long,
         chapterId: Long,
         date: LocalDate,
         read: Boolean = false,
         selected: Boolean = false,
+        name: String = "Chapter $chapterId",
+        number: Double = chapterId.toDouble(),
     ): UpdatesItem {
         val sourceId = 10L
         return UpdatesItem(
@@ -79,7 +99,8 @@ class UpdatesUiModelTest {
                 mangaId = mangaId,
                 mangaTitle = "Novel $mangaId",
                 chapterId = chapterId,
-                chapterName = "Chapter $chapterId",
+                chapterName = name,
+                chapterNumber = number,
                 scanlator = null,
                 chapterUrl = "/chapter-$chapterId",
                 read = read,

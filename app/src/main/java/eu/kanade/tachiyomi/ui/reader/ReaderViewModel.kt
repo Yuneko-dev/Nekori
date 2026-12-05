@@ -368,6 +368,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 name = chapter.name,
                 dateUpload = chapter.date_upload,
                 read = chapter.read,
+                chapterNumber = chapter.chapter_number.toDouble(),
             )
         }
         buildReaderChapterDrawerSnapshot(

@@ -615,9 +615,9 @@ private fun NovelDownloadCard(
                 val currentDownload = item.currentDownload
                 if (currentDownload != null) {
                     Text(
-                        text = stringResource(
-                            TDMR.strings.novel_downloads_chapter_format,
+                        text = context.downloadQueueChapterLabel(
                             currentDownload.chapterName,
+                            currentDownload.chapterNumber,
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -650,7 +650,7 @@ private fun NovelDownloadCard(
                         color = MaterialTheme.colorScheme.error,
                     )
                     IconButton(
-                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport) },
+                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport(context)) },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -662,10 +662,11 @@ private fun NovelDownloadCard(
                 }
 
                 val collapsedLimit = 2
+                val errorDetails = item.errorDetails(context)
                 val visibleErrors = if (errorsExpanded) {
-                    item.errorDetails
+                    errorDetails
                 } else {
-                    item.errorDetails.take(collapsedLimit)
+                    errorDetails.take(collapsedLimit)
                 }
                 visibleErrors.forEach { (chapter, reason) ->
                     Text(
@@ -676,7 +677,7 @@ private fun NovelDownloadCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val hiddenCount = item.errorDetails.size - collapsedLimit
+                val hiddenCount = errorDetails.size - collapsedLimit
                 if (hiddenCount > 0) {
                     Text(
                         text = if (errorsExpanded) {

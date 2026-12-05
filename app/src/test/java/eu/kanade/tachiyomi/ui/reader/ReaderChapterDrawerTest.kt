@@ -122,6 +122,29 @@ class ReaderChapterDrawerTest {
     }
 
     @Test
+    fun `drawer preserves raw blank names and fractional numbers through section decoration`() {
+        val input = listOf(
+            ReaderChapterDrawerItem(7L, " \t", 10L, false, chapterNumber = 0.0),
+            ReaderChapterDrawerItem(9L, "", 20L, true, chapterNumber = 2.5),
+        )
+        val snapshot = buildReaderChapterDrawerSnapshot(
+            items = input,
+            structure = structure(
+                NovelLayout.VOLUME,
+                listOf(section("Volume 1", 7L), section("Volume 2", 9L)),
+            ),
+            currentChapterId = 9L,
+        )!!
+
+        snapshot.items.map { it.id } shouldBe listOf(7L, 9L)
+        snapshot.items.map { it.name } shouldBe listOf(" \t", "")
+        snapshot.items.map { it.chapterNumber } shouldBe listOf(0.0, 2.5)
+        snapshot.items.map { it.sectionName } shouldBe listOf("Volume 1", "Volume 2")
+        snapshot.currentIndex shouldBe 1
+        input.map { it.sectionName } shouldBe listOf(null, null)
+    }
+
+    @Test
     fun `filters and reader order determine section boundaries`() {
         val snapshot = buildReaderChapterDrawerSnapshot(
             items = items(4L, 2L, 5L),

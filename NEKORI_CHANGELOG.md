@@ -33,6 +33,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Changed
 - Increase the scrolling speed of app bar subtitles.
 - Add scrolling to the next unread chapter in the displayed list, with an Appearance setting to place chapter-list scroll actions in the overflow menu; toolbar icons are the default.
+- Show a localized chapter-number fallback for blank chapter names across chapter lists, updates, search, reader labels, and downloads; invalid numbers keep the generic chapter label.
 
 ### Improved
 - Bound synchronous find-and-replace work with shared, finite worker capacity; report skipped rules, defer optional translation when containment skips rules, and disclose affected chapters in original EPUB export notifications.

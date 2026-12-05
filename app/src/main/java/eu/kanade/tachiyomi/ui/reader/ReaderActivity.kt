@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -86,7 +87,6 @@ import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.reader.settings.novelScrollbarMode
 import eu.kanade.presentation.theme.CoverBasedTheme
-import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -111,6 +111,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
@@ -676,18 +677,13 @@ class ReaderActivity : BaseActivity() {
                             countFlow?.collectAsState()?.value
                         }
                         val showChapterSegment = novelStatusBarShowChapterNumber || novelStatusBarShowChapterTitle
-                        val chapterText: String? = chapter?.takeIf { showChapterSegment }?.let { ch ->
-                            val numStr = if (novelStatusBarShowChapterNumber && ch.chapter_number >= 0f) {
-                                "Ch. ${formatChapterNumber(ch.chapter_number.toDouble())}"
-                            } else {
-                                null
-                            }
-                            val nameStr = if (novelStatusBarShowChapterTitle) ch.name.ifEmpty { null } else null
-                            when {
-                                numStr != null && nameStr != null -> "$numStr: $nameStr"
-                                numStr != null -> numStr
-                                else -> nameStr
-                            }
+                        val chapterText = chapter?.let { ch ->
+                            readerStatusBarChapterText(
+                                ch.name,
+                                ch.chapter_number.toDouble(),
+                                showNumber = novelStatusBarShowChapterNumber,
+                                showTitle = novelStatusBarShowChapterTitle,
+                            )
                         }
                         val (bgInt, textInt) = remember(novelTheme, novelBgColorInt, novelFontColorInt) {
                             ThemeUtils.getThemeColors(this@ReaderActivity, readerPreferences, novelTheme)
@@ -1134,40 +1130,15 @@ class ReaderActivity : BaseActivity() {
 
             // Format chapter title based on preference
             val chapterTitleDisplay by readerPreferences.novelChapterTitleDisplay.collectAsState()
-            val formattedChapterTitle = remember(state.currentChapter, state.novelVisibleChapter, chapterTitleDisplay) {
-                val chapter = state.novelVisibleChapter ?: state.currentChapter?.chapter
-                if (chapter == null) {
-                    null
-                } else {
-                    when (chapterTitleDisplay) {
-                        1 -> { // Number only
-                            if (chapter.chapter_number >= 0) {
-                                "Chapter ${chapter.chapter_number.let {
-                                    if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
-                                }}"
-                            } else {
-                                chapter.name // Fallback to name if no valid number
-                            }
-                        }
-                        2 -> { // Both name and number
-                            if (chapter.chapter_number >= 0) {
-                                val numStr = chapter.chapter_number.let {
-                                    if (it ==
-                                        it.toLong().toFloat()
-                                    ) {
-                                        it.toLong().toString()
-                                    } else {
-                                        it.toString()
-                                    }
-                                }
-                                "Ch. $numStr: ${chapter.name}"
-                            } else {
-                                chapter.name // Fallback to name if no valid number
-                            }
-                        }
-                        else -> chapter.name // 0 = Name only (default)
-                    }
-                }
+            val titleChapter = state.novelVisibleChapter ?: state.currentChapter?.chapter
+            val configuration = LocalConfiguration.current
+            val formattedChapterTitle = remember(
+                titleChapter?.name,
+                titleChapter?.chapter_number,
+                chapterTitleDisplay,
+                configuration,
+            ) {
+                titleChapter?.let { readerChapterTitle(it.name, it.chapter_number.toDouble(), chapterTitleDisplay) }
             }
 
             val bottomBarItems by viewModel.bottomBarItems.collectAsState()
@@ -1524,7 +1495,8 @@ class ReaderActivity : BaseActivity() {
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank {
             stringResource(TDMR.strings.tts_notification_title)
         }
-        val chapterTitle = readerState.novelVisibleChapter?.name ?: readerState.currentChapter?.chapter?.name.orEmpty()
+        val chapter = readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter
+        val chapterTitle = chapter?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }.orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 
@@ -2208,5 +2180,41 @@ class ReaderActivity : BaseActivity() {
             val paint = if (grayscale || invertedColors) getCombinedPaint(grayscale, invertedColors) else null
             binding.viewerContainer.setLayerType(LAYER_TYPE_HARDWARE, paint)
         }
+    }
+}
+
+internal fun Context.readerChapterTitle(name: String, chapterNumber: Double, displayMode: Int): String {
+    if (chapterNumber.isFinite() && chapterNumber >= 0) {
+        when (displayMode) {
+            1 -> return chapterTitleOrNumber("", chapterNumber)
+            2 -> {
+                val numberLabel = chapterTitleOrNumber("", chapterNumber)
+                return if (name.isBlank()) numberLabel else "$numberLabel: $name"
+            }
+        }
+    }
+    return chapterTitleOrNumber(name, chapterNumber)
+}
+
+internal fun Context.readerStatusBarChapterText(
+    name: String,
+    chapterNumber: Double,
+    showNumber: Boolean,
+    showTitle: Boolean,
+): String? {
+    val numberLabel = if (showNumber && chapterNumber.isFinite() && chapterNumber >= 0) {
+        chapterTitleOrNumber("", chapterNumber)
+    } else {
+        null
+    }
+    val title = if (showTitle) {
+        name.takeIf { it.isNotBlank() } ?: if (numberLabel == null) chapterTitleOrNumber("", chapterNumber) else null
+    } else {
+        null
+    }
+    return when {
+        numberLabel != null && title != null -> "$numberLabel: $title"
+        numberLabel != null -> numberLabel
+        else -> title
     }
 }

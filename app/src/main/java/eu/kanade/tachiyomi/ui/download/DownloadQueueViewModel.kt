@@ -1,10 +1,12 @@
 package eu.kanade.tachiyomi.ui.download
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.isNovelSource
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,10 +21,19 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.milliseconds
+
+internal fun Context.downloadQueueChapterLabel(name: String, chapterNumber: Double): String =
+    if (name.isBlank()) {
+        chapterTitleOrNumber(name, chapterNumber)
+    } else {
+        stringResource(TDMR.strings.novel_downloads_chapter_format, name)
+    }
 
 class NovelDownloadItem(
     val mangaId: Long,
@@ -49,14 +60,14 @@ class NovelDownloadItem(
     val hasError: Boolean get() = erroredDownloads.isNotEmpty()
 
     /** Per-chapter failure reason (first line of the stored error). */
-    val errorDetails: List<Pair<String, String>> get() = erroredDownloads.map { dl ->
+    fun errorDetails(context: Context): List<Pair<String, String>> = erroredDownloads.map { dl ->
         val reason = dl.error?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Unknown error"
-        dl.chapterName to reason
+        context.chapterTitleOrNumber(dl.chapterName, dl.chapterNumber) to reason
     }
 
     /** Full multi-line error report for copying. */
-    val fullErrorReport: String get() = erroredDownloads.joinToString("\n\n") { dl ->
-        "${dl.chapterName}\n${dl.error ?: "Unknown error"}"
+    fun fullErrorReport(context: Context): String = erroredDownloads.joinToString("\n\n") { dl ->
+        "${context.chapterTitleOrNumber(dl.chapterName, dl.chapterNumber)}\n${dl.error ?: "Unknown error"}"
     }
 
     val statusText: String get() = when {

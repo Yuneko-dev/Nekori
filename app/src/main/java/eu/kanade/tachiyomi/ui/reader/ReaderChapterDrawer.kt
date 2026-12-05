@@ -13,6 +13,7 @@ data class ReaderChapterDrawerItem(
     val dateUpload: Long,
     val read: Boolean,
     val sectionName: String? = null,
+    val chapterNumber: Double = Double.NaN,
 )
 
 @Immutable

@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.lang.chop
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notificationBuilder
@@ -104,11 +105,7 @@ internal class DownloadNotifier(private val context: Context) {
                 setContentText(null)
             } else {
                 val title = download.mangaTitle.chop(15)
-                val quotedTitle = Pattern.quote(title)
-                val chapter = download.chapterName.replaceFirst(
-                    "$quotedTitle[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
-                    "",
-                )
+                val chapter = context.downloadProgressChapterLabel(download.chapterName, download.chapterNumber, title)
                 setContentTitle("$title - $chapter".chop(30))
                 setContentText(downloadingProgressText)
             }
@@ -235,3 +232,9 @@ internal class DownloadNotifier(private val context: Context) {
         isDownloading = false
     }
 }
+
+internal fun Context.downloadProgressChapterLabel(name: String, chapterNumber: Double, novelTitle: String): String =
+    name.replaceFirst(
+        "${Pattern.quote(novelTitle)}[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
+        "",
+    ).ifBlank { chapterTitleOrNumber(name, chapterNumber) }

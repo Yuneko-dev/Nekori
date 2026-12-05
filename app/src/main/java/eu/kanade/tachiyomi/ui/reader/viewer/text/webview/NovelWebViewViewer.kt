@@ -85,6 +85,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.NovelPageCurlTurnD
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.NovelPageCurlView
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.finishAfterVisualState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.proxy.NovelReaderProxyServer
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.setUserAgent
 import eu.kanade.tachiyomi.util.system.toast
@@ -1677,9 +1678,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         activity.showReadingMode(isPagedMode())
         if (!isInfiniteScrollEnabled()) {
+            val currentChapter = currentChapters?.currChapter?.chapter
+            val nextChapter = currentChapters?.nextChapter?.chapter
             styler.injectNextChapterButton(
-                chapterName = currentChapters?.currChapter?.chapter?.name.orEmpty(),
-                nextChapterName = currentChapters?.nextChapter?.chapter?.name,
+                chapterName = currentChapter?.let {
+                    activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                }.orEmpty(),
+                nextChapterName = nextChapter?.let {
+                    activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                },
             )
         }
         // Real content rendered (docState = READY above); TTS may now read the body.

@@ -24,10 +24,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.tachiyomi.ui.reader.ReaderChapterDrawerSnapshot
+import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -80,6 +82,7 @@ private fun NovelChapterDrawerContent(
     selectionInProgress: Boolean,
     onChapterSelected: (Long) -> Unit,
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val currentPosition by remember(listState, snapshot) {
@@ -143,7 +146,7 @@ private fun NovelChapterDrawerContent(
                         label = {
                             Column {
                                 Text(
-                                    text = chapter.name,
+                                    text = context.chapterTitleOrNumber(chapter.name, chapter.chapterNumber),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurface.copy(

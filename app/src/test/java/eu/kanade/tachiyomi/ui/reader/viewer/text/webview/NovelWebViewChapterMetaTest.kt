@@ -40,6 +40,22 @@ class NovelWebViewChapterMetaTest {
     }
 
     @Test
+    fun chapterMetadataKeepsBlankNamesAndRawPathsInsteadOfDisplayFallback() {
+        for (name in listOf("", " \t\r\n")) {
+            val chapter = readerChapter(17, "path//with#opaque").apply {
+                this.chapter.name = name
+                this.chapter.chapter_number = 2.5f
+            }
+            val json = buildChapterJson(chapter, "https://n.com")
+
+            assertEquals(JsonPrimitive(name), json["name"])
+            assertEquals(JsonPrimitive(2.5), json["number"])
+            assertEquals(JsonPrimitive("path//with#opaque"), json["path"])
+            assertEquals(name, chapter.chapter.name)
+        }
+    }
+
+    @Test
     fun novelMetadataUsesStringIdentityAndRawPath() {
         val novel = buildNovelJson("source:17", "Name", "folder//novel#path")
 

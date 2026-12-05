@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -7,6 +9,20 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NovelWebViewChapterDirectivesTest {
+    @Test
+    fun `player bootstrap keeps raw next chapter names including empty and whitespace names`() {
+        val video = VideoChapter(type = "video-file", url = "https://media.example/video.mp4")
+        for (name in listOf("", " \t\r\n", " Source title ")) {
+            val config = video.playerConfig(mode = "playback", nextChapterName = name)
+            val nextChapter = config["video"]!!.jsonObject["nextChapter"]!!.jsonObject
+
+            assertEquals(JsonPrimitive(name), nextChapter["name"])
+        }
+
+        val withoutNext = video.playerConfig(mode = "playback", nextChapterName = null)
+        assertFalse(withoutNext["video"]!!.jsonObject.containsKey("nextChapter"))
+    }
+
     @Test
     fun `offline local-video control data is adapted in memory only`() {
         val stored = """<meta name="lnreader-chapter-type" content="video">
