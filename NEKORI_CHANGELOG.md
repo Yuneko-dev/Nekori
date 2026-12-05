@@ -45,6 +45,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Fixed
 - Prevent concurrent storage lookups from creating duplicate managed folders, and check or delete local novel files off the UI thread.
 - Report invalid JS plugin browse and detail responses instead of silently showing empty results; retain valid browse rows and let pagination retry after a failed next-page probe.
+- Extract pasted mass-import URLs with quoting and punctuation support without re-splitting saved URL records during split, resume or retry; retain compatibility with previously queued inputs.
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
 - Preserve saved reading percentages when opening text chapters from search, replay submitted chapter searches after initialization, and use the displayed search text when changing search options.

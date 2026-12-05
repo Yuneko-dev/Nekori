@@ -34,6 +34,21 @@ class MassImport(
     companion object {
         private val GLUE_REGEX = Regex("(?<=[^\\s])(?=https?://)")
         private val SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+\\-.]*://")
+        private val SCHEME_START = Regex("https?://", RegexOption.IGNORE_CASE)
+        private val SCHEMELESS_URL = Regex("(?:[a-z0-9-]+\\.)+[a-z]{2,}(?::\\d+)?(?:[/?#].*)?", RegexOption.IGNORE_CASE)
+        private const val FIELD_SEPARATORS = ",;|`\"'<>[]{}"
+        private const val URL_TERMINATORS = "\"<>`"
+        private const val LIST_SEPARATORS = ",;|"
+        private const val UNICODE_TERMINATORS = "“”„‘’‚«»‹›「」『』、。！＂＇，：；？"
+        private const val SENTENCE_PUNCTUATION = ".:!?"
+        private const val OPENERS = "([{"
+        private const val CLOSERS = ")]}"
+        private const val FIELD_OPENERS = ",;|[{(:="
+        private const val EMBEDDED_SCHEME_PREFIX = "=?&#"
+        private val ARCHIVE_SEGMENT =
+            Regex("\\d{1,14}(?:[a-z]{2}_)?|\\*|newest|oldest|timegate|timemap", RegexOption.IGNORE_CASE)
+        private val ARCHIVE_HOST =
+            Regex("(?:[\\w-]+\\.)*archive\\.(?:org|ph|today|is|li|vn|fo|md)", RegexOption.IGNORE_CASE)
 
         /**
          * Trailing-slash-insensitive comparison key for a source path. A plugin-returned path is
@@ -51,15 +66,246 @@ class MassImport(
             return if (path == key) "$key/" else key
         }
 
-        // Shared tokenizer for every entry point so the "valid" count matches what the import
-        // walks. Splits on comma/semicolon/space/tab and de-glues separator-less URLs.
-        fun tokenizeLine(line: String): List<String> {
+        /** Extract URL-like and diagnostic fields from raw pasted text. */
+        fun tokenizeLine(line: String): List<String> = scan(line, keepFields = true)
+
+        /**
+         * Extract URL tokens from raw paste/file input, not stored records. Unquoted commas are
+         * ambiguous with CSV columns: path commas and some query commas end the URL. A quoted URL
+         * field is the lossless way to supply those characters (or a nested URL).
+         */
+        fun urlTokens(line: String): List<String> = scan(line, keepFields = false)
+
+        /** The pre-extractor worker's exact line split, retained for already-enqueued raw WorkData. */
+        internal fun legacyTokenizeLine(line: String): List<String> {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) return emptyList()
             return trimmed.replace(GLUE_REGEX, "\n")
                 .split('\n', ',', ';', ' ', '\t')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
+        }
+
+        fun isHttpUrl(token: String): Boolean {
+            val bodyStart = schemeLength(token, 0)
+            if (bodyStart == 0 || bodyStart == token.length) return false
+            val authorityEnd = token.indexOfAny(charArrayOf('/', '?', '#'), bodyStart)
+                .takeIf { it >= 0 } ?: token.length
+            // Check the authority without serializing/rebuilding the token's path or query. This
+            // is not full URL validation; source matching remains authoritative for importability.
+            return runCatching { !URI(token.substring(0, authorityEnd)).host.isNullOrEmpty() }.getOrDefault(false)
+        }
+
+        // Null for plain text such as CSV columns, which is not worth listing as invalid.
+        fun invalidTokenReason(token: String): String? = when {
+            "://" in token -> "Not a valid URL"
+            SCHEMELESS_URL.matches(token) && ('/' in token || token.startsWith("www.", ignoreCase = true)) ->
+                "Missing http:// or https://"
+            else -> null
+        }
+
+        private fun schemeLength(s: String, at: Int): Int = when {
+            s.regionMatches(at, "https://", 0, 8, ignoreCase = true) -> 8
+            s.regionMatches(at, "http://", 0, 7, ignoreCase = true) -> 7
+            else -> 0
+        }
+
+        private fun closesQuote(line: String, next: Int): Boolean {
+            val c = line.getOrNull(next) ?: return true
+            if (isBreak(c) || c in URL_TERMINATORS || c in LIST_SEPARATORS || c in ")]}") return true
+            return c in ".!?:" && line.getOrNull(next + 1).let { it == null || isBreak(it) }
+        }
+
+        private fun isBreak(c: Char): Boolean =
+            Character.isWhitespace(c) ||
+                Character.isSpaceChar(c) ||
+                c in '\u200B'..'\u200D' ||
+                c == '\u2060' ||
+                c == '\uFEFF' ||
+                c == '\u180E' ||
+                c in UNICODE_TERMINATORS
+
+        private fun scan(rawLine: String, keepFields: Boolean): List<String> {
+            // JSON encoders commonly escape slashes. This is raw-input compatibility only; token
+            // records are never passed through this method.
+            val line = if ("\\/" in rawLine) rawLine.replace("\\/", "/") else rawLine
+            val starts = mutableListOf<Int>()
+            val ends = mutableListOf<Int>()
+            var from = 0
+            var previousEnd = -1
+            while (from < line.length) {
+                val start = SCHEME_START.find(line, from)?.range?.first ?: break
+                // A glued second URL is valid, while a typo such as hhttps:// is not.
+                if (start > 0 && start != previousEnd && line[start - 1].isLetterOrDigit()) {
+                    from = start + schemeLength(line, start)
+                    continue
+                }
+                val end = urlEnd(line, start)
+                if (end > start + schemeLength(line, start)) {
+                    starts += start
+                    ends += end
+                }
+                previousEnd = end
+                from = end
+            }
+
+            var last = 0
+            var prose = false
+            for (i in starts.indices) {
+                if (hasWordChar(line, last, starts[i])) prose = true
+                last = ends[i]
+            }
+            if (hasWordChar(line, last, line.length)) prose = true
+
+            val tokens = ArrayList<String>(starts.size)
+            last = 0
+            for (i in starts.indices) {
+                if (keepFields) addFields(line, last, starts[i], tokens)
+                val quoted = isQuotedField(line, starts[i], ends[i])
+                val singleQuoted = line.getOrNull(starts[i] - 1) == '\''
+                val url = cleanUrl(line, starts[i], ends[i], singleQuoted, prose && !quoted, quoted)
+                if (keepFields || isHttpUrl(url)) tokens += url
+                last = ends[i]
+            }
+            if (keepFields) addFields(line, last, line.length, tokens)
+            return tokens
+        }
+
+        private fun urlEnd(line: String, start: Int): Int {
+            val bodyStart = start + schemeLength(line, start)
+            val quote = line.getOrNull(start - 1)?.takeIf { it == '"' || it == '\'' }
+            var parenDepth: Int? = 0
+            for (i in bodyStart until line.length) {
+                val c = line[i]
+                if (isBreak(c) || c in URL_TERMINATORS || (c == quote && closesQuote(line, i + 1))) return i
+                if (quote == null && c in LIST_SEPARATORS && separatorEndsUrl(line, c, i + 1, start, parenDepth)) {
+                    return i
+                }
+                if (quote == null && i > bodyStart &&
+                    schemeLength(line, i) > 0 &&
+                    !isEmbeddedScheme(line, bodyStart, i)
+                ) {
+                    return i
+                }
+                parenDepth = when (c) {
+                    '?', '#' -> null
+                    '(' -> parenDepth?.plus(1)
+                    ')' -> parenDepth?.let { maxOf(it - 1, 0) }
+                    else -> parenDepth
+                }
+            }
+            return line.length
+        }
+
+        private fun isEmbeddedScheme(line: String, bodyStart: Int, at: Int): Boolean {
+            val prev = line[at - 1]
+            if (prev in EMBEDDED_SCHEME_PREFIX) return true
+            if (prev != '/') return false
+            val hostEnd = line.indexOf('/', bodyStart).takeIf { it in bodyStart until at } ?: return false
+            if (!ARCHIVE_HOST.matches(line.subSequence(bodyStart, hostEnd))) return false
+            val segmentStart = line.lastIndexOf('/', at - 2) + 1
+            if (segmentStart <= bodyStart) return true
+            return ARCHIVE_SEGMENT.matches(line.subSequence(segmentStart, at - 1))
+        }
+
+        private fun separatorEndsUrl(
+            line: String,
+            separator: Char,
+            next: Int,
+            urlStart: Int,
+            parenDepth: Int?,
+        ): Boolean {
+            val n = line.getOrNull(next) ?: return true
+            if (isBreak(n) || n in URL_TERMINATORS || n == '\'' || schemeLength(line, next) > 0) return true
+            if (n == '_' || n == '%') return false
+            if (precedingSeparator(line, urlStart) == separator) return parenDepth == null || parenDepth == 0
+            if (separator == ',' && parenDepth != null) return parenDepth == 0
+            if (separator == '|' || n.isDigit()) return false
+            for (j in next until line.length) {
+                val c = line[j]
+                if (c == '=' || c == '&') return false
+                if (isBreak(c) || c in URL_TERMINATORS || c in LIST_SEPARATORS || c == '#') break
+            }
+            return separator == ';' || n.isUpperCase()
+        }
+
+        private fun isQuotedField(line: String, start: Int, end: Int): Boolean {
+            val quote = line.getOrNull(start - 1) ?: return false
+            if ((quote != '"' && quote != '\'') || line.getOrNull(end) != quote) return false
+            var b = start - 2
+            if (b >= 0 && !isBreak(line[b])) return true
+            while (b >= 0 && isBreak(line[b])) b--
+            return b < 0 || line[b] in FIELD_OPENERS
+        }
+
+        private fun precedingSeparator(line: String, urlStart: Int): Char? =
+            line.getOrNull(urlStart - 1)?.takeIf { it in LIST_SEPARATORS }
+
+        private fun cleanUrl(
+            line: String,
+            start: Int,
+            end: Int,
+            singleQuoted: Boolean,
+            prose: Boolean,
+            quoted: Boolean,
+        ): String {
+            val bodyStart = start + schemeLength(line, start)
+            // Explicit field quotes remove the ambiguity with prose/CSV punctuation. Do not trim
+            // legal path bytes such as a trailing unmatched ')' or ',' out of that field.
+            if (quoted) return line.substring(start, bodyStart).lowercase() + line.substring(bodyStart, end)
+            val opens = IntArray(OPENERS.length)
+            val closes = IntArray(CLOSERS.length)
+            for (i in bodyStart until end) {
+                val o = OPENERS.indexOf(line[i])
+                if (o >= 0) opens[o]++
+                val c = CLOSERS.indexOf(line[i])
+                if (c >= 0) closes[c]++
+            }
+            var apostrophes = 0
+            for (i in bodyStart until end) if (line[i] == '\'') apostrophes++
+            val emphasis = line.getOrNull(start - 1)?.takeIf { it == '*' || it == '_' }
+            var emphasisLeft = 0
+            while (emphasis != null && start - 1 - emphasisLeft >= 0 && line[start - 1 - emphasisLeft] == emphasis) {
+                emphasisLeft++
+            }
+            var e = end
+            while (e > bodyStart) {
+                val ch = line[e - 1]
+                val k = CLOSERS.indexOf(ch)
+                val o = OPENERS.indexOf(ch)
+                when {
+                    ch in LIST_SEPARATORS && !quoted -> {}
+                    o >= 0 -> opens[o]--
+                    prose && ch in SENTENCE_PUNCTUATION -> {}
+                    ch in SENTENCE_PUNCTUATION && e - 2 >= bodyStart && unbalanced(line[e - 2], opens, closes) -> {}
+                    ch == emphasis && emphasisLeft > 0 -> emphasisLeft--
+                    ch == '\'' && (singleQuoted || apostrophes % 2 == 1) -> apostrophes--
+                    k >= 0 && closes[k] > opens[k] -> closes[k]--
+                    else -> break
+                }
+                e--
+            }
+            return line.substring(start, bodyStart).lowercase() + line.substring(bodyStart, e)
+        }
+
+        private fun unbalanced(ch: Char, opens: IntArray, closes: IntArray): Boolean {
+            val k = CLOSERS.indexOf(ch)
+            return k >= 0 && closes[k] > opens[k]
+        }
+
+        private fun hasWordChar(line: String, from: Int, to: Int): Boolean {
+            for (i in from until to) if (line[i].isLetterOrDigit()) return true
+            return false
+        }
+
+        private fun addFields(line: String, from: Int, to: Int, into: MutableList<String>) {
+            var fieldStart = from
+            for (i in from..to) {
+                if (i == to || isBreak(line[i]) || line[i] in FIELD_SEPARATORS) {
+                    if (i > fieldStart) into += line.substring(fieldStart, i)
+                    fieldStart = i + 1
+                }
+            }
         }
     }
 
@@ -236,7 +482,7 @@ class MassImport(
 
     fun parseUrls(text: String): List<String> {
         return text.lineSequence()
-            .flatMap { tokenizeLine(it).asSequence() }
+            .flatMap { urlTokens(it).asSequence() }
             .filter { it.startsWith("http://") || it.startsWith("https://") }
             .distinctBy { urlDedupKey(it) }
             .toList()
@@ -270,8 +516,8 @@ class MassImport(
         val seenKeys = mutableSetOf<String>()
 
         for (line in rawLines) {
-            if (!line.startsWith("http://") && !line.startsWith("https://")) {
-                invalidUrls.add(line to "Not a valid URL")
+            if (!isHttpUrl(line)) {
+                invalidTokenReason(line)?.let { invalidUrls.add(line to it) }
                 continue
             }
 

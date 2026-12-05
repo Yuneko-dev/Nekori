@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
@@ -29,7 +30,9 @@ import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
@@ -174,6 +177,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             resumeOffset,
             (persistedProgress - (MAX_LOOKAHEAD + MAX_CONCURRENCY)).coerceAtLeast(0),
         )
+        val isResume = isResumeRequest(inputData.getBoolean(KEY_IS_RESUME, false), resumeOffset, persistedProgress)
 
         if (!trySetForeground()) {
             // Foreground start refused. Two causes: dataSync budget exhausted (6h/day on Android
@@ -209,28 +213,18 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
 
             return withIOContext {
+                var preparedTokenFile: File? = null
                 try {
-                    // Streaming count for the progress denominator; materializing would OOM.
-                    // Same tokenizer as the flow below so the denominator matches what is walked.
-                    val totalCount = file.bufferedReader().useLines { lines ->
-                        lines.sumOf { raw -> MassImport.tokenizeLine(raw).size }
-                    }
-
-                    // Cold flow re-reads the file on collection; O(1) memory. No dedup: the
-                    // in-flight guard and insert-if-not-exists handle duplicates.
-                    val urlFlow = kotlinx.coroutines.flow.flow {
-                        file.bufferedReader().useLines { lines ->
-                            for (raw in lines) {
-                                for (t in MassImport.tokenizeLine(raw)) emit(t)
-                            }
-                        }
-                    }
+                    val workerContext = currentCoroutineContext()
+                    val prepared = prepareWorkerFile(inputData) { workerContext.ensureActive() }
+                    if (prepared.file != file) preparedTokenFile = prepared.file
 
                     performImport(
-                        urlFlow, totalCount,
+                        recordFileFlow(prepared.file), prepared.total,
                         categoryId, addToLibrary, fetchDetails, fetchChapters, batchId,
                         excludedHostsSet, hostSourceCache, missingSourceHosts, preferredSourceId,
                         resumeOffset = effectiveResumeOffset,
+                        isResume = isResume,
                     )
 
                     Result.success()
@@ -248,6 +242,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 } finally {
                     context.cancelNotification(progressNotificationId(currentBatchId))
                     runCatching { File(streamFilePath).delete() }
+                    runCatching { preparedTokenFile?.delete() }
                     liveErroredUrls.remove(batchId)
                 }
             }
@@ -258,7 +253,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         val fetchDetails = inputData.getBoolean(KEY_FETCH_DETAILS, true)
         val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
         val batchId = inputData.getString(KEY_BATCH_ID) ?: ""
-
         return withIOContext {
             try {
                 performImport(
@@ -274,6 +268,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     missingSourceHosts,
                     preferredSourceId,
                     resumeOffset = effectiveResumeOffset,
+                    isResume = isResume,
                 )
                 Result.success()
             } catch (e: Exception) {
@@ -347,6 +342,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         missingSourceHosts: MutableSet<String> = ConcurrentHashMap.newKeySet(),
         preferredSourceId: Long? = null,
         resumeOffset: Int = 0,
+        isResume: Boolean = false,
     ): ImportResult {
         hydrateBatchFromStore(batchId)
         startRunningUnlessPaused(batchId)
@@ -364,9 +360,10 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             return ImportResult(added = 0, skipped = 0, errored = totalCount)
         }
 
-        // Clear logs only on a fresh start; a resume (resumeOffset > 0) must append to the failures
-        // recorded before the pause, not wipe them. Degenerate aborts above keep prior logs intact.
-        if (batchId.isNotEmpty() && resumeOffset == 0) {
+        // Offset zero is a valid resume when the saved progress is still inside the overlap window.
+        // Use the explicit/derived resume state rather than the cursor value to avoid wiping logs
+        // and counters on that path.
+        if (batchId.isNotEmpty() && !isResume) {
             MassImportStore.clearErrors(context, batchId)
             MassImportStore.clearSkipped(context, batchId)
         }
@@ -412,7 +409,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
         // Resume: seed counters from the persisted batch so progress/tallies continue
         // instead of restarting at 0. The dropped prefix counts as already-completed.
-        val seed = if (resumeOffset > 0) _sharedQueue.value.find { it.id == batchId } else null
+        val seed = if (isResume) _sharedQueue.value.find { it.id == batchId } else null
         // resumeOffset is intentionally below the persisted progress, so the overlap window is
         // reprocessed for coverage (URLs finish out of order). Those reprocessed URLs must NOT be
         // recounted: seed completed at the persisted progress and suppress all tallies for stream
@@ -542,7 +539,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 .interleaveByHost(MAX_LOOKAHEAD)
                 .flatMapMerge(concurrency) { (urlIndex, url) ->
                     val shouldCount = urlIndex >= countBaseline
-                    if (url.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                    if (url.isBlank() || !MassImport.isHttpUrl(url)) {
                         return@flatMapMerge flow {
                             if (shouldCount) {
                                 skippedCount.incrementAndGet()
@@ -1339,6 +1336,10 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         const val KEY_URLS = "urls"
         const val KEY_URLS_FILE = "urlsFile"
         const val KEY_RAW_TEXT_FILE = "rawTextFile"
+
+        // Both file keys predate record staging. Absent means the legacy split/count rules;
+        // restaged persisted lists always set this to true, regardless of which file key is used.
+        const val KEY_TOKEN_RECORDS = "tokenRecords"
         const val KEY_CATEGORY_ID = "categoryId"
         const val KEY_ADD_TO_LIBRARY = "addToLibrary"
         const val KEY_FETCH_DETAILS = "fetchDetails"
@@ -1350,6 +1351,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         // Resume cursor: how many leading URLs to skip because they were already done
         // before the pause.
         const val KEY_RESUME_OFFSET = "resumeOffset"
+        const val KEY_IS_RESUME = "isResume"
 
         // Number of URLs retained in the live queue for display; full list stays on disk.
         private const val URL_PREVIEW_LIMIT = 100
@@ -1451,10 +1453,124 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             metaPersistScope.launch { MassImportStore.saveMeta(appContext, meta) }
         }
 
-        // Lazy, no dedup: persisted count and the worker's progress total must agree, so both
-        // tokenize identically. Never materializes the full list.
-        private fun rawTextTokenSequence(rawText: String): Sequence<String> {
-            return rawText.lineSequence().flatMap { MassImport.tokenizeLine(it).asSequence() }
+        internal enum class InputFormat {
+            RawText,
+            LegacyWorkFile,
+            Records,
+        }
+
+        internal fun workerFileFormat(tokenRecords: Boolean): InputFormat =
+            if (tokenRecords) InputFormat.Records else InputFormat.LegacyWorkFile
+
+        internal fun isResumeRequest(explicit: Boolean, resumeOffset: Int, persistedProgress: Int): Boolean =
+            explicit || resumeOffset > 0 || persistedProgress > 0
+
+        internal fun inputRecords(lines: Sequence<String>, format: InputFormat): Sequence<String> = when (format) {
+            InputFormat.RawText -> lines.flatMap { MassImport.urlTokens(it).asSequence() }
+            InputFormat.LegacyWorkFile -> lines.flatMap { MassImport.legacyTokenizeLine(it).asSequence() }
+            InputFormat.Records -> MassImportStore.records(lines)
+        }
+
+        internal data class StagedRecords(val total: Int, val preview: List<String>)
+
+        internal data class WorkerRecords(val file: File, val total: Int)
+
+        /** Count exactly the work units the worker will emit, including old invalid/skipped fields. */
+        internal fun prepareWorkerFile(input: Data, checkActive: () -> Unit = {}): WorkerRecords {
+            val path = requireNotNull(input.getString(KEY_URLS_FILE) ?: input.getString(KEY_RAW_TEXT_FILE))
+            val source = File(path)
+            val format = workerFileFormat(input.getBoolean(KEY_TOKEN_RECORDS, false))
+            checkActive()
+            if (format == InputFormat.Records) {
+                val total = source.bufferedReader().useLines { lines ->
+                    MassImportStore.records(lines.onEach { checkActive() }).count()
+                }
+                return WorkerRecords(source, total)
+            }
+            val records = File(source.parentFile, "${source.name}.tokens")
+            try {
+                val staged = source.bufferedReader().useLines { lines ->
+                    stageRecordFile(records, lines, format, checkActive)
+                }
+                return WorkerRecords(records, staged.total)
+            } catch (e: Exception) {
+                runCatching { records.delete() }
+                throw e
+            }
+        }
+
+        // Cold, O(1)-memory record reader; never apply paste extraction to a stored token again.
+        internal fun recordFileFlow(file: File): Flow<String> = flow {
+            file.bufferedReader().useLines { lines ->
+                for (record in MassImportStore.records(lines)) emit(record)
+            }
+        }
+
+        /** One decoding pass; every downstream reader sees records, never the authored raw input. */
+        internal fun stageRecordFile(
+            file: File,
+            lines: Sequence<String>,
+            format: InputFormat,
+            checkActive: () -> Unit = {},
+        ): StagedRecords {
+            var count = 0
+            val preview = ArrayList<String>(URL_PREVIEW_LIMIT)
+            try {
+                file.bufferedWriter().use { writer ->
+                    inputRecords(lines.onEach { checkActive() }, format).forEach { record ->
+                        checkActive()
+                        writer.write(record)
+                        writer.newLine()
+                        count++
+                        if (preview.size < URL_PREVIEW_LIMIT) preview.add(record)
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { file.delete() }
+                throw e
+            }
+            return StagedRecords(count, preview)
+        }
+
+        private fun persistRecordFile(
+            context: Context,
+            batchId: String,
+            file: File,
+            staged: StagedRecords,
+            checkActive: () -> Unit,
+        ) {
+            // Read only records here, including when the file came from host split or retry.
+            val saved = file.bufferedReader().useLines { lines ->
+                MassImportStore.saveUrlsStreaming(
+                    context,
+                    batchId,
+                    MassImportStore.records(lines).onEach { checkActive() },
+                )
+            }
+            check(saved == staged.total) { "Could not persist all mass-import records" }
+            _sharedQueue.update { list ->
+                list.map {
+                    if (it.id == batchId) {
+                        it.copy(total = staged.total, urls = staged.preview, sourceUrls = staged.preview)
+                    } else {
+                        it
+                    }
+                }
+            }
+            persistMeta(context, batchId, force = true)
+        }
+
+        private fun markStagingInterrupted(context: Context, batchId: String) {
+            _sharedQueue.update { list ->
+                list.map {
+                    if (it.id == batchId && it.status != BatchStatus.Cancelled) {
+                        it.copy(status = BatchStatus.Paused, interrupted = true)
+                    } else {
+                        it
+                    }
+                }
+            }
+            persistMeta(context, batchId, force = true)
         }
 
         fun restoreActiveJobsFromWorkManager(context: Context) {
@@ -1580,7 +1696,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         ) {
             val batchId = java.util.UUID.randomUUID().toString()
             // WorkManager Data throws past ~10KB; the byte threshold must stay well under it.
-            val offloadToFile = rawText != null || urls.size > 50 || urls.sumOf { it.length + 4 } > 8_000
+            val offloadToFile = rawText != null || urls.size > 50 ||
+                urls.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() + 4 } > 8_000
             val sourceUrls = if (rawText != null) emptyList() else urls
             val batchUrlsForQueue = when {
                 rawText != null -> emptyList()
@@ -1609,32 +1726,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             _sharedQueue.update { it + batch }
 
             val appContext = context.applicationContext
-            if (rawText != null) {
-                // Single streaming pass; backfill count + preview into the queue once known.
-                persistScope.launch {
-                    val preview = ArrayList<String>(URL_PREVIEW_LIMIT)
-                    val count = MassImportStore.saveUrlsStreaming(
-                        appContext,
-                        batchId,
-                        rawTextTokenSequence(rawText).onEach {
-                            if (preview.size < URL_PREVIEW_LIMIT) preview.add(it)
-                        },
-                    )
-                    // count < 0 = store write failed; the worker backfills the real total.
-                    _sharedQueue.update { list ->
-                        list.map {
-                            if (it.id == batchId) {
-                                it.copy(total = count.coerceAtLeast(0), urls = preview, sourceUrls = preview)
-                            } else {
-                                it
-                            }
-                        }
-                    }
-                    persistMeta(appContext, batchId, force = true)
-                }
-            } else {
-                persistScope.launch { MassImportStore.saveUrls(appContext, batchId, sourceUrls) }
-            }
             persistMeta(context, batchId, force = true)
 
             val payload = mutableListOf<Pair<String, Any?>>(
@@ -1654,37 +1745,51 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
             if (offloadToFile) {
                 val cacheFile = File(appContext.cacheDir, "mass_import_$batchId.txt")
-                payload += (if (rawText != null) KEY_RAW_TEXT_FILE else KEY_URLS_FILE) to cacheFile.absolutePath
-                // Stage + enqueue off-thread: a multi-MB write on the caller (often main) would
-                // ANR. Enqueued only after staging; on staging failure the worker finds no file
-                // and parks the batch as resumable.
+                // New file inputs are converted to records once before enqueue. The worker receives
+                // KEY_URLS_FILE for both raw paste and URL lists, so it never scans a token again.
+                payload += KEY_URLS_FILE to cacheFile.absolutePath
+                payload += KEY_TOKEN_RECORDS to true
                 persistScope.launch {
-                    runCatching {
-                        cacheFile.outputStream().bufferedWriter().use { writer ->
-                            if (rawText != null) {
-                                writer.write(rawText)
-                            } else {
-                                for (u in urls) {
-                                    writer.write(u)
-                                    writer.newLine()
-                                }
-                            }
+                    try {
+                        val stagingContext = currentCoroutineContext()
+                        val checkActive = { stagingContext.ensureActive() }
+                        val staged = if (rawText != null) {
+                            stageRecordFile(
+                                cacheFile,
+                                rawText.lineSequence(),
+                                InputFormat.RawText,
+                                checkActive,
+                            )
+                        } else {
+                            stageRecordFile(
+                                cacheFile,
+                                urls.asSequence(),
+                                InputFormat.Records,
+                                checkActive,
+                            )
                         }
-                    }.onFailure {
-                        logcat(LogPriority.WARN, it) { "MassImport: failed to stage urls file for $batchId" }
+                        persistRecordFile(appContext, batchId, cacheFile, staged, checkActive)
+                        enqueueBatchWorker(appContext, batchId, payload)
+                    } catch (e: CancellationException) {
                         runCatching { cacheFile.delete() }
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "MassImport: failed to stage urls file for $batchId" }
+                        runCatching { cacheFile.delete() }
+                        markStagingInterrupted(appContext, batchId)
                     }
-                    enqueueBatchWorker(appContext, batchId, payload)
                 }
             } else {
                 payload += KEY_URLS to urls.toTypedArray()
-                enqueueBatchWorker(appContext, batchId, payload)
+                persistScope.launch {
+                    MassImportStore.saveUrls(appContext, batchId, sourceUrls)
+                    enqueueBatchWorker(appContext, batchId, payload)
+                }
             }
         }
 
-        // Import from a newline-delimited URL file already on disk (e.g. picked file staged by
-        // the dialog). Never materialized as one String: the file becomes the worker's cache
-        // file directly and is streamed once to the store.
+        // Import raw picked-file text, or record files produced by splitting/retry. Never
+        // materialized as one String; only raw input goes through the paste extractor.
         fun startFromFile(
             context: Context,
             urlsFile: File,
@@ -1694,6 +1799,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             fetchChapters: Boolean = false,
             excludedHosts: List<String> = emptyList(),
             preferredSourceId: Long? = null,
+            preTokenized: Boolean = false,
         ) {
             if (!urlsFile.exists()) return
             val batchId = java.util.UUID.randomUUID().toString()
@@ -1717,63 +1823,44 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             )
             _sharedQueue.update { it + batch }
 
-            // File IO off the caller thread. Store stream must finish BEFORE the worker is
-            // enqueued: the worker deletes the staged file when done, so a fast import could
-            // otherwise race the stream and persist an empty url list.
+            // Extract raw picked-file text once. Host-split parts and retries pass records and are
+            // copied verbatim. Store persistence finishes before WorkManager can consume them.
             persistScope.launch {
-                // Canonical per-batch cache name so cleanup/cancel paths find it.
-                val cacheFile = File(appContext.cacheDir, "mass_import_$batchId.txt")
-                val staged = if (runCatching { urlsFile.renameTo(cacheFile) }.getOrDefault(false)) {
-                    cacheFile
-                } else {
-                    // rename can fail across mount points; fall back to copy, keep the original
-                    // only if the copy fails too.
-                    runCatching {
-                        urlsFile.inputStream().use { input ->
-                            cacheFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        urlsFile.delete()
-                        cacheFile
-                    }.getOrDefault(urlsFile)
-                }
-
-                val preview = ArrayList<String>(URL_PREVIEW_LIMIT)
-                val count = runCatching {
-                    staged.bufferedReader().useLines { lines ->
-                        val tokens = lines
-                            .flatMap { MassImport.tokenizeLine(it).asSequence() }
-                            .onEach { if (preview.size < URL_PREVIEW_LIMIT) preview.add(it) }
-                        MassImportStore.saveUrlsStreaming(appContext, batchId, tokens)
+                val recordFile = File(appContext.cacheDir, "mass_import_$batchId.txt")
+                try {
+                    val stagingContext = currentCoroutineContext()
+                    val checkActive = { stagingContext.ensureActive() }
+                    val format = if (preTokenized) InputFormat.Records else InputFormat.RawText
+                    val staged = urlsFile.bufferedReader().useLines { lines ->
+                        stageRecordFile(recordFile, lines, format, checkActive)
                     }
-                }.getOrDefault(0)
-                // count < 0 = store write failed; the worker backfills the real total.
-                _sharedQueue.update { list ->
-                    list.map {
-                        if (it.id == batchId) {
-                            it.copy(total = count.coerceAtLeast(0), urls = preview, sourceUrls = preview)
-                        } else {
-                            it
-                        }
+                    persistRecordFile(appContext, batchId, recordFile, staged, checkActive)
+                    urlsFile.delete()
+
+                    val payload = mutableListOf<Pair<String, Any?>>(
+                        KEY_CATEGORY_ID to categoryId,
+                        KEY_ADD_TO_LIBRARY to addToLibrary,
+                        KEY_FETCH_DETAILS to fetchDetails,
+                        KEY_FETCH_CHAPTERS to fetchChapters,
+                        KEY_BATCH_ID to batchId,
+                        KEY_URLS_FILE to recordFile.absolutePath,
+                        KEY_TOKEN_RECORDS to true,
+                    )
+                    if (normalizedExcludedHosts.isNotEmpty()) {
+                        payload += KEY_EXCLUDED_HOSTS to normalizedExcludedHosts.joinToString(",")
                     }
+                    if (preferredSourceId != null) {
+                        payload += KEY_PREFERRED_SOURCE_ID to preferredSourceId
+                    }
+                    enqueueBatchWorker(appContext, batchId, payload)
+                } catch (e: CancellationException) {
+                    runCatching { recordFile.delete() }
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN, e) { "MassImport: failed to stage picked file for $batchId" }
+                    runCatching { recordFile.delete() }
+                    markStagingInterrupted(appContext, batchId)
                 }
-                persistMeta(appContext, batchId, force = true)
-
-                val payload = mutableListOf<Pair<String, Any?>>(
-                    KEY_CATEGORY_ID to categoryId,
-                    KEY_ADD_TO_LIBRARY to addToLibrary,
-                    KEY_FETCH_DETAILS to fetchDetails,
-                    KEY_FETCH_CHAPTERS to fetchChapters,
-                    KEY_BATCH_ID to batchId,
-                    KEY_RAW_TEXT_FILE to staged.absolutePath,
-                )
-                if (normalizedExcludedHosts.isNotEmpty()) {
-                    payload += KEY_EXCLUDED_HOSTS to normalizedExcludedHosts.joinToString(",")
-                }
-                if (preferredSourceId != null) {
-                    payload += KEY_PREFERRED_SOURCE_ID to preferredSourceId
-                }
-
-                enqueueBatchWorker(appContext, batchId, payload)
             }
         }
 
@@ -1797,7 +1884,12 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             if (!source.exists()) return
             val appContext = context.applicationContext
             persistScope.launch {
-                val parts = runCatching { splitFileByHost(appContext, source) }.getOrElse { e ->
+                val splitContext = currentCoroutineContext()
+                val parts = try {
+                    splitFileByHost(appContext.cacheDir, source) { splitContext.ensureActive() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
                     logcat(LogPriority.ERROR, e) { "Mass import: host split failed; importing as one batch" }
                     listOf(source)
                 }
@@ -1811,6 +1903,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         fetchChapters = fetchChapters,
                         excludedHosts = excludedHosts,
                         preferredSourceId = preferredSourceId,
+                        preTokenized = part !== source,
                     )
                 }
             }
@@ -1825,24 +1918,13 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
          * when a host recurs), and at most [MAX_DOMAIN_FILES] host files are created before the
          * remainder (and host-less lines) go to one overflow file. Deletes [source] when done.
          */
-        private fun splitFileByHost(context: Context, source: File): List<File> {
-            val dir = context.applicationContext.cacheDir
+        internal fun splitFileByHost(dir: File, source: File, checkActive: () -> Unit = {}): List<File> {
             val stamp = System.nanoTime()
             val hostFiles = LinkedHashMap<String, File>()
             var overflow: File? = null
             var overflowWriter: java.io.BufferedWriter? = null
 
-            val open = object : LinkedHashMap<String, java.io.BufferedWriter>(16, 0.75f, true) {
-                override fun removeEldestEntry(
-                    eldest: MutableMap.MutableEntry<String, java.io.BufferedWriter>,
-                ): Boolean {
-                    if (size > MAX_OPEN_DOMAIN_WRITERS) {
-                        runCatching { eldest.value.close() }
-                        return true
-                    }
-                    return false
-                }
-            }
+            val open = LinkedHashMap<String, java.io.BufferedWriter>(16, 0.75f, true)
 
             fun overflowWriter(): java.io.BufferedWriter {
                 overflowWriter?.let { return it }
@@ -1853,6 +1935,12 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
             fun writerFor(host: String): java.io.BufferedWriter {
                 open[host]?.let { return it }
+                if (open.size >= MAX_OPEN_DOMAIN_WRITERS) {
+                    val eldest = open.entries.iterator()
+                    val writer = eldest.next().value
+                    eldest.remove()
+                    writer.close() // A failed flush must not authorize deleting the raw input.
+                }
                 val existing = hostFiles[host]
                 val target: File
                 val append: Boolean
@@ -1868,12 +1956,28 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 return java.io.BufferedWriter(java.io.FileWriter(target, append)).also { open[host] = it }
             }
 
+            fun closeWriters() {
+                var failure: Exception? = null
+                (open.values.toList() + listOfNotNull(overflowWriter)).forEach { writer ->
+                    try {
+                        writer.close()
+                    } catch (e: Exception) {
+                        if (failure == null) failure = e else failure?.addSuppressed(e)
+                    }
+                }
+                open.clear()
+                overflowWriter = null
+                failure?.let { throw it }
+            }
+
             try {
                 source.bufferedReader().useLines { lines ->
                     for (raw in lines) {
+                        checkActive()
                         // Tokenize first so multi-URL lines route per-host instead of failing URI
                         // parse and spilling to overflow.
-                        for (line in MassImport.tokenizeLine(raw)) {
+                        for (line in MassImport.urlTokens(raw)) {
+                            checkActive()
                             val host = splitHostKey(line)
                             val writer = if (host == null) overflowWriter() else writerFor(host)
                             writer.write(line)
@@ -1881,10 +1985,13 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         }
                     }
                 }
-            } finally {
-                // close() flushes; keep them separate so one writer's failure can't skip the rest.
-                open.values.forEach { runCatching { it.close() } }
-                runCatching { overflowWriter?.close() }
+                closeWriters()
+                checkActive()
+            } catch (e: Exception) {
+                runCatching { closeWriters() }.onFailure { e.addSuppressed(it) }
+                // Keep the raw input available for fallback/retry; do not leak partial split files.
+                (hostFiles.values + listOfNotNull(overflow)).forEach { runCatching { it.delete() } }
+                throw e
             }
 
             runCatching { source.delete() }
@@ -2034,14 +2141,15 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     ?: return@launch abortResume("no batch state")
                 val cacheFile = File(appContext.cacheDir, "mass_import_$batchId.txt")
                 // Stream store -> cache file; the url list can be huge.
+                val resumeContext = currentCoroutineContext()
                 val staged = runCatching {
                     MassImportStore.openUrlsReader(appContext, batchId)?.use { reader ->
                         var any = false
                         cacheFile.bufferedWriter().use { w ->
                             reader.lineSequence().forEach { line ->
-                                val t = line.trim()
-                                if (t.isNotEmpty()) {
-                                    w.write(t)
+                                resumeContext.ensureActive()
+                                if (line.isNotBlank()) {
+                                    w.write(line)
                                     w.newLine()
                                     any = true
                                 }
@@ -2049,7 +2157,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         }
                         any
                     } ?: false
-                }.getOrDefault(false)
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
                 if (!staged) {
                     runCatching { cacheFile.delete() }
                     return@launch abortResume("no persisted urls")
@@ -2068,6 +2176,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     KEY_BATCH_ID to batchId,
                     KEY_URLS_FILE to cacheFile.absolutePath,
                     KEY_RESUME_OFFSET to resumeOffset,
+                    KEY_IS_RESUME to true,
+                    KEY_TOKEN_RECORDS to true,
                 )
                 if (batch.excludedHosts.isNotEmpty()) {
                     payload += KEY_EXCLUDED_HOSTS to batch.excludedHosts.joinToString(",")
@@ -2172,9 +2282,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             MassImportStore.openUrlsReader(context, batchId)?.use { reader ->
                 output.bufferedWriter().use { writer ->
                     reader.lineSequence().forEach { line ->
-                        val t = line.trim()
-                        if (t.isNotEmpty()) {
-                            writer.write(t)
+                        if (line.isNotBlank()) {
+                            writer.write(line)
                             writer.write("\n")
                             count++
                         }
@@ -2244,9 +2353,11 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 // the store and enqueues.
                 val tmp = File(appContext.cacheDir, "mass_import_retry_${java.util.UUID.randomUUID()}.txt")
                 var wrote = 0
+                val retryContext = currentCoroutineContext()
                 val ok = runCatching {
                     tmp.bufferedWriter().use { w ->
                         fun emit(url: String) {
+                            retryContext.ensureActive()
                             w.write(url)
                             w.newLine()
                             wrote++
@@ -2256,7 +2367,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             // only the errored set is held in memory, the tail streams.
                             val errored = HashSet<String>()
                             MassImportStore.forEachError(appContext, batchId) { url, _ ->
-                                val t = url.trim()
+                                retryContext.ensureActive()
+                                val t = url
                                 if (t.isNotEmpty()) errored.add(t)
                             }
                             // Conservative offset (matches resume): processing is out of order, so
@@ -2268,8 +2380,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                                 reader.use {
                                     var idx = 0
                                     it.lineSequence().forEach { line ->
-                                        val t = line.trim()
-                                        if (t.isNotEmpty()) {
+                                        retryContext.ensureActive()
+                                        val t = line
+                                        if (t.isNotBlank()) {
                                             if (idx >= offset || t in errored) emit(t)
                                             idx++
                                         }
@@ -2284,14 +2397,18 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         } else {
                             // Completed batch: only errors, streamed (no tail, so no overlap).
                             MassImportStore.forEachError(appContext, batchId) { url, _ ->
-                                val t = url.trim()
-                                if (t.isNotEmpty()) emit(t)
+                                if (url.isNotBlank()) emit(url)
                             }
                             if (wrote == 0) {
                                 // Pre-log / in-memory-only batch: bounded preview fallback.
                                 getErroredUrls(appContext, batchId, limit = META_ERROR_PREVIEW).forEach { emit(it) }
                             }
                         }
+                    }
+                }.onFailure {
+                    if (it is CancellationException) {
+                        runCatching { tmp.delete() }
+                        throw it
                     }
                 }.isSuccess
                 if (!ok || wrote == 0) {
@@ -2307,6 +2424,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     fetchChapters = batch.fetchChapters,
                     excludedHosts = batch.excludedHosts,
                     preferredSourceId = batch.preferredSourceId,
+                    preTokenized = true,
                 )
                 onQueued?.invoke(wrote)
             }

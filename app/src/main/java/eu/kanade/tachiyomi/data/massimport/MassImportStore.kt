@@ -5,6 +5,7 @@ package eu.kanade.tachiyomi.data.massimport
 import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.data.massimport.MassImportStore.loadErrors
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -77,6 +78,10 @@ object MassImportStore {
         file.openOutputStream().bufferedWriter().use { it.write(content) }
     }
 
+    /** Old and new persisted lists are records, including legacy invalid/skipped fields. */
+    internal fun records(lines: Sequence<String>): Sequence<String> =
+        lines.map { it.trim() }.filter { it.isNotEmpty() }
+
     /** Write the URL list once, when the batch is created. */
     fun saveUrls(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String, urls: List<String>) {
         if (batchId.isEmpty()) return
@@ -141,6 +146,7 @@ object MassImportStore {
             }.onFailure {
                 logcat(LogPriority.WARN, it) { "MassImportStore: failed to stream urls for $batchId" }
                 runCatching { dir.findFile(name)?.delete() }
+                if (it is CancellationException) throw it
                 count = -1
             }
         }
@@ -160,7 +166,7 @@ object MassImportStore {
         val dir = dir() ?: return emptyList()
         return runCatching {
             dir.findFile(urlsName(batchId))?.openInputStream()?.bufferedReader()?.use { reader ->
-                reader.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                records(reader.lineSequence()).toList()
             } ?: emptyList()
         }.getOrDefault(emptyList())
     }
@@ -171,7 +177,7 @@ object MassImportStore {
         val dir = dir() ?: return emptyList()
         return runCatching {
             dir.findFile(urlsName(batchId))?.openInputStream()?.bufferedReader()?.use { reader ->
-                reader.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(limit).toList()
+                records(reader.lineSequence()).take(limit).toList()
             } ?: emptyList()
         }.getOrDefault(emptyList())
     }
@@ -260,7 +266,7 @@ object MassImportStore {
     fun loadErrors(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
         loadLog(batchId, ::errorsName, ::legacyErrorsName)
     fun loadSkipped(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
-        loadLog(batchId, ::skippedName, ::legacySkippedName)
+        loadLog(batchId, ::skippedName, ::legacySkippedName, plainUrls = true)
 
     private fun clearLog(batchId: String, vararg names: (String) -> String) {
         if (batchId.isEmpty()) return
@@ -304,7 +310,7 @@ object MassImportStore {
     }
 
     /** First CSV field + rest of line (unquoted). Tab lines are legacy `url<TAB>message`. */
-    private fun parseLogLine(line: String): Pair<String, String> {
+    internal fun parseLogLine(line: String): Pair<String, String> {
         val tab = line.indexOf('\t')
         if (tab >= 0) return line.substring(0, tab).trim() to line.substring(tab + 1)
         if (!line.startsWith("\"")) {
@@ -348,16 +354,20 @@ object MassImportStore {
         batchId: String,
         nameFor: (String) -> String,
         legacyNameFor: (String) -> String,
+        plainUrls: Boolean = false,
     ): List<Pair<String, String>> {
         if (batchId.isEmpty()) return emptyList()
         val dir = dir() ?: return emptyList()
         return runCatching {
-            val file = dir.findFile(nameFor(batchId)) ?: dir.findFile(legacyNameFor(batchId))
+            val current = dir.findFile(nameFor(batchId))
+            val file = current ?: dir.findFile(legacyNameFor(batchId))
+            // The current skipped list is one whole URL per line; URLs can hold commas.
+            val wholeLine = plainUrls && current != null
             file?.openInputStream()?.bufferedReader()?.use { reader ->
                 val seen = LinkedHashMap<String, String>()
                 reader.lineSequence().forEach { line ->
                     if (line.isBlank()) return@forEach
-                    val (url, msg) = parseLogLine(line)
+                    val (url, msg) = decodeLogRecord(line, wholeLine)
                     if (url.isEmpty()) return@forEach
                     seen.putIfAbsent(url, msg)
                 }
@@ -365,6 +375,9 @@ object MassImportStore {
             } ?: emptyList()
         }.getOrDefault(emptyList())
     }
+
+    internal fun decodeLogRecord(line: String, plainUrls: Boolean): Pair<String, String> =
+        if (plainUrls) line to "" else parseLogLine(line)
 
     /**
      * Stream (url, message) error entries in file order. No dedup, O(1) memory, for callers that
@@ -378,15 +391,27 @@ object MassImportStore {
     ) {
         if (batchId.isEmpty()) return
         val dir = dir() ?: return
+        var actionFailure: Exception? = null
         runCatching {
             val file = dir.findFile(errorsName(batchId)) ?: dir.findFile(legacyErrorsName(batchId)) ?: return
             file.openInputStream().bufferedReader().use { reader ->
                 reader.lineSequence().forEach { line ->
                     if (line.isBlank()) return@forEach
                     val (url, msg) = parseLogLine(line)
-                    if (url.isNotEmpty()) action(url, msg)
+                    if (url.isNotEmpty()) {
+                        try {
+                            action(url, msg)
+                        } catch (e: Exception) {
+                            actionFailure = e
+                            throw e
+                        }
+                    }
                 }
             }
+        }.onFailure {
+            // A retry/export writer's failure is not an unreadable log. Let the caller discard
+            // its partial output instead of reporting a truncated file as successfully queued.
+            if (it is CancellationException || it === actionFailure) throw it
         }
     }
 
