@@ -24,10 +24,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -49,6 +52,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.TimeoutException
 
 /**
  * A CatalogueSource implementation backed by a JavaScript plugin.
@@ -125,6 +129,59 @@ class JsSource(
         private const val PLUGIN_CALL_TIMEOUT_MS = 90_000L
         private const val FILTER_SUGGESTION_TIMEOUT_MS = 5_000L
 
+        /** Parse the LNReader array or the compatible host envelope without treating malformed data as empty. */
+        internal fun parseBrowseResponse(jsonResult: String): ParsedBrowseResponse {
+            require(jsonResult.isNotBlank() && jsonResult != "null") { "Browse response is empty" }
+
+            val parsed = Json.parseToJsonElement(jsonResult)
+            val (novels, hasNextPage) = when (parsed) {
+                is JsonArray -> parsed to null
+                is JsonObject -> {
+                    val rows = (parsed["novels"] ?: parsed["results"]) as? JsonArray
+                        ?: throw IllegalArgumentException("Browse response has no novel list")
+                    val hasNext = when (val value = parsed["hasNextPage"]) {
+                        null, JsonNull -> null
+                        is JsonPrimitive ->
+                            value.booleanOrNull
+                                ?: value.contentOrNull?.toBooleanStrictOrNull()
+                                ?: throw IllegalArgumentException("Browse response has invalid pagination")
+                        else -> throw IllegalArgumentException("Browse response has invalid pagination")
+                    }
+                    rows to hasNext
+                }
+                else -> throw IllegalArgumentException("Browse response is not a novel list")
+            }
+
+            val rows = novels.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val name = obj["name"]?.asStringOrNull()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val path = obj["path"]?.asStringOrNull()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                ParsedBrowseNovel(
+                    name = name,
+                    path = path,
+                    cover = obj["cover"]?.asStringOrNull(),
+                    author = obj["author"]?.asStringOrNull(),
+                )
+            }
+
+            require(novels.isEmpty() || rows.isNotEmpty()) {
+                "Browse response contains no valid novel entries"
+            }
+            return ParsedBrowseResponse(rows, hasNextPage)
+        }
+
+        private fun JsonElement.asStringOrNull(): String? =
+            (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        /** Only this operation's own deadline becomes a retryable failure, never its caller's cancellation. */
+        internal suspend fun callBrowseWithTimeout(
+            timeoutMillis: Long = PLUGIN_CALL_TIMEOUT_MS,
+            action: suspend () -> String,
+        ): String = withTimeoutOrNull(timeoutMillis) { action() } ?: run {
+            currentCoroutineContext().ensureActive()
+            throw TimeoutException("Plugin listing call timed out")
+        }
+
         private val HTML_TAG_REGEX = Regex(
             "<(?:p|div|br|span|h[1-6]|ul|ol|li|a|img|table|blockquote|strong|em|b|i|code)\\b",
             RegexOption.IGNORE_CASE,
@@ -172,6 +229,18 @@ class JsSource(
         internal fun stripInvalidChars(text: String): String =
             if (text.isEmpty()) text else INVALID_CHARS.replace(text, "")
     }
+
+    internal data class ParsedBrowseResponse(
+        val novels: List<ParsedBrowseNovel>,
+        val hasNextPage: Boolean?,
+    )
+
+    internal data class ParsedBrowseNovel(
+        val name: String,
+        val path: String,
+        val cover: String?,
+        val author: String?,
+    )
 
     private val pluginId: String = plugin.id
 
@@ -275,6 +344,13 @@ class JsSource(
         ensureLoadedInHermes()
         return withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
             hermesRuntime.call(method, payload.toString())
+        }
+    }
+
+    private suspend fun callBrowsePlugin(call: BrowseCall): String {
+        ensureLoadedInHermes()
+        return callBrowseWithTimeout {
+            hermesRuntime.call(call.method, call.payload.toString())
         }
     }
 
@@ -434,81 +510,101 @@ class JsSource(
                 return cached
             }
         }
-        return callPlugin(call.method, call.payload)
+        return callBrowsePlugin(call)
     }
 
     // CatalogueSource implementation
 
     override suspend fun getPopularManga(page: Int): MangasPage = withContext(Dispatchers.IO) {
-        val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = false))
-        val parsed = parseMangasPage(currentResult, page)
-        inferHasNextPage(
-            currentPage = page,
-            current = parsed,
-            callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = false) },
-        )
-    }
-
-    override suspend fun getLatestUpdates(page: Int): MangasPage = withContext(Dispatchers.IO) {
-        val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = true))
-        val parsed = parseMangasPage(currentResult, page)
-        inferHasNextPage(
-            currentPage = page,
-            current = parsed,
-            callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = true) },
-        )
-    }
-
-    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = withContext(
-        Dispatchers.IO,
-    ) {
-        // Determine if non-default filters are present
-        val hasActiveFilters = filters.isNotEmpty() && filters.any { filter ->
-            when (filter) {
-                is JsSelectFilter -> filter.state != 0
-                is JsCheckboxGroup -> filter.selectedValues().isNotEmpty()
-                is JsTriStateGroup -> filter.includedValues().isNotEmpty() || filter.excludedValues().isNotEmpty()
-                is JsSwitchFilter -> filter.state
-                is JsTextFilter -> filter.state.isNotBlank()
-                is Filter.MultiText -> filter.state.isNotEmpty()
-                is Filter.CheckBox -> filter.state
-                is Filter.Text -> filter.state.isNotBlank()
-                else -> false
-            }
-        }
-
-        if (query.isNotBlank()) {
-            // Use searchNovels for text search
-            val currentResult = executeBrowseMethod(searchBrowseCall(query, page))
-            val parsed = parseMangasPage(currentResult, page)
-            inferHasNextPage(
-                currentPage = page,
-                current = parsed,
-                callForPage = { probePage -> searchBrowseCall(query, probePage) },
-            )
-        } else if (hasActiveFilters) {
-            // Use popularNovels with user-modified filters
-            val filterValues = convertFiltersToJson(filters)
-            val currentResult = executeBrowseMethod(
-                popularBrowseCall(page, showLatestNovels = false, filters = filterValues),
-            )
-            val parsed = parseMangasPage(currentResult, page)
-            inferHasNextPage(
-                currentPage = page,
-                current = parsed,
-                callForPage = { probePage ->
-                    popularBrowseCall(probePage, showLatestNovels = false, filters = filterValues)
-                },
-            )
-        } else {
-            // Default to popular with plugin's original filters
+        executeListing("popular novels") {
             val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = false))
-            val parsed = parseMangasPage(currentResult, page)
+            val parsed = parseMangasPage(currentResult)
             inferHasNextPage(
                 currentPage = page,
                 current = parsed,
                 callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = false) },
             )
+        }
+    }
+
+    override suspend fun getLatestUpdates(page: Int): MangasPage = withContext(Dispatchers.IO) {
+        executeListing("latest novels") {
+            val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = true))
+            val parsed = parseMangasPage(currentResult)
+            inferHasNextPage(
+                currentPage = page,
+                current = parsed,
+                callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = true) },
+            )
+        }
+    }
+
+    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = withContext(
+        Dispatchers.IO,
+    ) {
+        executeListing("search novels") {
+            // Determine if non-default filters are present
+            val hasActiveFilters = filters.isNotEmpty() && filters.any { filter ->
+                when (filter) {
+                    is JsSelectFilter -> filter.state != 0
+                    is JsCheckboxGroup -> filter.selectedValues().isNotEmpty()
+                    is JsTriStateGroup -> filter.includedValues().isNotEmpty() || filter.excludedValues().isNotEmpty()
+                    is JsSwitchFilter -> filter.state
+                    is JsTextFilter -> filter.state.isNotBlank()
+                    is Filter.MultiText -> filter.state.isNotEmpty()
+                    is Filter.CheckBox -> filter.state
+                    is Filter.Text -> filter.state.isNotBlank()
+                    else -> false
+                }
+            }
+
+            if (query.isNotBlank()) {
+                // Use searchNovels for text search
+                val currentResult = executeBrowseMethod(searchBrowseCall(query, page))
+                val parsed = parseMangasPage(currentResult)
+                inferHasNextPage(
+                    currentPage = page,
+                    current = parsed,
+                    callForPage = { probePage -> searchBrowseCall(query, probePage) },
+                )
+            } else if (hasActiveFilters) {
+                // Use popularNovels with user-modified filters
+                val filterValues = convertFiltersToJson(filters)
+                val currentResult = executeBrowseMethod(
+                    popularBrowseCall(page, showLatestNovels = false, filters = filterValues),
+                )
+                val parsed = parseMangasPage(currentResult)
+                inferHasNextPage(
+                    currentPage = page,
+                    current = parsed,
+                    callForPage = { probePage ->
+                        popularBrowseCall(probePage, showLatestNovels = false, filters = filterValues)
+                    },
+                )
+            } else {
+                // Default to popular with plugin's original filters
+                val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = false))
+                val parsed = parseMangasPage(currentResult)
+                inferHasNextPage(
+                    currentPage = page,
+                    current = parsed,
+                    callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = false) },
+                )
+            }
+        }
+    }
+
+    private suspend fun <T> executeListing(operation: String, action: suspend () -> T): T {
+        return try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            logcat(LogPriority.ERROR) {
+                "Failed to load $operation for JS source $id (${e::class.simpleName})"
+            }
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -604,8 +700,13 @@ class JsSource(
         try {
             // parseNovelCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
             parseNovelDetails(parseNovelCached(manga.url), manga)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Error in getMangaDetails for ${plugin.name}" }
+            currentCoroutineContext().ensureActive()
+            logcat(LogPriority.ERROR) {
+                "Error in getMangaDetails for JS source $id (${e::class.simpleName})"
+            }
             throw e
         }
     }
@@ -629,7 +730,7 @@ class JsSource(
             chaptersCache[manga.url] = chapters to now
             chapters
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Error in getChapterList for ${plugin.name}" }
+            logcat(LogPriority.ERROR) { "Error in getChapterList for JS source $id (${e::class.simpleName})" }
             throw e
         }
     }
@@ -662,7 +763,7 @@ class JsSource(
                     .also { filtersJsonCache = it }
             parseFiltersFromJson(result)
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Error getting filters for ${plugin.name}" }
+            logcat(LogPriority.ERROR) { "Error getting filters for JS source $id (${e::class.simpleName})" }
             FilterList()
         }
     }
@@ -996,53 +1097,21 @@ class JsSource(
         return resolved.takeUnless(::isUnavailableCover)
     }
 
-    private fun parseMangasPage(jsonResult: String, page: Int): MangasPage {
-        if (jsonResult == "null" || jsonResult.isBlank()) {
-            return MangasPage(emptyList(), false)
+    private fun parseMangasPage(jsonResult: String): MangasPage {
+        val parsed = parseBrowseResponse(jsonResult)
+        val mangas = parsed.novels.map { novel ->
+            SManga.create().apply {
+                title = novel.name.decodeEntities()
+                url = novel.path
+                thumbnail_url = normalizeCoverUrl(novel.cover)
+                author = novel.author?.decodeEntities()
+            }
         }
 
-        try {
-            val parsed = json.parseToJsonElement(jsonResult)
-
-            // Check if response is an array (simple case) or object with pagination metadata
-            val (mangaArray, hasNextPageExplicit) = if (parsed is JsonArray) {
-                Pair(parsed, null)
-            } else if (parsed is JsonObject) {
-                // Plugin can return { novels: [...], hasNextPage: true } or similar structure
-                val novels = parsed["novels"]?.jsonArray
-                    ?: parsed["results"]?.jsonArray
-                    ?: return MangasPage(emptyList(), false)
-                val hasNext = parsed["hasNextPage"]?.jsonPrimitive?.content?.toBoolean()
-                Pair(novels, hasNext)
-            } else {
-                return MangasPage(emptyList(), false)
-            }
-
-            val mangas = mangaArray.mapNotNull { item ->
-                try {
-                    val obj = item.jsonObject
-                    SManga.create().apply {
-                        title = obj["name"]?.jsonPrimitive?.content?.decodeEntities() ?: return@mapNotNull null
-                        url = obj["path"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                        thumbnail_url = normalizeCoverUrl(obj["cover"]?.jsonPrimitive?.contentOrNull)
-                        author = obj["author"]?.jsonPrimitive?.content?.decodeEntities()
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            }
-
-            // Use explicit hasNextPage if provided by plugin; otherwise use heuristic
-            val hasNext = when {
-                hasNextPageExplicit != null -> hasNextPageExplicit
-                mangas.isEmpty() -> false
-                else -> mangas.size >= 20 // Assume more pages if we got 20+ results
-            }
-            return MangasPage(mangas, hasNext)
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to parse mangas: $jsonResult" }
-            return MangasPage(emptyList(), false)
-        }
+        // Use explicit hasNextPage if provided by plugin; otherwise use heuristic
+        val hasNext = parsed.hasNextPage
+            ?: (mangas.size >= 20)
+        return MangasPage(mangas, hasNext)
     }
 
     private suspend fun inferHasNextPage(
@@ -1057,7 +1126,9 @@ class JsSource(
         val probePage = currentPage + 1
         return try {
             val probeCall = callForPage(probePage)
-            val nextResult = callPlugin(probeCall.method, probeCall.payload)
+            val nextResult = callBrowsePlugin(probeCall)
+            val nextParsed = parseMangasPage(nextResult)
+            currentCoroutineContext().ensureActive()
             // Save so paging to probePage serves this result instead of refetching it.
             // Evict oldest under lock so a concurrent probe's fresh entry isn't wiped.
             synchronized(browseProbeCache) {
@@ -1067,17 +1138,18 @@ class JsSource(
                 }
                 browseProbeCache[probeCall.cacheKey] = nextResult to System.currentTimeMillis()
             }
-            val nextParsed = parseMangasPage(nextResult, probePage)
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            current
+            currentCoroutineContext().ensureActive()
+            logcat(LogPriority.WARN) { "Next-page probe failed for JS source $id; paging stays open" }
+            MangasPage(current.mangas, true)
         }
     }
 
     private fun parseNovelDetails(jsonResult: String, existing: SManga): SManga {
-        if (jsonResult == "null" || jsonResult.isBlank()) {
-            return existing
-        }
+        require(jsonResult != "null" && jsonResult.isNotBlank()) { "Plugin returned no novel details" }
 
         try {
             val obj = json.parseToJsonElement(jsonResult).jsonObject
@@ -1115,8 +1187,8 @@ class JsSource(
                 initialized = true
             }
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to parse novel details: $jsonResult" }
-            return existing
+            logcat(LogPriority.ERROR) { "Failed to parse novel details (${e::class.simpleName})" }
+            throw e
         }
     }
 
@@ -1144,7 +1216,7 @@ class JsSource(
                 ),
             )
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to parse chapters: $jsonResult" }
+            logcat(LogPriority.ERROR) { "Failed to parse chapters (${e::class.simpleName})" }
             throw e
         }
     }
@@ -1333,7 +1405,7 @@ class JsSource(
 
             return FilterList(filters)
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to parse filters: $jsonResult" }
+            logcat(LogPriority.ERROR) { "Failed to parse filters (${e::class.simpleName})" }
             return FilterList()
         }
     }
@@ -1551,3 +1623,6 @@ class JsSource(
         }
     }
 }
+
+class JsSourceListingException(pluginName: String, cause: Exception) :
+    Exception("Could not load the listing from $pluginName", cause)
