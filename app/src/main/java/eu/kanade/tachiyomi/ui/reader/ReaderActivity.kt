@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -229,6 +230,7 @@ class ReaderActivity : BaseActivity() {
 
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
+    private var activeActionMode: ActionMode? = null
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -921,8 +923,26 @@ class ReaderActivity : BaseActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            setMenuVisibility(viewModel.state.value.menuVisible)
+            if (activeActionMode == null) {
+                setMenuVisibility(viewModel.state.value.menuVisible)
+            } else {
+                updateSystemBarsVisibility(viewModel.state.value.menuVisible)
+            }
         }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        activeActionMode = mode
+        updateSystemBarsVisibility(viewModel.state.value.menuVisible)
+        super.onActionModeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        if (mode != null && activeActionMode === mode) {
+            activeActionMode = null
+            updateSystemBarsVisibility(viewModel.state.value.menuVisible)
+        }
+        super.onActionModeFinished(mode)
     }
 
     override fun onProvideAssistContent(outContent: AssistContent) {
@@ -1404,10 +1424,16 @@ class ReaderActivity : BaseActivity() {
         windowInsetsController.isAppearanceLightStatusBars = lightBackground
         windowInsetsController.isAppearanceLightNavigationBars = lightBackground
         val videoFullscreen = (viewModel.state.value.viewer as? NovelWebViewViewer)?.isVideoFullscreen == true
-        if (videoFullscreen || (!menuVisible && readerPreferences.fullscreen.get())) {
-            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
+        val showSystemBars = shouldShowReaderSystemBars(
+            videoFullscreen = videoFullscreen,
+            actionModeActive = activeActionMode != null,
+            menuVisible = menuVisible,
+            fullscreen = readerPreferences.fullscreen.get(),
+        )
+        if (showSystemBars) {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -2218,3 +2244,10 @@ internal fun Context.readerStatusBarChapterText(
         else -> title
     }
 }
+
+internal fun shouldShowReaderSystemBars(
+    videoFullscreen: Boolean,
+    actionModeActive: Boolean,
+    menuVisible: Boolean,
+    fullscreen: Boolean,
+): Boolean = !videoFullscreen && (actionModeActive || menuVisible || !fullscreen)

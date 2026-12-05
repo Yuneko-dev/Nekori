@@ -47,4 +47,24 @@ class ReaderDisplayPolicyTest {
             assertEquals("Chương 0", context.readerStatusBarChapterText("", 0.0, showNumber = false, showTitle = true))
         }
     }
+
+    @Test
+    fun `system bars policy is video first then selection then menu and immersive preference`() {
+        val flags = listOf(false, true)
+        for (video in flags) {
+            for (selection in flags) {
+                for (menu in flags) {
+                    for (fullscreen in flags) {
+                        val expected = when {
+                            video -> false
+                            selection -> true
+                            menu -> true
+                            else -> !fullscreen
+                        }
+                        assertEquals(expected, shouldShowReaderSystemBars(video, selection, menu, fullscreen))
+                    }
+                }
+            }
+        }
+    }
 }
