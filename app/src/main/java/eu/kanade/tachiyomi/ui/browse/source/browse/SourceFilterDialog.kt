@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -163,9 +164,10 @@ fun SourceFilterDialog(
             itemsIndexed(
                 items = filters,
                 key = { index, filter -> "$resetVersion:${filter.name}:$index" },
-            ) { _, filter ->
+            ) { index, filter ->
                 FilterItem(
                     filter = filter,
+                    filterPosition = listOf(index),
                     resetVersion = resetVersion,
                     onFetchFilterSuggestions = onFetchFilterSuggestions,
                     onUpdate = updateFilters,
@@ -189,6 +191,7 @@ fun SourceFilterDialog(
 @Composable
 private fun FilterItem(
     filter: Filter<*>,
+    filterPosition: List<Int>,
     resetVersion: Int,
     onFetchFilterSuggestions: FilterSuggestionsFetcher?,
     onUpdate: () -> Unit,
@@ -288,17 +291,31 @@ private fun FilterItem(
             CollapsibleBox(
                 heading = filter.name,
             ) {
+                val children = filter.indexedFilterChildren()
+                var query by remember(resetVersion, filterPosition) { mutableStateOf("") }
                 Column {
-                    filter.state
-                        .filterIsInstance<Filter<*>>()
-                        .forEach { child ->
+                    if (shouldShowFilterGroupSearch(children)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            placeholder = { Text(stringResource(MR.strings.action_search)) },
+                            singleLine = true,
+                        )
+                    }
+                    filterGroupSearchResults(children, query).forEach { child ->
+                        key(resetVersion, child.originalIndex) {
                             FilterItem(
-                                filter = child,
+                                filter = child.filter,
+                                filterPosition = filterPosition + child.originalIndex,
                                 resetVersion = resetVersion,
                                 onFetchFilterSuggestions = onFetchFilterSuggestions,
                                 onUpdate = onUpdate,
                             )
                         }
+                    }
                 }
             }
         }
@@ -503,6 +520,49 @@ private fun addMultiTextValues(
     }
     return next
 }
+
+internal data class IndexedFilterChild(
+    val originalIndex: Int,
+    val filter: Filter<*>,
+)
+
+internal fun Filter.Group<*>.indexedFilterChildren(): List<IndexedFilterChild> =
+    state.mapIndexedNotNull { index, child ->
+        (child as? Filter<*>)?.let { IndexedFilterChild(index, it) }
+    }
+
+internal fun shouldShowFilterGroupSearch(children: List<IndexedFilterChild>): Boolean =
+    children.size > FILTER_GROUP_SEARCH_THRESHOLD
+
+internal fun filterGroupSearchResults(
+    children: List<IndexedFilterChild>,
+    query: String,
+): List<IndexedFilterChild> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return children
+
+    return children.filter { child ->
+        child.filter.name.contains(needle, ignoreCase = true) || child.filter.isSet()
+    }
+}
+
+private const val FILTER_GROUP_SEARCH_THRESHOLD = 15
+
+private fun Filter<*>.isSet(): Boolean =
+    when (this) {
+        is Filter.TriState -> state != Filter.TriState.STATE_IGNORE
+        is Filter.CheckBox -> state
+        is Filter.Select<*> -> true
+        is Filter.Text -> state.isNotBlank()
+        is Filter.MultiText -> state.isNotEmpty()
+        is Filter.Sort -> state != null
+        // Preserve a group when any nested option is active, without pinning empty groups.
+        is Filter.Group<*> ->
+            state
+                .filterIsInstance<Filter<*>>()
+                .any { it.isSet() }
+        is Filter.Header, is Filter.Separator -> false
+    }
 
 @Composable
 private fun FilterSuggestionPopup(
