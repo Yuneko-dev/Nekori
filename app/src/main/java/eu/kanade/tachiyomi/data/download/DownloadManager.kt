@@ -5,7 +5,10 @@ import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.drop
@@ -345,36 +348,58 @@ class DownloadManager(
     /**
      * Deletes the directories of several downloaded manga from the same source. Manga belonging to
      * another source are ignored.
+     *
+     * @return false if a download folder of [mangas] could not be deleted.
      */
-    suspend fun deleteMangas(mangas: List<Manga>, source: Source, removeQueued: Boolean = true) {
+    suspend fun deleteMangas(mangas: List<Manga>, source: Source, removeQueued: Boolean = true): Boolean {
         val (fromSource, otherSources) = mangas.partition { it.source == source.id }
         if (otherSources.isNotEmpty()) {
             logcat(LogPriority.ERROR) {
                 "Skipped ${otherSources.size} manga not belonging to source ${source.id}"
             }
         }
-        if (fromSource.isEmpty()) return
+        if (fromSource.isEmpty()) return otherSources.isEmpty()
         if (removeQueued) {
             downloader.removeMangasFromQueue(fromSource)
         }
-        val sourceDir = provider.findSourceDir(source)
-        val dirsByName = sourceDir?.listFiles().orEmpty()
-            .mapNotNull { file -> file.name?.let { it to file } }
-            .toMap()
+        val dirsByName = try {
+            val sourceDir = provider.findSourceDir(source)
+            val files = if (sourceDir == null) {
+                emptyArray()
+            } else {
+                sourceDir.listFiles() ?: throw IOException("Download source listing unavailable")
+            }
+            files.associateBy { it.name ?: throw IOException("Unnamed download directory") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to list downloads for source ${source.id}" }
+            return false
+        }
+        val directoryResults = mutableMapOf<String, Boolean>()
+        val coroutineContext = currentCoroutineContext()
         val deleted = fromSource.filter { manga ->
+            coroutineContext.ensureActive()
             try {
-                dirsByName[provider.getMangaDirName(manga.title)]?.delete()
-                true
+                val dir = dirsByName[provider.getMangaDirName(manga.title)]
+                if (dir != null) {
+                    // Storage identity is a directory URI, not a row ID or raw plugin path.
+                    directoryResults.getOrPut(dir.uri.toString()) { dir.delete() }
+                } else {
+                    cache.awaitReady() && cache.getDownloadCount(manga) == 0
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to delete download folder for ${manga.title}" }
                 false
             }
         }
+        coroutineContext.ensureActive()
         cache.removeMangas(deleted)
-        if (sourceDir?.listFiles()?.isEmpty() == true) {
-            sourceDir.delete()
-            cache.removeSource(source)
-        }
+        // Leave the optional empty source directory alone. An empty/partial provider listing must
+        // not erase cache entries belonging to a failed or unknown delete.
+        return otherSources.isEmpty() && deleted.size == fromSource.size
     }
 
     private fun removeFromDownloadQueue(chapters: List<Chapter>) {

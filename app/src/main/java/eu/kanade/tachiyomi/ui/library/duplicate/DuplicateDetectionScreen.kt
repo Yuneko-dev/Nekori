@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,13 @@ class DuplicateDetectionScreen : Screen {
         val screenModel = viewModel<DuplicateDetectionViewModel>()
         val state by screenModel.state.collectAsState()
 
+        LaunchedEffect(state.categoryLookupFailed) {
+            if (state.categoryLookupFailed) {
+                snackbarHostState.showSnackbar(context.ctxStringResource(TDMR.strings.duplicate_category_load_failed))
+                screenModel.clearCategoryLookupError()
+            }
+        }
+
         val listState = rememberLazyListState()
         val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -96,6 +104,7 @@ class DuplicateDetectionScreen : Screen {
                             AppBarActions(
                                 actions = selectionActions(
                                     screenModel = screenModel,
+                                    isLoading = state.isLoading,
                                     onCopyLinks = {
                                         scope.launch {
                                             val urls = screenModel.getSelectedUrls()
@@ -153,7 +162,7 @@ class DuplicateDetectionScreen : Screen {
                                     }
                                     // Nothing to select until results exist.
                                     if (state.filteredDuplicateGroups.isNotEmpty()) {
-                                        addAll(selectionStrategyActions(screenModel))
+                                        if (!state.isLoading) addAll(selectionStrategyActions(screenModel))
                                     }
                                 },
                             )
@@ -164,83 +173,92 @@ class DuplicateDetectionScreen : Screen {
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { contentPadding ->
-            when {
-                !state.hasStartedAnalysis -> EmptyScreen(
-                    message = stringResource(TDMR.strings.duplicate_initial_description),
-                    actions = listOf(
-                        EmptyScreenAction(
-                            stringRes = TDMR.strings.duplicate_start_analysis,
-                            icon = Icons.Filled.PlayArrow,
-                            onClick = screenModel::loadDuplicates,
+            val notices = listOfNotNull(
+                state.truncationWarning(),
+                when {
+                    state.hiddenTailLoadFailed -> stringResource(TDMR.strings.duplicate_hidden_tail_load_failed)
+                    !state.canIncludeHiddenTail && state.hasHiddenTail -> stringResource(
+                        TDMR.strings.duplicate_hidden_tail_skipped,
+                    )
+                    state.hiddenTailCapped -> stringResource(TDMR.strings.duplicate_hidden_tail_capped)
+                    else -> null
+                },
+            )
+            Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
+                if (!state.isLoading) {
+                    notices.forEach { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                when {
+                    !state.hasStartedAnalysis -> EmptyScreen(
+                        message = stringResource(TDMR.strings.duplicate_initial_description),
+                        actions = listOf(
+                            EmptyScreenAction(
+                                stringRes = TDMR.strings.duplicate_start_analysis,
+                                icon = Icons.Filled.PlayArrow,
+                                onClick = screenModel::loadDuplicates,
+                            ),
                         ),
-                    ),
-                    modifier = Modifier.padding(contentPadding),
-                )
+                        modifier = Modifier.weight(1f),
+                    )
 
-                state.isLoading -> LoadingWithProgress(
-                    progress = state.precheckProgress,
-                    modifier = Modifier.padding(contentPadding),
-                )
+                    state.isLoading -> LoadingWithProgress(
+                        progress = state.precheckProgress,
+                        modifier = Modifier.weight(1f),
+                    )
 
-                state.filteredDuplicateGroups.isEmpty() -> EmptyScreen(
-                    message = stringResource(
-                        if (state.duplicateGroups.isEmpty()) {
-                            TDMR.strings.duplicate_no_duplicates
-                        } else {
-                            TDMR.strings.duplicate_no_matches_filter
-                        },
-                    ),
-                    actions = listOf(
-                        EmptyScreenAction(
-                            stringRes = TDMR.strings.duplicate_reanalyze,
-                            icon = Icons.Filled.PlayArrow,
-                            onClick = screenModel::loadDuplicates,
+                    state.filteredDuplicateGroups.isEmpty() -> EmptyScreen(
+                        message = stringResource(
+                            if (state.duplicateGroups.isEmpty()) {
+                                TDMR.strings.duplicate_no_duplicates
+                            } else {
+                                TDMR.strings.duplicate_no_matches_filter
+                            },
                         ),
-                    ),
-                    modifier = Modifier.padding(contentPadding),
-                )
+                        actions = listOf(
+                            EmptyScreenAction(
+                                stringRes = TDMR.strings.duplicate_reanalyze,
+                                icon = Icons.Filled.PlayArrow,
+                                onClick = screenModel::loadDuplicates,
+                            ),
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
 
-                else -> {
-                    // LazyListScope is not a composable scope, so the string resolves out here.
-                    val truncationWarning = state.truncationWarning()
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = contentPadding,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        truncationWarning?.let { warning ->
-                            item(key = "truncation_warning") {
-                                Text(
-                                    text = warning,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(
+                                state.filteredDuplicateGroups.toList(),
+                                key = { it.first },
+                            ) { (title, mangaList) ->
+                                val selectableGroupIds = state.selectableGroupIds(title, mangaList)
+                                DuplicateGroupCard(
+                                    groupTitle = title,
+                                    mangaList = mangaList,
+                                    fullGroupCount = state.fullGroupCountFor(title, mangaList.size),
+                                    canSelectHiddenTail = state.canIncludeHiddenTail,
+                                    allSelected = selectableGroupIds.isNotEmpty() &&
+                                        state.selection.containsAll(selectableGroupIds),
+                                    selection = state.selection,
+                                    mangaCategories = state.mangaCategories,
+                                    showFullUrls = state.showFullUrls,
+                                    onToggleSelection = screenModel::toggleSelection,
+                                    onSelectGroup = { screenModel.selectGroup(title) },
+                                    onDismissGroup = { screenModel.dismissGroup(title) },
+                                    onClickManga = { navigator.push(MangaScreen(it)) },
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                 )
                             }
-                        }
-
-                        items(
-                            state.filteredDuplicateGroups.toList(),
-                            key = { it.first },
-                        ) { (title, mangaList) ->
-                            val selectableGroupIds = state.selectableGroupIds(title, mangaList)
-                            DuplicateGroupCard(
-                                groupTitle = title,
-                                mangaList = mangaList,
-                                fullGroupCount = state.fullGroupCountFor(title, mangaList.size),
-                                canSelectHiddenTail = state.canIncludeHiddenTail,
-                                allSelected = selectableGroupIds.isNotEmpty() &&
-                                    state.selection.containsAll(selectableGroupIds),
-                                selection = state.selection,
-                                mangaCategories = state.mangaCategories,
-                                showFullUrls = state.showFullUrls,
-                                onToggleSelection = screenModel::toggleSelection,
-                                onSelectGroup = { screenModel.selectGroup(title) },
-                                onDismissGroup = { screenModel.dismissGroup(title) },
-                                onClickManga = { navigator.push(MangaScreen(it)) },
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            )
                         }
                     }
                 }
@@ -275,7 +293,7 @@ class DuplicateDetectionScreen : Screen {
                     ->
                     val count = state.selection.size
                     scope.launch {
-                        val translationsDeleted = screenModel.deleteSelected(
+                        val succeeded = screenModel.deleteSelected(
                             removeFromLibrary = removeFromLibrary,
                             deleteDownloads = deleteDownloads,
                             clearChaptersFromDb = clearChaptersFromDb,
@@ -285,10 +303,10 @@ class DuplicateDetectionScreen : Screen {
                             clearTags = clearTags,
                         )
                         snackbarHostState.showSnackbar(
-                            if (translationsDeleted) {
+                            if (succeeded) {
                                 context.ctxStringResource(TDMR.strings.duplicate_deleted_count, count)
                             } else {
-                                context.ctxStringResource(MR.strings.cache_delete_error)
+                                context.ctxStringResource(TDMR.strings.duplicate_delete_failed)
                             },
                         )
                     }
@@ -353,30 +371,35 @@ private fun LoadingWithProgress(
 @Composable
 private fun selectionActions(
     screenModel: DuplicateDetectionViewModel,
+    isLoading: Boolean,
     onCopyLinks: () -> Unit,
-): List<AppBar.AppBarAction> = buildList {
-    add(
-        AppBar.Action(
-            title = stringResource(TDMR.strings.duplicate_copy_links),
-            icon = Icons.Filled.ContentCopy,
-            onClick = onCopyLinks,
-        ),
-    )
-    add(
-        AppBar.Action(
-            title = stringResource(TDMR.strings.duplicate_move_to_category),
-            icon = Icons.AutoMirrored.Filled.DriveFileMove,
-            onClick = screenModel::openMoveToCategoryDialog,
-        ),
-    )
-    add(
-        AppBar.Action(
-            title = stringResource(TDMR.strings.duplicate_delete_selected),
-            icon = Icons.Filled.Delete,
-            onClick = screenModel::openDeleteDialog,
-        ),
-    )
-    addAll(selectionStrategyActions(screenModel))
+): List<AppBar.AppBarAction> = if (isLoading) {
+    emptyList()
+} else {
+    buildList {
+        add(
+            AppBar.Action(
+                title = stringResource(TDMR.strings.duplicate_copy_links),
+                icon = Icons.Filled.ContentCopy,
+                onClick = onCopyLinks,
+            ),
+        )
+        add(
+            AppBar.Action(
+                title = stringResource(TDMR.strings.duplicate_move_to_category),
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                onClick = screenModel::openMoveToCategoryDialog,
+            ),
+        )
+        add(
+            AppBar.Action(
+                title = stringResource(TDMR.strings.duplicate_delete_selected),
+                icon = Icons.Filled.Delete,
+                onClick = screenModel::openDeleteDialog,
+            ),
+        )
+        addAll(selectionStrategyActions(screenModel))
+    }
 }
 
 /**
@@ -420,8 +443,20 @@ private fun DuplicateDetectionViewModel.State.resultsSubtitle(): String? {
 /** The one truncation notice that applies, or null. Listing and scan modes can never both truncate. */
 @Composable
 private fun DuplicateDetectionViewModel.State.truncationWarning(): String? = when {
+    listingMode && listingTruncated && searchQuery.isNotBlank() ->
+        stringResource(
+            TDMR.strings.duplicate_listing_truncated_search,
+            duplicateGroups.values.sumOf { it.size },
+            listingTotalMatches,
+        )
     listingMode && listingTruncated ->
-        stringResource(TDMR.strings.duplicate_listing_truncated, listingTotalMatches)
+        stringResource(
+            TDMR.strings.duplicate_listing_truncated,
+            duplicateGroups.values.sumOf {
+                it.size
+            },
+            listingTotalMatches,
+        )
     !listingMode && scanGroupsTruncated ->
         stringResource(TDMR.strings.duplicate_scan_groups_truncated, duplicateGroups.size, scanTotalGroups)
     else -> null

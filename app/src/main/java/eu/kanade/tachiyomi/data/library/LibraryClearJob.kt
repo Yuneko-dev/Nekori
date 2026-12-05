@@ -7,6 +7,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
+import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -20,6 +22,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.guava.await
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
@@ -32,6 +39,7 @@ import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.util.UUID
 
 class LibraryClearJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -64,6 +72,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
             try {
                 val combineDescTags = OP_CLEAR_DESCRIPTIONS in operations && OP_CLEAR_TAGS in operations
                 operations.forEach { operation ->
+                    currentCoroutineContext().ensureActive()
                     when (operation) {
                         OP_CLEAR_COVERS -> clearCovers(mangaIds)
                         OP_CLEAR_DESCRIPTIONS -> if (!combineDescTags) clearDescriptions(mangaIds)
@@ -77,6 +86,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
                         OP_CLEAR_CHAPTERS -> clearChapters(mangaIds)
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 showComplete(context.stringResource(TDMR.strings.library_clear_cleared_generic, mangaIds.size))
                 Result.success()
             } catch (e: Exception) {
@@ -112,7 +122,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
             val mangas = mangaRepository.getMangasByIds(chunk)
             coroutineScope {
                 mangas.filterNot { it.isLocal() }
-                    .map { manga -> async { coverCache.deleteFromCache(manga, true) } }
+                    .map { manga -> async { coverCache.deleteFromCacheChecked(manga, true) } }
                     .awaitAll()
             }
             mangaRepository.clearCoversForMangaIds(chunk, System.currentTimeMillis())
@@ -145,7 +155,9 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
         val total = mangaIds.size
         var processed = 0
         mangaIds.toList().chunked(CHUNK_SIZE).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
             block(chunk)
+            currentCoroutineContext().ensureActive()
             processed += chunk.size
             updateProgress(processed, total, title, force = processed >= total)
         }
@@ -201,30 +213,65 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
         const val OP_CLEAR_TAGS = "clear_tags"
         const val OP_CLEAR_CHAPTERS = "clear_chapters"
 
+        /** Existing callers only schedule cleanup; they do not wait on WorkManager from Main. */
         fun start(context: Context, mangaIds: List<Long>, operations: List<String>) {
-            if (operations.isEmpty() || mangaIds.isEmpty()) return
+            enqueue(context, mangaIds, operations)
+        }
+
+        /** Checked cleanup used before authorizing library removal. Cancelling the wait is not a rollback. */
+        suspend fun startAndAwait(context: Context, mangaIds: List<Long>, operations: List<String>): Boolean {
+            if (operations.isEmpty() || mangaIds.isEmpty()) return true
+            return withIOContext {
+                val pending = enqueue(context, mangaIds, operations) ?: return@withIOContext true
+                try {
+                    pending.operation.result.await()
+                } catch (e: CancellationException) {
+                    // The worker may already be queued/running and still owns its input file.
+                    throw e
+                } catch (e: Exception) {
+                    pending.idsFile?.delete()
+                    throw e
+                }
+                val info = context.workManager.getWorkInfoByIdFlow(pending.id)
+                    .filterNotNull()
+                    .first { it.state.isFinished }
+                info.state == WorkInfo.State.SUCCEEDED
+            }
+        }
+
+        private class PendingClear(val id: UUID, val operation: Operation, val idsFile: File?)
+
+        private fun enqueue(context: Context, mangaIds: List<Long>, operations: List<String>): PendingClear? {
+            if (operations.isEmpty() || mangaIds.isEmpty()) return null
 
             val inputDataBuilder = workDataOf(KEY_OPERATIONS to operations.joinToString(",")).let {
                 androidx.work.Data.Builder().putAll(it)
             }
 
-            if (mangaIds.size <= MAX_DIRECT_IDS) {
-                inputDataBuilder.putLongArray(KEY_MANGA_IDS, mangaIds.toLongArray())
-            } else {
-                val idsFile = File(context.cacheDir, "clear_job_ids_${System.currentTimeMillis()}.txt")
-                idsFile.writeText(mangaIds.joinToString(","))
-                inputDataBuilder.putString(KEY_IDS_FILE, idsFile.absolutePath)
-            }
+            var idsFile: File? = null
+            try {
+                if (mangaIds.size <= MAX_DIRECT_IDS) {
+                    inputDataBuilder.putLongArray(KEY_MANGA_IDS, mangaIds.toLongArray())
+                } else {
+                    idsFile = File(context.cacheDir, "clear_job_ids_${UUID.randomUUID()}.txt")
+                    idsFile.writeText(mangaIds.joinToString(","))
+                    inputDataBuilder.putString(KEY_IDS_FILE, idsFile.absolutePath)
+                }
 
-            val workRequest = OneTimeWorkRequestBuilder<LibraryClearJob>()
-                .addTag(TAG)
-                .setInputData(inputDataBuilder.build())
-                .build()
-            context.workManager.enqueueUniqueWork(
-                TAG,
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                workRequest,
-            )
+                val workRequest = OneTimeWorkRequestBuilder<LibraryClearJob>()
+                    .addTag(TAG)
+                    .setInputData(inputDataBuilder.build())
+                    .build()
+                val operation = context.workManager.enqueueUniqueWork(
+                    TAG,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    workRequest,
+                )
+                return PendingClear(workRequest.id, operation, idsFile)
+            } catch (e: Exception) {
+                idsFile?.delete()
+                throw e
+            }
         }
     }
 }

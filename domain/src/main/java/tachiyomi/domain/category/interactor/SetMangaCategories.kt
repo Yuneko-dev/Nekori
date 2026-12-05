@@ -1,5 +1,6 @@
 package tachiyomi.domain.category.interactor
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
@@ -109,6 +110,8 @@ class SetMangaCategories(
         return writeLock.withLock {
             try {
                 mangaRepository.updateMangasCategories(mangaIds, addCategories, removeCategories)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
                 return@withLock UpdateResult.Failed

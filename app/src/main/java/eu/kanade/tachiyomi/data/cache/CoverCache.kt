@@ -86,6 +86,12 @@ class CoverCache(private val context: Context) {
         return deleted
     }
 
+    /** Requested cleanup: absent files are fine, but an observed deletion refusal is a failure. */
+    fun deleteFromCacheChecked(manga: Manga, deleteCustomCover: Boolean = false) {
+        getCoverFile(manga.thumbnailUrl)?.let(::deleteCoverFileChecked)
+        if (deleteCustomCover) deleteCoverFileChecked(getCustomCoverFile(manga.id))
+    }
+
     /**
      * Delete custom cover of the manga from the cache
      *
@@ -105,4 +111,12 @@ class CoverCache(private val context: Context) {
             null
         } ?: File(context.filesDir, dir).also { it.mkdirs() }
     }
+}
+
+internal fun deleteCoverFileChecked(file: File) {
+    if (!file.exists()) return
+    file.delete()
+    // URL-keyed remote covers can be shared. A concurrent/repeated delete which already removed
+    // the file is not a refusal; do not infer success from a deleted-file count either.
+    if (file.exists()) throw IOException("Could not delete cover cache file")
 }

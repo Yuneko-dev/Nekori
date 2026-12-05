@@ -35,7 +35,15 @@ import tachiyomi.domain.manga.interactor.BlankTitleFilter
 import tachiyomi.domain.manga.interactor.DuplicateMatchMode
 import tachiyomi.domain.manga.interactor.DuplicateScanResult
 import tachiyomi.domain.manga.interactor.FindDuplicateNovels
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaSelectionMetric
+import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.source.service.SourceManager
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class DuplicateAnalysisStartTest {
     private val preferences = InMemoryPreferenceStore()
@@ -72,7 +80,7 @@ class DuplicateAnalysisStartTest {
             getCategories = getCategories,
             downloadManager = downloadManager,
             sourcePreferences = SourcePreferences(preferences),
-            sourceManager = mockk(),
+            sourceManager = mockk<SourceManager>(relaxed = true),
             libraryPreferences = libraryPreferences,
             coverCache = mockk(),
             translatedChapterRepository = mockk(),
@@ -235,6 +243,91 @@ class DuplicateAnalysisStartTest {
         coVerify(exactly = 3) { findDuplicateNovels.findGroupedByIds(emptyList()) }
         coVerify(exactly = 0) { findDuplicateNovels.findDuplicatesGrouped(any(), any()) }
         assertFalse(model.state.value.isLoading)
+    }
+
+    @Test
+    fun `superseded scan options cannot publish stale groups`() = runBlocking {
+        val oldStarted = CountDownLatch(1)
+        val releaseOld = CountDownLatch(1)
+        val oldEntry = MangaWithChapterCount(Manga.create().copy(id = 101, title = "Old"), 1)
+        val newEntry = MangaWithChapterCount(Manga.create().copy(id = 202, title = "New"), 1)
+        coEvery { findDuplicateNovels.findDuplicatesGrouped(any(), any()) } coAnswers {
+            when (firstArg<DuplicateMatchMode>()) {
+                DuplicateMatchMode.EXACT -> {
+                    oldStarted.countDown()
+                    releaseOld.await()
+                    DuplicateScanResult(mapOf("old" to listOf(oldEntry)), mapOf("old" to listOf(101L)))
+                }
+                DuplicateMatchMode.CONTAINS ->
+                    DuplicateScanResult(mapOf("new" to listOf(newEntry)), mapOf("new" to listOf(202L)))
+            }
+        }
+        every { downloadManager.getDownloadCounts(any()) } returns emptyMap()
+
+        model.loadDuplicates()
+        assertTrue(oldStarted.await(5, TimeUnit.SECONDS))
+        model.setMatchMode(DuplicateMatchMode.CONTAINS)
+        releaseOld.countDown()
+        awaitWork()
+
+        assertEquals(setOf("new"), model.state.value.duplicateGroups.keys)
+        assertEquals(listOf(202L), model.state.value.duplicateGroups["new"]?.map { it.manga.id })
+        coVerify(exactly = 1) {
+            findDuplicateNovels.findDuplicatesGrouped(DuplicateMatchMode.CONTAINS, BlankTitleFilter.EXCLUDE)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `superseded tag precheck cannot publish progress or errors into replacement scan`(
+        failOld: Boolean,
+    ) = runBlocking {
+        val oldPrecheckStarted = CountDownLatch(1)
+        val releaseOld = CountDownLatch(1)
+        val replacementStarted = CountDownLatch(1)
+        val releaseReplacement = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val metric = MangaSelectionMetric(1, "dup", 7, "Dup", 1, 0)
+        coEvery { repository.getFavoriteSelectionMetrics(any()) } coAnswers {
+            if (calls.incrementAndGet() == 2) {
+                replacementStarted.countDown()
+                check(releaseReplacement.await(5, TimeUnit.SECONDS))
+            }
+            listOf(metric)
+        }
+        coEvery {
+            repository.getFavoriteIdsMatchingLibraryFilter(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns listOf(1L)
+        coEvery { repository.getGenresForIds(any()) } coAnswers {
+            oldPrecheckStarted.countDown()
+            check(releaseOld.await(5, TimeUnit.SECONDS))
+            if (failOld) throw IOException("obsolete precheck failed")
+            mapOf(1L to listOf("Fantasy"))
+        }
+        libraryPreferences.tagFilterEnabled.set(true)
+        libraryPreferences.includedTags.set(setOf("Fantasy"))
+        model.setListingMode(true)
+        model.setApplyLibraryFilters(true)
+        model.loadDuplicates()
+        try {
+            assertTrue(oldPrecheckStarted.await(5, TimeUnit.SECONDS))
+            model.setApplyLibraryFilters(false)
+            assertEquals(1, calls.get(), "replacement cannot overlap a non-cooperative old scan")
+            releaseOld.countDown()
+            assertTrue(replacementStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(model.state.value.isLoading, "old failure must not stop the replacement's loading state")
+            assertEquals(null, model.state.value.precheckProgress, "old progress must not enter the replacement")
+            assertFalse(model.state.value.hiddenTailLoadFailed)
+        } finally {
+            releaseOld.countDown()
+            releaseReplacement.countDown()
+        }
+        awaitWork()
+        assertFalse(model.state.value.isLoading)
+        assertEquals(1, model.state.value.listingTotalMatches)
+        coVerify(exactly = 1) {
+            repository.getFavoriteIdsMatchingLibraryFilter(any(), any(), any(), any(), any(), any(), any(), any())
+        }
     }
 
     private suspend fun awaitNoAnalysis() {

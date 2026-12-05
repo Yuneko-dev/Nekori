@@ -26,10 +26,7 @@ class RemoveChapters(
     }
 
     suspend fun awaitByMangaIds(mangaIds: List<Long>) {
-        try {
-            chapterRepository.removeChaptersByMangaIds(mangaIds)
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
-        }
+        // This path is used by LibraryClearJob, whose result must reflect a failed SQL delete.
+        chapterRepository.removeChaptersByMangaIds(mangaIds)
     }
 }

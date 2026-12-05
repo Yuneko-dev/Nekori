@@ -436,4 +436,26 @@ class DuplicateDetectionViewModelTest {
         assertTrue(state.copy(dismissedGroups = setOf("dropped")).whollyHiddenGroupIdLists().isEmpty())
         assertTrue(state.copy(searchQuery = "x").whollyHiddenGroupIdLists().isEmpty())
     }
+
+    @Test
+    fun `listing select all is limited to loaded groups matching search`() {
+        val first = entry(id = 1, title = "Needle")
+        val second = entry(id = 2, title = "Other")
+        val state = DuplicateDetectionViewModel.State(
+            listingMode = true,
+            selectionGroups = listOf(
+                listOf(
+                    DuplicateDetectionViewModel.SelItem(1, 1, 1, 0),
+                    DuplicateDetectionViewModel.SelItem(3, 1, 1, 0),
+                ),
+                listOf(DuplicateDetectionViewModel.SelItem(2, 1, 1, 0)),
+            ),
+            duplicateGroups = mapOf("needle" to listOf(first), "other" to listOf(second)),
+            filteredDuplicateGroups = mapOf("needle" to listOf(first)),
+            searchQuery = "needle",
+        )
+
+        assertEquals(setOf(1L), state.selectableListingIds())
+        assertEquals(setOf(1L, 2L, 3L), state.copy(searchQuery = "").selectableListingIds())
+    }
 }

@@ -1321,6 +1321,7 @@
     <string name="duplicate_category_label">Danh mục:</string>
     <string name="duplicate_copy_links">Sao chép liên kết</string>
     <string name="duplicate_delete_selected">Xóa mục đã chọn</string>
+    <string name="duplicate_delete_failed">Một số thao tác dọn dẹp thất bại. Các mục lỗi vẫn được chọn để bạn thử lại.</string>
     <string name="duplicate_deleted_count">Đã xóa %d truyện</string>
     <string name="duplicate_filters_sort">Bộ lọc &amp; Sắp xếp</string>
     <string name="duplicate_find_duplicates">Tìm mục trùng lặp</string>
@@ -1329,7 +1330,8 @@
     <string name="duplicate_initial_description">Phân tích thư viện để tìm các truyện trùng lặp.\nChọn chế độ so khớp ở trên rồi nhấn Bắt đầu.</string>
     <string name="duplicate_invert_selection">Đảo ngược lựa chọn</string>
     <string name="duplicate_listing_mode">Liệt kê tất cả</string>
-    <string name="duplicate_listing_truncated">Đang hiển thị 2000 trên %1$d truyện khớp. Hãy thu hẹp bằng bộ lọc danh mục, hoặc dùng Chọn tất cả để thao tác trên cả %1$d truyện.</string>
+    <string name="duplicate_listing_truncated">Đang hiển thị %1$d trên %2$d truyện khớp. Hãy thu hẹp bằng bộ lọc danh mục, hoặc dùng Chọn tất cả để thao tác trên cả %2$d truyện.</string>
+    <string name="duplicate_listing_truncated_search">Danh sách giới hạn ở %1$d mục đã tải (%2$d mục ứng viên khớp). Chọn tất cả chỉ gồm các nhóm đã tải khớp với nội dung tìm kiếm hiện tại.</string>
     <string name="duplicate_match_contains">Chứa</string>
     <string name="duplicate_match_exact">Chính xác</string>
     <string name="duplicate_move_failed">Không thể chuyển một số truyện sang danh mục</string>
@@ -1347,6 +1349,10 @@
     <string name="duplicate_results_filtered"> (đã lọc)</string>
     <string name="duplicate_results_summary">Tìm thấy %1$d nhóm với %2$d mục có thể trùng lặp</string>
     <string name="duplicate_scan_groups_truncated">Đang hiển thị %1$d trên %2$d nhóm trùng lặp (lớn nhất trước). Hãy thu hẹp bằng bộ lọc danh mục hoặc chuyển sang Liệt kê tất cả.</string>
+    <string name="duplicate_hidden_tail_skipped">Một số mục ẩn chưa được kiểm tra theo bộ lọc đang bật và không được đưa vào lựa chọn.</string>
+    <string name="duplicate_hidden_tail_capped">Một số mục ẩn thiếu số liệu cho chiến lược xếp hạng; thao tác chọn theo ID vẫn gồm các mục đủ điều kiện.</string>
+    <string name="duplicate_hidden_tail_load_failed">Không thể tải số liệu mục ẩn. Kết quả hiện tại được giữ lại; hãy phân tích lại để thử lần nữa.</string>
+    <string name="duplicate_category_load_failed">Không thể tải danh mục cho các mục đã chọn. Hãy thử mở lại hộp thoại danh mục.</string>
     <string name="duplicate_select_all">Chọn TẤT CẢ mục trùng lặp</string>
     <string name="duplicate_select_all_except_first">Chọn tất cả trừ mục đầu</string>
     <string name="duplicate_select_group">Chọn nhóm</string>

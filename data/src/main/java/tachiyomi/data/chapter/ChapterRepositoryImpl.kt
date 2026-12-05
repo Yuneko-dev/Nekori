@@ -91,17 +91,13 @@ class ChapterRepositoryImpl(
     }
 
     override suspend fun removeChaptersByMangaIds(mangaIds: List<Long>) {
-        try {
-            database.transaction {
-                mangaIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
-                    database.mangasQueries.setIsSyncingForIds(1, chunk)
-                    database.chaptersQueries.removeChaptersByMangaIds(chunk)
-                    database.mangasQueries.resetChapterAggregatesForIds(chunk)
-                    database.mangasQueries.setIsSyncingForIds(0, chunk)
-                }
+        database.transaction {
+            mangaIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
+                database.mangasQueries.setIsSyncingForIds(1, chunk)
+                database.chaptersQueries.removeChaptersByMangaIds(chunk)
+                database.mangasQueries.resetChapterAggregatesForIds(chunk)
+                database.mangasQueries.setIsSyncingForIds(0, chunk)
             }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
         }
     }
 

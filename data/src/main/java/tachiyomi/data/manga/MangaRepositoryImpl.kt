@@ -5,6 +5,7 @@ package tachiyomi.data.manga
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
@@ -157,12 +158,10 @@ class MangaRepositoryImpl(
 
     private suspend fun clearFieldsForMangaIds(ids: List<Long>, statement: suspend (List<Long>) -> Unit) {
         if (ids.isEmpty()) return
-        try {
-            database.transaction {
-                ids.chunked(SQLITE_VARIABLE_LIMIT).forEach { statement(it) }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
+        // The clear worker uses completion as authorization for subsequent library removal.
+        // A failed transaction must reach that worker, not look like a completed clear.
+        database.transaction {
+            ids.chunked(SQLITE_VARIABLE_LIMIT).forEach { statement(it) }
         }
     }
 
@@ -1877,6 +1876,8 @@ class MangaRepositoryImpl(
         return try {
             partialUpdate(*mangaUpdates.toTypedArray())
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
             false

@@ -938,6 +938,7 @@
     <string name="duplicate_category_label">Category:</string>
     <string name="duplicate_copy_links">Copy Links</string>
     <string name="duplicate_delete_selected">Delete Selected</string>
+    <string name="duplicate_delete_failed">Some requested cleanup failed. Failed entries remain selected so you can retry.</string>
     <string name="duplicate_deleted_count">Deleted %d entries</string>
     <string name="duplicate_filters_sort">Filters &amp; Sort</string>
     <string name="duplicate_find_duplicates">Find Duplicates</string>
@@ -946,7 +947,8 @@
     <string name="duplicate_initial_description">Analyze your library to find duplicate entries.\nSelect a match mode above and click Start.</string>
     <string name="duplicate_invert_selection">Invert Selection</string>
     <string name="duplicate_listing_mode">List all</string>
-    <string name="duplicate_listing_truncated">Showing 2000 of %1$d matching entries. Narrow with category filters, or use Select All to act on all %1$d.</string>
+    <string name="duplicate_listing_truncated">Showing %1$d of %2$d matching entries. Narrow with category filters, or use Select All to act on all %2$d.</string>
+    <string name="duplicate_listing_truncated_search">The list is capped at %1$d loaded entries (%2$d matching candidates). Select All includes only loaded groups matching the current search.</string>
     <string name="duplicate_match_contains">Contains</string>
     <string name="duplicate_match_exact">Exact</string>
     <string name="duplicate_move_failed">Failed to move some entries to categories</string>
@@ -964,6 +966,10 @@
     <string name="duplicate_results_filtered"> (filtered)</string>
     <string name="duplicate_results_summary">Found %1$d groups with %2$d potential duplicates</string>
     <string name="duplicate_scan_groups_truncated">Showing %1$d of %2$d duplicate groups (largest first). Narrow with category filters or switch to List All.</string>
+    <string name="duplicate_hidden_tail_skipped">Some hidden entries were not checked against the active filters and are excluded from selection.</string>
+    <string name="duplicate_hidden_tail_capped">Some hidden entries lack metrics for ranking strategies; ID-based selection still includes eligible entries.</string>
+    <string name="duplicate_hidden_tail_load_failed">Could not load hidden-entry metrics. Existing results are kept; re-analyze to retry.</string>
+    <string name="duplicate_category_load_failed">Could not load categories for the selection. Try opening the category dialog again.</string>
     <string name="duplicate_select_all">Select ALL Duplicates</string>
     <string name="duplicate_select_all_except_first">Select All Except First</string>
     <string name="duplicate_select_group">Select Group</string>

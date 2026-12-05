@@ -10,8 +10,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -102,6 +104,7 @@ class DuplicateTranslationDeletionTest {
 
         coVerify(exactly = 1) { translations.deleteAllForManga("Source", "First") }
         coVerify(exactly = 1) { translations.deleteAllForManga("Source", "Second") }
+        assertTrue(model.state.value.selection == setOf(1L), "the failed entry remains selected for retry")
     }
 
     @Test
@@ -120,6 +123,25 @@ class DuplicateTranslationDeletionTest {
 
         coVerify(exactly = 0) { translations.deleteAllForManga("Source", "Second") }
         assertTrue(model.state.value.selection.isNotEmpty())
+    }
+
+    @Test
+    fun `selection changed while action runs is not overwritten by completion`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { translations.deleteAllForManga("Source", "First") } coAnswers {
+            started.complete(Unit)
+            release.await()
+        }
+
+        val action = async { deleteTranslations() }
+        withTimeout(5_000) { started.await() }
+        model.toggleSelection(1L) // deselect
+        model.toggleSelection(1L) // reselect; the final set matches, but selection ownership changed
+        release.complete(Unit)
+
+        assertTrue(withTimeout(5_000) { action.await() })
+        assertTrue(model.state.value.selection == setOf(1L))
     }
 
     private suspend fun deleteTranslations(): Boolean = model.deleteSelected(
