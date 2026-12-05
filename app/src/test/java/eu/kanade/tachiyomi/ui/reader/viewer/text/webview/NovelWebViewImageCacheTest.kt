@@ -4,8 +4,14 @@ import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -17,10 +23,25 @@ import java.nio.file.Path
 
 class NovelWebViewImageCacheTest {
 
+    private val caches = mutableListOf<NovelWebViewImageCache>()
+    private val cacheScopes = mutableListOf<CoroutineScope>()
+
     private fun makeCache(
         tempDir: File,
-        scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
-    ) = NovelWebViewImageCache(tempDir, scope)
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+    ) = testNovelWebViewImageCache(tempDir, scope).also {
+        caches += it
+        cacheScopes += scope
+    }
+
+    @AfterEach
+    fun cleanUp() = runBlocking {
+        cacheScopes.forEach { it.cancel() }
+        withTimeout(10_000) {
+            cacheScopes.flatMap { it.coroutineContext[Job]?.children?.toList().orEmpty() }.joinAll()
+        }
+        caches.forEach { it.clear() }
+    }
 
     private fun fakeLoader(vararg files: Pair<String, ByteArray>): PageLoader {
         val fileMap = mapOf(*files)
@@ -35,13 +56,13 @@ class NovelWebViewImageCacheTest {
     @Test
     fun `intercept returns null for https URL`(@TempDir tempDir: Path) {
         val cache = makeCache(tempDir.toFile())
-        assertNull(cache.intercept("https://example.com/image.jpg", null, null))
+        assertNull(cache.interceptAndClose("https://example.com/image.jpg", null, null))
     }
 
     @Test
     fun `intercept returns null for data URI`(@TempDir tempDir: Path) {
         val cache = makeCache(tempDir.toFile())
-        assertNull(cache.intercept("data:image/png;base64,abc", null, null))
+        assertNull(cache.interceptAndClose("data:image/png;base64,abc", null, null))
     }
 
     @Test
@@ -50,7 +71,7 @@ class NovelWebViewImageCacheTest {
         val loader = fakeLoader("cover.jpg" to imageBytes)
         val cache = makeCache(tempDir.toFile())
 
-        val response = cache.intercept(
+        val response = cache.interceptAndClose(
             url = "tsundoku-novel-image://cover.jpg",
             fallbackChapterId = 1L,
             fallbackLoader = loader,
@@ -68,7 +89,7 @@ class NovelWebViewImageCacheTest {
         val loader = fakeLoader("figure.png" to imageBytes)
         val cache = makeCache(tempDir.toFile())
 
-        val response = cache.intercept(
+        val response = cache.interceptAndClose(
             url = "tsundoku-novel-image://figure.png",
             fallbackChapterId = 2L,
             fallbackLoader = loader,
@@ -94,8 +115,8 @@ class NovelWebViewImageCacheTest {
         }
         val cache = makeCache(tempDir.toFile())
 
-        cache.intercept("tsundoku-novel-image://anim.gif", 1L, loader)
-        cache.intercept("tsundoku-novel-image://anim.gif", 1L, loader)
+        cache.interceptAndClose("tsundoku-novel-image://anim.gif", 1L, loader)
+        cache.interceptAndClose("tsundoku-novel-image://anim.gif", 1L, loader)
 
         assert(loadCount == 1) { "Loader should only be called once; second hit should come from cache" }
     }
@@ -103,14 +124,14 @@ class NovelWebViewImageCacheTest {
     @Test
     fun `intercept returns null when no loader is available`(@TempDir tempDir: Path) {
         val cache = makeCache(tempDir.toFile())
-        assertNull(cache.intercept("tsundoku-novel-image://cover.jpg", null, null))
+        assertNull(cache.interceptAndClose("tsundoku-novel-image://cover.jpg", null, null))
     }
 
     @Test
     fun `intercept returns null when loader has no image for path`(@TempDir tempDir: Path) {
         val loader = fakeLoader()
         val cache = makeCache(tempDir.toFile())
-        assertNull(cache.intercept("tsundoku-novel-image://missing.jpg", 1L, loader))
+        assertNull(cache.interceptAndClose("tsundoku-novel-image://missing.jpg", 1L, loader))
     }
 
     @Test
@@ -120,7 +141,7 @@ class NovelWebViewImageCacheTest {
         val cache = makeCache(tempDir.toFile())
         cache.schedulePrefetch(content = "", chapterId = 42L, loader = loader)
 
-        val response = cache.intercept(
+        val response = cache.interceptAndClose(
             url = "tsundoku-novel-image://42/img.jpg",
             fallbackChapterId = null,
             fallbackLoader = loader,
@@ -142,8 +163,8 @@ class NovelWebViewImageCacheTest {
         cache.schedulePrefetch(content = "", chapterId = 3L, loader = loader3)
         cache.schedulePrefetch(content = "", chapterId = 4L, loader = loader4)
 
-        val r3 = cache.intercept("tsundoku-novel-image://3/image_0.jpg", null, loader3)
-        val r4 = cache.intercept("tsundoku-novel-image://4/image_0.jpg", null, loader4)
+        val r3 = cache.interceptAndClose("tsundoku-novel-image://3/image_0.jpg", null, loader3)
+        val r4 = cache.interceptAndClose("tsundoku-novel-image://4/image_0.jpg", null, loader4)
 
         assertNotNull(r3)
         assertNotNull(r4)
@@ -167,7 +188,7 @@ class NovelWebViewImageCacheTest {
 
         // Real asset slashes are %2F-encoded, so the unprefixed ref carries no literal slash and the
         // leading "3" must resolve as a relative folder, not the registered chapter id 3.
-        val response = cache.intercept(
+        val response = cache.interceptAndClose(
             url = "tsundoku-novel-image://3%2Fcover.jpg",
             fallbackChapterId = 7L,
             fallbackLoader = baseLoader,
@@ -204,7 +225,7 @@ class NovelWebViewImageCacheTest {
             }
         }
 
-        val response = cache.intercept(
+        val response = cache.interceptAndClose(
             url = "tsundoku-novel-image://5/hero.jpg",
             fallbackChapterId = 5L,
             fallbackLoader = countingLoader,
@@ -214,3 +235,9 @@ class NovelWebViewImageCacheTest {
         assert(loadCount == 0) { "Counting loader must not be called when cache is warm" }
     }
 }
+
+private fun NovelWebViewImageCache.interceptAndClose(
+    url: String,
+    fallbackChapterId: Long?,
+    fallbackLoader: PageLoader?,
+) = intercept(url, fallbackChapterId, fallbackLoader).also { it?.data?.close() }

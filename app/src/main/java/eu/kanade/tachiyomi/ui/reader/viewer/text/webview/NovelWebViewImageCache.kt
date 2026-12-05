@@ -25,6 +25,9 @@ import kotlin.concurrent.withLock
 internal class NovelWebViewImageCache(
     cacheDir: File,
     private val scope: CoroutineScope,
+    private val responseFactory: (String, String, InputStream) -> WebResourceResponse = { mimeType, encoding, data ->
+        WebResourceResponse(mimeType, encoding, data)
+    },
 ) {
 
     private val lock = Any()
@@ -92,7 +95,7 @@ internal class NovelWebViewImageCache(
         val source = chapterId?.let { chapterLoaderMap[it] } ?: fallbackLoader?.let { AssetSource(it, fallbackChapter) }
         val cacheKey = buildCacheKey(chapterId, imagePath)
         return foregroundLocks.computeIfAbsent(cacheKey) { ReentrantLock() }.withLock {
-            files.open(cacheKey)?.let { return@withLock WebResourceResponse(guessMimeType(imagePath), "UTF-8", it) }
+            files.open(cacheKey)?.let { return@withLock responseFactory(guessMimeType(imagePath), "UTF-8", it) }
             if (source == null) return@withLock null
             val owner = Any()
             synchronized(lock) {
@@ -105,7 +108,7 @@ internal class NovelWebViewImageCache(
                         files.write(cacheKey, owner, imagePath, input) { true }
                     }
                 }
-                files.open(cacheKey)?.let { WebResourceResponse(guessMimeType(imagePath), "UTF-8", it) }
+                files.open(cacheKey)?.let { responseFactory(guessMimeType(imagePath), "UTF-8", it) }
             } catch (e: Exception) {
                 logcat(LogPriority.DEBUG) { "NovelWebViewImageCache: sync load $imagePath failed: ${e.message}" }
                 null

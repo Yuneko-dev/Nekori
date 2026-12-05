@@ -68,8 +68,12 @@ class NovelImageCacheLeaseTest {
         chapter.pageLoader = source
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
-        val foreground = if (prefetch) null else scope.async { cache.intercept(reference, 1, source, chapter) }
+        val cache = testNovelWebViewImageCache(directory, scope)
+        val foreground = if (prefetch) {
+            null
+        } else {
+            scope.async { cache.interceptAndClose(reference, 1, source, chapter) }
+        }
         try {
             if (prefetch) cache.schedulePrefetch("""<img src="$reference">""", 1, source, chapter)
             assertTrue(entered.await(10, TimeUnit.SECONDS))
@@ -89,3 +93,10 @@ class NovelImageCacheLeaseTest {
         }
     }
 }
+
+private fun NovelWebViewImageCache.interceptAndClose(
+    url: String,
+    chapterId: Long?,
+    loader: PageLoader?,
+    chapter: ReaderChapter?,
+) = intercept(url, chapterId, loader, chapter).also { it?.data?.close() }

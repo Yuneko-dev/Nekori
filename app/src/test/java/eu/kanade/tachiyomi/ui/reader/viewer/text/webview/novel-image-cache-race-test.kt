@@ -61,15 +61,15 @@ class NovelImageCacheRaceTest {
         val source = loader {
             if (calls.incrementAndGet() == 1) blockedStream(entered, release) else "NEW".byteInputStream()
         }
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         try {
             cache.schedulePrefetch("""<img src="$reference">""", 1, source)
             assertTrue(entered.await(10, TimeUnit.SECONDS), "Prefetch must enter the blocking copy")
             if (clear) cache.clear()
-            assertNotNull(cache.intercept(reference, 1, source))
+            assertNotNull(cache.interceptAndClose(reference, 1, source))
             release.countDown()
             owner.children.toList().joinAll()
-            assertNotNull(cache.intercept(reference, 1, source))
+            assertNotNull(cache.interceptAndClose(reference, 1, source))
             assertEquals(2, calls.get(), "Successor must remain cached after old writer exits")
             val complete = directory.listFiles().orEmpty().filter { it.extension == "jpg" }
             assertEquals(1, complete.size)
@@ -86,15 +86,15 @@ class NovelImageCacheRaceTest {
     @Test
     fun `clearing one cache instance leaves another instances published image intact`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val first = NovelWebViewImageCache(directory, scope)
-        val second = NovelWebViewImageCache(directory, scope)
+        val first = testNovelWebViewImageCache(directory, scope)
+        val second = testNovelWebViewImageCache(directory, scope)
         try {
-            first.intercept(reference, 1, loader { "FIRST".byteInputStream() })
-            second.intercept(reference, 1, loader { "SECOND".byteInputStream() })
+            first.interceptAndClose(reference, 1, loader { "FIRST".byteInputStream() })
+            second.interceptAndClose(reference, 1, loader { "SECOND".byteInputStream() })
             first.clear()
             val calls = AtomicInteger()
             assertNotNull(
-                second.intercept(
+                second.interceptAndClose(
                     reference,
                     1,
                     loader {
@@ -111,3 +111,9 @@ class NovelImageCacheRaceTest {
         }
     }
 }
+
+private fun NovelWebViewImageCache.interceptAndClose(
+    url: String,
+    chapterId: Long?,
+    loader: PageLoader?,
+) = intercept(url, chapterId, loader).also { it?.data?.close() }

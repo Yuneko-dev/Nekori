@@ -40,7 +40,7 @@ class NovelImageCacheLimitsTest {
     fun `queued prefetches never exceed three active source streams`() = runBlocking {
         val owner = SupervisorJob()
         val scope = CoroutineScope(owner + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         val entered = CountDownLatch(3)
         val release = CountDownLatch(1)
         val active = AtomicInteger()
@@ -87,7 +87,7 @@ class NovelImageCacheLimitsTest {
         for (prefetch in listOf(false, true)) {
             val owner = SupervisorJob()
             val scope = CoroutineScope(owner + Dispatchers.IO)
-            val cache = NovelWebViewImageCache(directory, scope)
+            val cache = testNovelWebViewImageCache(directory, scope)
             val calls = AtomicInteger()
             val source = loader {
                 if (calls.incrementAndGet() == 1) {
@@ -110,14 +110,14 @@ class NovelImageCacheLimitsTest {
                     cache.schedulePrefetch("<img src=\"$reference\">", 1, source)
                     withTimeout(10_000) { owner.children.toList().joinAll() }
                 } else {
-                    assertNull(cache.intercept(reference, 1, source))
+                    assertNull(cache.interceptAndClose(reference, 1, source))
                 }
                 assertTrue(
                     directory.listFiles().orEmpty().isEmpty(),
                     "Failed copy must leave no completed or temporary file",
                 )
-                assertNotNull(cache.intercept(reference, 1, source))
-                assertNotNull(cache.intercept(reference, 1, source))
+                assertNotNull(cache.interceptAndClose(reference, 1, source))
+                assertNotNull(cache.interceptAndClose(reference, 1, source))
                 assertEquals(2, calls.get(), "Only the failed attempt and clean retry may read the source")
                 assertArrayEquals("COMPLETE".toByteArray(), directory.listFiles().orEmpty().single().readBytes())
             } finally {
@@ -132,9 +132,9 @@ class NovelImageCacheLimitsTest {
     fun `clear never removes an unrelated temporary file`() {
         val unrelated = File(directory, "another-feature.tmp").apply { writeText("KEEP") }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         try {
-            assertNotNull(cache.intercept(reference, 1, loader { "IMAGE".byteInputStream() }))
+            assertNotNull(cache.interceptAndClose(reference, 1, loader { "IMAGE".byteInputStream() }))
             cache.clear()
             assertEquals(listOf(unrelated), directory.listFiles().orEmpty().toList())
             assertEquals("KEEP", unrelated.readText())
@@ -148,7 +148,7 @@ class NovelImageCacheLimitsTest {
     fun `latest scheduled chapter receives released prefetch slots ahead of older chapters`() = runBlocking {
         val owner = SupervisorJob()
         val scope = CoroutineScope(owner + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         val firstWaveStarted = CountDownLatch(3)
         val releaseOneSlot = CountDownLatch(1)
         val releaseRest = CountDownLatch(1)
@@ -212,7 +212,7 @@ class NovelImageCacheLimitsTest {
         }
         val owner = SupervisorJob()
         val scope = CoroutineScope(owner + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         try {
             withTimeout(10_000) { owner.children.toList().joinAll() }
             assertTrue(!expired.exists(), "Expired stale cache file must be swept")
@@ -228,10 +228,10 @@ class NovelImageCacheLimitsTest {
     fun `a missing foreground stream releases its claim for a later prefetch`() = runBlocking {
         val owner = SupervisorJob()
         val scope = CoroutineScope(owner + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         val calls = AtomicInteger()
         try {
-            assertNull(cache.intercept(reference, 1, loader { null }))
+            assertNull(cache.interceptAndClose(reference, 1, loader { null }))
             cache.schedulePrefetch(
                 "<img src=\"$reference\">",
                 1,
@@ -242,7 +242,7 @@ class NovelImageCacheLimitsTest {
             )
             withTimeout(10_000) { owner.children.toList().joinAll() }
             assertEquals(1, calls.get(), "A missing stream must not leave an owner that blocks prefetch")
-            assertNotNull(cache.intercept(reference, 1, loader { error("Expected cached retry") }))
+            assertNotNull(cache.interceptAndClose(reference, 1, loader { error("Expected cached retry") }))
             assertArrayEquals("RETRIED".toByteArray(), directory.listFiles().orEmpty().single().readBytes())
         } finally {
             scope.cancel()
@@ -251,3 +251,9 @@ class NovelImageCacheLimitsTest {
         }
     }
 }
+
+private fun NovelWebViewImageCache.interceptAndClose(
+    url: String,
+    chapterId: Long?,
+    loader: PageLoader?,
+) = intercept(url, chapterId, loader).also { it?.data?.close() }

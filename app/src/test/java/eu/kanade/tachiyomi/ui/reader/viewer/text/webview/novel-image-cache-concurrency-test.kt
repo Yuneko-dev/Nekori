@@ -43,7 +43,7 @@ class NovelImageCacheConcurrencyTest {
         val secondCopy = CountDownLatch(1)
         val calls = AtomicInteger()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         val workers = Executors.newFixedThreadPool(2)
         val secondThread = java.util.concurrent.atomic.AtomicReference<Thread>()
         val source = loader {
@@ -58,12 +58,12 @@ class NovelImageCacheConcurrencyTest {
             }
         }
         try {
-            val first = workers.submit<Any?> { cache.intercept(reference, 1, source) }
+            val first = workers.submit<Any?> { cache.interceptAndClose(reference, 1, source) }
             assertTrue(entered.await(10, TimeUnit.SECONDS))
             val second = workers.submit<Any?> {
                 secondThread.set(Thread.currentThread())
                 secondStarted.countDown()
-                cache.intercept(reference, 1, source)
+                cache.interceptAndClose(reference, 1, source)
             }
             assertTrue(secondStarted.await(10, TimeUnit.SECONDS))
             // Wait for the contender to block at either the per-key lock or source barrier.
@@ -92,7 +92,7 @@ class NovelImageCacheConcurrencyTest {
     fun `prefetch cannot take ownership from an active foreground copy`() = runBlocking {
         val owner = SupervisorJob()
         val scope = CoroutineScope(owner + Dispatchers.IO)
-        val cache = NovelWebViewImageCache(directory, scope)
+        val cache = testNovelWebViewImageCache(directory, scope)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val releasePrefetch = CountDownLatch(1)
@@ -107,7 +107,7 @@ class NovelImageCacheConcurrencyTest {
             }
         }
         try {
-            val first = workers.submit<Any?> { cache.intercept(reference, 1, source) }
+            val first = workers.submit<Any?> { cache.interceptAndClose(reference, 1, source) }
             assertTrue(entered.await(10, TimeUnit.SECONDS))
             cache.schedulePrefetch(
                 "<img src=\"$reference\">",
@@ -136,3 +136,9 @@ class NovelImageCacheConcurrencyTest {
         }
     }
 }
+
+private fun NovelWebViewImageCache.interceptAndClose(
+    url: String,
+    chapterId: Long?,
+    loader: PageLoader?,
+) = intercept(url, chapterId, loader).also { it?.data?.close() }
