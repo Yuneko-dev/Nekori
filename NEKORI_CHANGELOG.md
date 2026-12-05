@@ -43,6 +43,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
 ### Fixed
+- Prevent concurrent storage lookups from creating duplicate managed folders, and check or delete local novel files off the UI thread.
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
 - Preserve saved reading percentages when opening text chapters from search, replay submitted chapter searches after initialization, and use the displayed search text when changing search options.

@@ -526,7 +526,7 @@ class MangaViewModel(
             onRemoved = {
                 viewModelScope.launch {
                     val hasDownloads = hasDownloads()
-                    val hasLocalNovelFiles = hasLocalNovelFiles()
+                    val hasLocalNovelFiles = withIOContext { hasLocalNovelFiles() }
 
                     if (!hasDownloads && !hasLocalNovelFiles) return@launch
 
@@ -554,7 +554,7 @@ class MangaViewModel(
                             deleteDownloads()
                         }
                         if (hasLocalNovelFiles) {
-                            deleteLocalNovelFiles()
+                            withIOContext { deleteLocalNovelFiles() }
                         }
                     }
                 }

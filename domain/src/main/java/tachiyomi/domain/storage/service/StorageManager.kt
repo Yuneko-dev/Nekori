@@ -34,6 +34,8 @@ class StorageManager(
     val changes = _changes.receiveAsFlow()
         .shareIn(scope, SharingStarted.Lazily, 1)
 
+    private val directoryLock = Any()
+
     init {
         storagePreferences.baseStorageDirectory.changes()
             .drop(1)
@@ -68,9 +70,10 @@ class StorageManager(
 
     private fun getOrCreateDirectory(parent: UniFile?, name: String): UniFile? {
         parent ?: return null
-        val existing = parent.findFile(name)
-        if (existing?.isDirectory == true) return existing
-        return parent.createDirectory(name)
+        synchronized(directoryLock) {
+            parent.findFile(name)?.takeIf { it.isDirectory }?.let { return it }
+            return parent.createDirectory(name)
+        }
     }
 
     fun getAutomaticBackupsDirectory(): UniFile? {
