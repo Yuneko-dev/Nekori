@@ -46,6 +46,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
 ### Fixed
+- Read and export chapters and images from single-file local novels without changing saved paths, and keep explicit EPUB chapter links from being replaced by unrelated table-of-contents entries.
+- Preserve SVG fragment targets and picture, body and document anchors when reading or exporting EPUB chapters.
+- Close local text and image file streams after reading them.
 - Prevent concurrent storage lookups from creating duplicate managed folders, and check or delete local novel files off the UI thread.
 - Report invalid JS plugin browse and detail responses instead of silently showing empty results; retain valid browse rows and let pagination retry after a failed next-page probe.
 - Extract pasted mass-import URLs with quoting and punctuation support without re-splitting saved URL records during split, resume or retry; retain compatibility with previously queued inputs, recover complete staged input after reported storage-write failures, and keep replay failures available for retry.

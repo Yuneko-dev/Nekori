@@ -2,6 +2,7 @@
 
 package mihon.core.archive
 
+import org.jsoup.Jsoup
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -261,17 +262,112 @@ class EpubWriterTest {
         assertFalse(xhtml.contains("<source"), "picture <source> must be stripped")
         assertFalse(xhtml.contains("<picture"), "picture element must be unwrapped")
         assertTrue(xhtml.contains("images/chapter0000_image_0.jpg"), "img src must be rewritten")
+        assertTrue(Jsoup.parse(xhtml).select(".chapter-content [id], .chapter-content span").isEmpty())
+    }
+
+    @Test
+    fun `session transfers a picture anchor to an image without an id`() {
+        val image = EpubWriter.EmbeddedImage("plate.jpg", byteArrayOf(1, 2, 3, 4), "image/jpeg", "jpg")
+        val chapter = EpubWriter.Chapter(
+            title = "Plate",
+            content = """
+                <a href="#plate">View plate</a>
+                <picture id="plate"><source srcset="unused.webp"/>
+                  <img src="tsundoku-novel-image://plate.jpg"/>
+                </picture>
+            """.trimIndent(),
+            images = listOf(image),
+        )
+
+        val entries = buildEpub(chapters = listOf(chapter))
+        val output = Jsoup.parse(entries.text("OEBPS/chapter0000.xhtml"))
+
+        assertEquals("#plate", output.selectFirst(".chapter-content a")!!.attr("href"))
+        val target = output.getElementById("plate")!!
+        assertEquals("img", target.tagName())
+        assertEquals("images/chapter0000_plate.jpg", target.attr("src"))
+        assertTrue(output.select("picture, source, .chapter-content span").isEmpty())
+        assertNotNull(entries["OEBPS/images/chapter0000_plate.jpg"])
+    }
+
+    @Test
+    fun `session preserves different picture and image anchor targets`() {
+        val image = EpubWriter.EmbeddedImage("plate.jpg", byteArrayOf(1, 2, 3, 4), "image/jpeg", "jpg")
+        val chapter = EpubWriter.Chapter(
+            title = "Plate",
+            content = """
+                <a href="#plate">Picture</a><a href="#plateImage">Image</a>
+                <picture id="plate"><source srcset="unused.webp"/>
+                  <img id="plateImage" src="tsundoku-novel-image://plate.jpg"/>
+                </picture>
+            """.trimIndent(),
+            images = listOf(image),
+        )
+
+        val output = Jsoup.parse(buildEpub(chapters = listOf(chapter)).text("OEBPS/chapter0000.xhtml"))
+
+        assertEquals(listOf("#plate", "#plateImage"), output.select(".chapter-content a").map { it.attr("href") })
+        assertEquals(setOf("plate", "plateImage"), output.select(".chapter-content [id]").map { it.id() }.toSet())
+        assertEquals("span", output.getElementById("plate")!!.tagName())
+        assertEquals("plateImage", output.selectFirst("span#plate > img")!!.id())
+        assertEquals("images/chapter0000_plate.jpg", output.getElementById("plateImage")!!.attr("src"))
+        assertTrue(output.select("picture, source").isEmpty())
+    }
+
+    @Test
+    fun `session does not duplicate an identical picture and image id`() {
+        val chapter = EpubWriter.Chapter(
+            title = "Plate",
+            content = """
+                <a href="#plate">Plate</a><picture id="plate">
+                  <img id="plate" src="https://example.org/plate.jpg"/>
+                </picture>
+            """.trimIndent(),
+        )
+
+        val output = Jsoup.parse(buildEpub(chapters = listOf(chapter)).text("OEBPS/chapter0000.xhtml"))
+
+        assertEquals(1, output.select("[id=plate]").size)
+        assertEquals("img", output.getElementById("plate")!!.tagName())
+        assertEquals("#plate", output.selectFirst(".chapter-content a")!!.attr("href"))
+        assertTrue(output.select(".chapter-content span, picture").isEmpty())
+    }
+
+    @Test
+    fun `session transfers a source-only picture anchor to the generated image`() {
+        val image = EpubWriter.EmbeddedImage("plate.jpg", byteArrayOf(1, 2, 3, 4), "image/jpeg", "jpg")
+        val chapter = EpubWriter.Chapter(
+            title = "Plate",
+            content = """
+                <a href="#plate">Plate</a><picture id="plate">
+                  <source srcset="tsundoku-novel-image://plate.jpg 1x, unused.webp 2x"/>
+                </picture>
+            """.trimIndent(),
+            images = listOf(image),
+        )
+
+        val output = Jsoup.parse(buildEpub(chapters = listOf(chapter)).text("OEBPS/chapter0000.xhtml"))
+
+        assertEquals("#plate", output.selectFirst(".chapter-content a")!!.attr("href"))
+        assertEquals("images/chapter0000_plate.jpg", output.selectFirst("img#plate")!!.attr("src"))
+        assertTrue(output.select("picture, source, .chapter-content span").isEmpty())
     }
 
     @Test
     fun `picture element with no img fallback is removed`() {
         val chapter = EpubWriter.Chapter(
             title = "Ch 1",
-            content = """<picture><source srcset=""/></picture>""",
+            content = """
+                <a href="#unusable">Unavailable plate</a><picture id="unusable"><source srcset=""/></picture>
+            """.trimIndent(),
             images = emptyList(),
         )
         val xhtml = buildEpub(chapters = listOf(chapter)).text("OEBPS/chapter0000.xhtml")
         assertFalse(xhtml.contains("<picture"), "picture with no usable img must be removed")
+        val output = Jsoup.parse(xhtml)
+        assertNull(output.getElementById("unusable"), "Do not create an anchor wrapper for an unusable picture")
+        assertEquals("#unusable", output.selectFirst(".chapter-content a")!!.attr("href"))
+        assertTrue(output.select(".chapter-content img, .chapter-content span").isEmpty())
     }
 
     @Test

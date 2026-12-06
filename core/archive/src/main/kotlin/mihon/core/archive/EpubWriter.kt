@@ -255,7 +255,7 @@ class EpubWriter(
 
         val doc = Jsoup.parseBodyFragment(content)
 
-        // Process <picture> elements: strip <source> elements, unwrap to bare <img>
+        // Process <picture> elements: strip <source> elements, keeping the image and its anchor targets.
         doc.select("picture").forEach { picture ->
             val existingImg = picture.selectFirst("img")
             val img = existingImg ?: run {
@@ -277,8 +277,15 @@ class EpubWriter(
             }
 
             if (img != null) {
+                val pictureId = picture.id()
+                if (img.id().isEmpty() && pictureId.isNotEmpty()) img.attr("id", pictureId)
                 picture.select("source").remove()
-                picture.replaceWith(img)
+                // Same-chapter links can target either ID, so differing ones both survive unwrapping.
+                if (pictureId.isNotEmpty() && img.id() != pictureId) {
+                    picture.replaceWith(doc.createElement("span").attr("id", pictureId).appendChild(img))
+                } else {
+                    picture.replaceWith(img)
+                }
             } else {
                 picture.remove()
             }

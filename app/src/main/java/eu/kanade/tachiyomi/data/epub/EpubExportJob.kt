@@ -47,6 +47,7 @@ import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -753,12 +754,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
         val pathParts = reference.key.split('/', limit = 2)
         if (pathParts.size != 2) return null
-        val novelDirName = pathParts[0]
         val epubFileName = pathParts[1]
 
-        val epubFile = localNovelFileSystem.getBaseDirectory()
-            ?.findFile(novelDirName)
-            ?.findFile(epubFileName)
+        val epubFile = localNovelFileSystem.getChapterFile(reference.key)
+            ?.takeIf { it.isFile && it.extension.equals("epub", ignoreCase = true) }
             ?: return null
 
         val reader = runCatching { epubFile.epubReader(context) }
@@ -873,8 +872,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         fallbackOrder: Int?,
     ): mihon.core.archive.EpubReader.EpubChapter? {
-        return findTocEntryForHref(toc, chapterHref)
-            ?: fallbackOrder?.let { order -> toc.getOrNull(order) }
+        if (!chapterHref.isNullOrBlank()) return findTocEntryForHref(toc, chapterHref)
+        return fallbackOrder?.let { order -> toc.getOrNull(order) }
     }
 
     private fun stripVolumePrefix(chapterName: String, volumeLabel: String): String {

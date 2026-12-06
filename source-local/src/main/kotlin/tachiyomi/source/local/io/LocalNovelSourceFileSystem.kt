@@ -30,6 +30,20 @@ class LocalNovelSourceFileSystem(
             }
     }
 
+    fun getChapterFile(filePath: String): UniFile? {
+        val pathParts = filePath.split('/', limit = 2)
+        val novelEntry = getNovelEntry(pathParts[0]) ?: return null
+        if (pathParts.size == 1) return novelEntry
+
+        val chapterName = pathParts[1]
+        return if (novelEntry.isDirectory) {
+            novelEntry.findFile(chapterName)
+        } else {
+            // Root-file chapters repeat the actual filename after the novel's entry name (or legacy stem).
+            novelEntry.takeIf { it.isFile && chapterName.isNotEmpty() && it.name == chapterName }
+        }
+    }
+
     fun deleteNovel(name: String): Boolean = getNovelEntry(name)?.delete() == true
 
     fun getFilesInNovelDirectory(name: String): List<UniFile> {

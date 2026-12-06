@@ -408,7 +408,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             val filePath = urlParts[0]
             val chapterFragment = urlParts.getOrNull(1)
 
-            val chapterFile = resolveChapterFile(filePath)
+            val chapterFile = fileSystem.getChapterFile(filePath)
                 ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
 
             when {
@@ -424,7 +424,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                     }
 
                     textFiles.joinToString("\n\n") { file ->
-                        val text = file.openInputStream().bufferedReader().readText()
+                        val text = file.openInputStream().bufferedReader().use { it.readText() }
                         NovelAssetRewriter.rewrite(text, file.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
                     }
                 }
@@ -462,7 +462,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                 }
                 isTextFile(chapterFile) -> {
                     // Direct text file
-                    val raw = chapterFile.openInputStream().bufferedReader().readText()
+                    val raw = chapterFile.openInputStream().bufferedReader().use { it.readText() }
                     NovelAssetRewriter.rewrite(raw, chapterFile.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
                 }
                 else -> {
@@ -479,12 +479,12 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         try {
             val urlParts = chapter.url.split("#", limit = 2)
             val filePath = urlParts[0]
-            val chapterFile = resolveChapterFile(filePath)
+            val chapterFile = fileSystem.getChapterFile(filePath)
                 ?: return@withIOContext null
 
             when {
                 chapterFile.isDirectory -> {
-                    resolveRelativeFile(chapterFile, imagePath)?.openInputStream()?.readBytes()?.let {
+                    resolveRelativeFile(chapterFile, imagePath)?.openInputStream()?.use { it.readBytes() }?.let {
                         java.io.ByteArrayInputStream(it)
                     }
                 }
@@ -500,7 +500,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                 }
                 chapterFile.isFile -> {
                     chapterFile.parentFile?.let { resolveRelativeFile(it, imagePath) }
-                        ?.openInputStream()?.readBytes()?.let { java.io.ByteArrayInputStream(it) }
+                        ?.openInputStream()?.use { it.readBytes() }?.let { java.io.ByteArrayInputStream(it) }
                 }
                 else -> null
             }
@@ -557,17 +557,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     private fun resolveNovelEntry(url: String): UniFile? {
         return fileSystem.getNovelEntry(url)
-    }
-
-    private fun resolveChapterFile(filePath: String): UniFile? {
-        val base = fileSystem.getBaseDirectory() ?: return null
-
-        return if (filePath.contains('/')) {
-            val (novelDirName, chapterName) = filePath.split('/', limit = 2)
-            base.findFile(novelDirName)?.findFile(chapterName)
-        } else {
-            resolveNovelEntry(filePath)
-        }
     }
 
     private fun resolveRelativeFile(base: UniFile, path: String): UniFile? {

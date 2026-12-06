@@ -396,7 +396,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
         val entryPath = when {
             pathPart.isBlank() -> packagePath
-            getInputStream(pathPart) != null -> pathPart
+            getInputStream(pathPart)?.use { true } == true -> pathPart
             else -> resolveZipPath(packageBasePath, pathPart)
         }
 
@@ -419,9 +419,19 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (imageSrc.isBlank()) return@forEach
 
                 val imgElement = Element("img")
+                // Fragment targets on the SVG, its image ancestry and the image must survive conversion.
+                val ids = (listOf(svg) + svgImage.parents().takeWhile { it !== svg }.reversed() + svgImage)
+                    .map { it.id() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                ids.lastOrNull()?.let { imgElement.attr("id", it) }
                 imgElement.attr("src", imageSrc)
                 imgElement.attr("style", "max-width:100%;height:auto;")
-                svg.replaceWith(imgElement)
+                var replacement: Element = imgElement
+                ids.dropLast(1).asReversed().forEach { id ->
+                    replacement = Element("span").attr("id", id).appendChild(replacement)
+                }
+                svg.replaceWith(replacement)
             }
 
             document.select("img, image").forEach { img ->
@@ -529,7 +539,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 fragmentHtml.isNotBlank() -> listOf(embeddedStyles, fragmentHtml)
                     .filter { it.isNotBlank() }
                     .joinToString("\n")
-                bodyOnly -> document.body().html().ifBlank { document.outerHtml() }
+                bodyOnly -> document.body().let { body ->
+                    val inner = body.html()
+                    when {
+                        inner.isBlank() -> document.outerHtml()
+                        else -> listOfNotNull(body.id(), document.selectFirst("html")?.id())
+                            .filter { it.isNotEmpty() }
+                            .fold(inner) { html, id -> "<div id=\"${escapeXmlAttribute(id)}\">$html</div>" }
+                    }
+                }
                 else -> document.outerHtml()
             }
         } ?: ""
@@ -538,6 +556,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
     private fun buildExportImageId(imagePath: String): String = computeExportImageId(imagePath)
 
     companion object {
+        private fun escapeXmlAttribute(value: String): String =
+            value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
         private fun urlDecode(value: String): String =
             runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 
