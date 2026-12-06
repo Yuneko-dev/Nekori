@@ -1,28 +1,61 @@
 package eu.kanade.tachiyomi.data.massimport
 
+import android.app.Notification
 import android.content.Context
+import androidx.core.app.NotificationCompat
+import androidx.work.Data
+import androidx.work.ForegroundUpdater
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.hippo.unifile.UniFile
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.domain.manga.interactor.MassImport
+import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.jsruntime.JsRuntime
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
+import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.notificationBuilder
+import eu.kanade.tachiyomi.util.system.notify
+import io.mockk.Runs
+import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -30,20 +63,45 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.domain.download.service.NovelDownloadPreferences
+import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
+import tachiyomi.domain.manga.interactor.NetworkToLocalManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.lang.management.ManagementFactory
+import java.net.URI
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
-/** Real staging/store/record readers, with only SAF and WorkManager's Android services substituted. */
+/** Real staging/store/worker flows; Android, typed Hermes transport and repository boundaries are substituted. */
 class MassImportFlowTest {
 
     @TempDir
@@ -58,6 +116,8 @@ class MassImportFlowTest {
     private lateinit var storeDir: File
     private val requests = LinkedBlockingQueue<OneTimeWorkRequest>()
     private val storeFiles = ConcurrentHashMap<File, UniFile>()
+    private var presentationMocked = false
+    private var sourceScope: CoroutineScope? = null
 
     @Suppress("UNCHECKED_CAST")
     private fun queue(): MutableStateFlow<List<MassImportJob.Batch>> =
@@ -74,6 +134,7 @@ class MassImportFlowTest {
         context = mockk {
             every { applicationContext } returns this@mockk
             every { cacheDir } returns this@MassImportFlowTest.cacheDir
+            every { externalCacheDir } returns null
         }
         directory = mockk {
             every { findFile(any()) } answers {
@@ -110,6 +171,13 @@ class MassImportFlowTest {
         try {
             awaitPersistence()
         } finally {
+            sourceScope?.cancel()
+            if (presentationMocked) {
+                unmockkStatic(
+                    "eu.kanade.tachiyomi.util.system.NotificationExtensionsKt",
+                    "tachiyomi.core.common.i18n.LocalizeKt",
+                )
+            }
             queue().value = previousQueue
             unmockkObject(WorkManager.Companion)
             Injekt = previousInjekt
@@ -340,6 +408,11 @@ class MassImportFlowTest {
         }
         assertEquals(text, raw.readText())
         assertFalse(File(raw.parentFile, "${raw.name}.tokens").exists())
+        assertEquals(
+            setOf(raw),
+            root.listFiles().orEmpty().filter { it.isFile }.toSet(),
+            "cancelled preparation must not leave invocation-owned partial files",
+        )
 
         checks = 0
         assertThrows(CancellationException::class.java) {
@@ -350,6 +423,912 @@ class MassImportFlowTest {
         assertEquals(text, raw.readText())
         assertEquals(emptyList<File>(), cacheDir.listFiles().orEmpty().toList())
     }
+
+    @Test
+    fun `cancelled legacy restaging preserves the previous complete tokens and raw input`() {
+        val text = "Title,https://example.invalid/new,A)\nhttps://example.invalid/last,B)\n"
+        val raw = File(root, "legacy-restage.txt").apply { writeText(text) }
+        val previous = "https://example.invalid/previous,A)\nhttps://example.invalid/previous,B)\n"
+        val tokens = File(root, "${raw.name}.tokens").apply { writeText(previous) }
+        val cancellation = CancellationException("controlled legacy restage cancellation")
+        var checks = 0
+
+        assertSame(
+            cancellation,
+            assertThrows(CancellationException::class.java) {
+                MassImportJob.prepareWorkerFile(workDataOf(MassImportJob.KEY_RAW_TEXT_FILE to raw.absolutePath)) {
+                    if (++checks == 4) throw cancellation
+                }
+            },
+        )
+
+        assertAll(
+            { assertEquals(text, raw.readText(), "interrupted restaging must preserve raw recovery input") },
+            {
+                assertEquals(
+                    previous,
+                    tokens.takeIf { it.isFile }?.readText(),
+                    "the prior complete tokens still own input",
+                )
+            },
+            {
+                assertEquals(
+                    setOf(raw, tokens),
+                    root.listFiles().orEmpty().filter { it.isFile }.toSet(),
+                    "failed legacy restaging must clean only its own partial output",
+                )
+            },
+        )
+    }
+
+    enum class UrlWriteFailure {
+        Create,
+        Write,
+        Close,
+    }
+
+    enum class RecoveryInput {
+        Records,
+        RawText,
+        PickedFile,
+    }
+
+    enum class StagedInputCleanup {
+        Cancel,
+        Remove,
+    }
+
+    @ParameterizedTest
+    @EnumSource(UrlWriteFailure::class)
+    fun `Resume recovers all 101 records after observable SAF refusal and a missing stored list`(
+        failure: UrlWriteFailure,
+    ) {
+        assertOffloadRecovery(failure, partialStore = false)
+    }
+
+    @ParameterizedTest
+    @EnumSource(UrlWriteFailure::class)
+    fun `Resume does not overwrite complete recovery input with a partial stored list`(failure: UrlWriteFailure) {
+        assertOffloadRecovery(failure, partialStore = true)
+    }
+
+    @ParameterizedTest
+    @EnumSource(RecoveryInput::class, names = ["RawText", "PickedFile"])
+    fun `raw and picked input transfer complete Records ownership before a failed SAF copy`(input: RecoveryInput) {
+        assertOffloadRecovery(UrlWriteFailure.Create, partialStore = false, input = input)
+    }
+
+    @Test
+    fun `unpublished partial Records and an old raw cache cannot authorize Resume and are explicitly cleaned`() {
+        val id = "incomplete-record-stage"
+        val part = File(cacheDir, "mass_import_$id.records.part").apply {
+            writeText("https://example.invalid/only-a-prefix,A)\n")
+        }
+        val legacy = File(cacheDir, "mass_import_$id.txt").apply {
+            writeText("Title,\"https://example.invalid/not-a-record,B)\",3\n")
+        }
+        val legacyTokens = File(cacheDir, "mass_import_$id.txt.tokens").apply { writeText("old adapter") }
+        val anotherAttempt = File(cacheDir, "mass_import_$id.records.another-attempt.part").apply {
+            writeText("another attempt's unpublished input")
+        }
+        MassImportStore.saveMeta(context, meta(id, progress = 0, total = 101, status = "Paused"))
+        MassImportJob.restoreActiveJobsFromWorkManager(context)
+
+        MassImportJob.resumeBatch(context, id)
+        awaitPersistence()
+
+        assertTrue(requests.isEmpty(), "neither a .part nor unmarked old .txt proves complete Records")
+        assertEquals(MassImportJob.BatchStatus.Paused, MassImportJob.sharedQueue.value.single().status)
+        assertFalse(File(cacheDir, "mass_import_$id.records").exists())
+        assertFalse(part.exists(), "an abandoned partial stage is not recovery input")
+        assertEquals(
+            "another attempt's unpublished input",
+            anotherAttempt.takeIf { it.isFile }?.readText(),
+            "an ordinary Resume refusal cannot sweep another invocation's scratch",
+        )
+        MassImportJob.removeBatch(context, id)
+        awaitPersistence()
+        assertFalse(legacy.exists())
+        assertFalse(legacyTokens.exists())
+        assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+        assertEquals(null, MassImportStore.loadMeta(context, id))
+    }
+
+    @Test
+    fun `failed record publication preserves the last complete file and removes its partial sibling`() {
+        val complete = File(root, "complete.records").apply { writeText("https://example.invalid/last,A)\n") }
+        var checks = 0
+
+        assertThrows(IOException::class.java) {
+            MassImportJob.stageRecordFile(
+                complete,
+                sequenceOf("https://example.invalid/new,B)", "https://example.invalid/new,C)"),
+                MassImportJob.Companion.InputFormat.Records,
+            ) {
+                if (++checks == 3) throw IOException("stopped before close/publication")
+            }
+        }
+
+        assertEquals("https://example.invalid/last,A)\n", complete.readText())
+        assertFalse(File(root, "${complete.name}.part").exists())
+        assertEquals(
+            setOf(complete),
+            root.listFiles().orEmpty().filter { it.isFile }.toSet(),
+            "failed publication must clean its scratch regardless of its invocation-specific name",
+        )
+    }
+
+    @Test
+    fun `overlapping record publication retains the closed winner when another writer fails`() {
+        val id = "overlapping-record-publication"
+        val records = List(101) { "HTTPS://example.invalid/Novel//A$it,漢)#tail" }
+        val complete = File(cacheDir, "mass_import_$id.records")
+        val unrelated = File(cacheDir, "mass_import_$id-other.records.attempt.part").apply {
+            writeText("another batch's incomplete input")
+        }
+        MassImportStore.saveUrls(context, id, records)
+        MassImportStore.saveMeta(context, meta(id, progress = 0, total = records.size, status = "Paused"))
+        MassImportJob.restoreActiveJobsFromWorkManager(context)
+        awaitPersistence()
+
+        val winnerClosed = CountDownLatch(1)
+        val publishWinner = CountDownLatch(1)
+        val loserWriting = CountDownLatch(1)
+        val failLoser = CountDownLatch(1)
+        val readFailure = IOException("controlled overlapping provider read failure")
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            // The real Resume -> Resume All admission is source-traced, not driven here. This
+            // helper witness controls the publication window without an Android filesystem claim.
+            val winner = CompletableFuture.supplyAsync(
+                {
+                    runCatching {
+                        var checks = 0
+                        MassImportJob.stageRecordFile(
+                            complete,
+                            records.asSequence(),
+                            MassImportJob.Companion.InputFormat.Records,
+                        ) {
+                            // Two checks per record, then the check after the writer has closed.
+                            if (++checks == 2 * records.size + 1) {
+                                winnerClosed.countDown()
+                                check(publishWinner.await(10, TimeUnit.SECONDS)) {
+                                    "winner publication was not released"
+                                }
+                            }
+                        }
+                    }
+                },
+                workers,
+            )
+            assertTrue(winnerClosed.await(10, TimeUnit.SECONDS), "winner must close its complete stage before B starts")
+            val loser = CompletableFuture.supplyAsync(
+                {
+                    runCatching {
+                        val failingRead = sequence {
+                            yieldAll(records.take(7))
+                            // Every yielded record has reached the writer; the writer stays open.
+                            loserWriting.countDown()
+                            check(failLoser.await(10, TimeUnit.SECONDS)) { "failed provider read was not released" }
+                            throw readFailure
+                        }
+                        MassImportJob.stageRecordFile(
+                            complete,
+                            failingRead,
+                            MassImportJob.Companion.InputFormat.Records,
+                        )
+                    }
+                },
+                workers,
+            )
+            assertTrue(
+                loserWriting.await(10, TimeUnit.SECONDS),
+                "B must hold its prefix writer open during A publication",
+            )
+
+            publishWinner.countDown()
+            val published = winner.get(10, TimeUnit.SECONDS)
+            val beforeFailure = complete.takeIf { it.isFile }?.readLines()
+            failLoser.countDown()
+            val failed = loser.get(10, TimeUnit.SECONDS)
+            val afterFailure = complete.takeIf { it.isFile }?.readLines()
+            val settledFiles = cacheDir.listFiles().orEmpty().toSet()
+
+            // On Windows the old shared scratch makes A's rename fail. A Linux rename may
+            // instead publish B's open prefix. Neither outcome satisfies closed-input ownership.
+            // After both writers settle, use the actual Resume/store path, not a copied request.
+            MassImportJob.resumeBatch(context, id)
+            awaitPersistence()
+            val resumed = requests.poll()
+            val batch = MassImportJob.sharedQueue.value.single { it.id == id }
+            assertAll(
+                {
+                    assertTrue(
+                        published.isSuccess,
+                        "A must publish its own closed complete stage: ${published.exceptionOrNull()}",
+                    )
+                },
+                { assertEquals(records.size, published.getOrNull()?.total) },
+                { assertEquals(records.take(100), published.getOrNull()?.preview) },
+                { assertEquals(records, beforeFailure, "A cannot publish another attempt's unfinished bytes") },
+                { assertSame(readFailure, failed.exceptionOrNull()) },
+                { assertEquals(records, afterFailure, "B's failure cleanup cannot delete or alter A's winning input") },
+                {
+                    assertEquals(
+                        setOf(complete, unrelated),
+                        settledFiles,
+                        "each settled attempt must clean its own scratch",
+                    )
+                },
+                { assertEquals("another batch's incomplete input", unrelated.readText()) },
+                {
+                    assertNotNull(resumed, "later Resume must still receive all 101 original Records")
+                    assertRecordRequest(requireNotNull(resumed), records)
+                },
+                { assertEquals(records.size, batch.total) },
+                { assertEquals(records.take(100), batch.sourceUrls) },
+                { assertEquals(records.size, MassImportStore.loadMeta(context, id)?.total) },
+            )
+        } finally {
+            publishWinner.countDown()
+            failLoser.countDown()
+            workers.shutdownNow()
+            try {
+                assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS), "staging fixture threads must terminate")
+            } finally {
+                MassImportJob.removeBatch(context, id)
+                awaitPersistence()
+            }
+        }
+    }
+
+    @Test
+    fun `Resume cannot promote an ordinary EOF prefix while the stored list is still growing`() {
+        val id = "growing-store-recovery"
+        val records = List(101) { "HTTPS://example.invalid/Novel//A$it,漢)#tail" }
+        val prefix = records.take(7)
+        val originalBytes = records.joinToString("\n").toByteArray(Charsets.UTF_8)
+        val prefixBytes = prefix.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+        val complete = File(cacheDir, "mass_import_$id.records")
+        val storedFile = File(storeDir, "mi_$id.txt")
+        MassImportStore.saveUrls(context, id, records)
+        MassImportStore.saveMeta(context, meta(id, progress = 0, total = records.size, status = "Paused"))
+        MassImportJob.restoreActiveJobsFromWorkManager(context)
+        awaitPersistence()
+        assertFalse(complete.exists())
+
+        val storeMonitor = MassImportStore::class.java.getDeclaredField("ioLock")
+            .apply { isAccessible = true }.get(null)
+        val prefixVisible = CountDownLatch(1)
+        val finishWriter = CountDownLatch(1)
+        val unsafeEof = CountDownLatch(1)
+        val blockNextOutput = AtomicBoolean(true)
+        val recoveryThread = AtomicReference<Thread>()
+        val recoveryReads = AtomicInteger()
+        val unlockedReads = AtomicInteger()
+        val recoveryCloses = AtomicInteger()
+        val unlockedCloses = AtomicInteger()
+        every { context.cacheDir } answers {
+            recoveryThread.compareAndSet(null, Thread.currentThread())
+            cacheDir
+        }
+        val stored = storeFile(storedFile)
+        every { stored.openOutputStream() } answers {
+            val output = storedFile.outputStream()
+            if (!blockNextOutput.compareAndSet(true, false)) {
+                output
+            } else {
+                object : OutputStream() {
+                    override fun write(value: Int) = output.write(value)
+
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        check(length >= prefixBytes.size) { "first buffered write must contain the selected prefix" }
+                        check(Thread.holdsLock(storeMonitor)) { "the producer must own the real Store monitor" }
+                        output.write(bytes, offset, prefixBytes.size)
+                        output.flush()
+                        prefixVisible.countDown()
+                        check(finishWriter.await(10, TimeUnit.SECONDS)) { "growing Store writer was not released" }
+                        output.write(bytes, offset + prefixBytes.size, length - prefixBytes.size)
+                    }
+
+                    override fun close() = output.close()
+                }
+            }
+        }
+        every { stored.openInputStream() } answers {
+            val input = storedFile.inputStream()
+            object : InputStream() {
+                override fun read(): Int = input.read().also(::observeRead)
+
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                    input.read(bytes, offset, length).also(::observeRead)
+
+                override fun close() {
+                    if (Thread.currentThread() === recoveryThread.get()) {
+                        recoveryCloses.incrementAndGet()
+                        if (!Thread.holdsLock(storeMonitor)) unlockedCloses.incrementAndGet()
+                    }
+                    input.close()
+                }
+
+                private fun observeRead(count: Int) {
+                    if (Thread.currentThread() !== recoveryThread.get()) return
+                    recoveryReads.incrementAndGet()
+                    if (!Thread.holdsLock(storeMonitor)) unlockedReads.incrementAndGet()
+                    if (count == -1 && finishWriter.count > 0L) unsafeEof.countDown()
+                }
+            }
+        }
+
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            // The producer uses the actual Store writer, not a second Resume. Its File stream
+            // exposes a normal temporary EOF, without throwing a provider/read IOException.
+            val saved = CompletableFuture.supplyAsync(
+                { MassImportStore.saveUrlsStreaming(context, id, records.asSequence()) },
+                writer,
+            )
+            assertTrue(prefixVisible.await(10, TimeUnit.SECONDS), "producer must expose its prefix before Resume")
+            assertEquals(prefix, storedFile.readLines())
+            MassImportJob.resumeBatch(context, id)
+
+            // Old code reads the prefix and reaches EOF. Safe code blocks on this exact Store
+            // monitor. Either observation releases the producer; no timed sleep chooses a winner.
+            val threads = ManagementFactory.getThreadMXBean()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            var observedBoundary = false
+            while (System.nanoTime() < deadline) {
+                if (unsafeEof.count == 0L) {
+                    observedBoundary = true
+                    break
+                }
+                val thread = recoveryThread.get()
+                val info = thread?.let { threads.getThreadInfo(it.id) }
+                if (info?.threadState == Thread.State.BLOCKED &&
+                    info.lockInfo?.className == storeMonitor.javaClass.name &&
+                    info.lockInfo?.identityHashCode == System.identityHashCode(storeMonitor)
+                ) {
+                    observedBoundary = true
+                    break
+                }
+                Thread.yield()
+            }
+            assertTrue(observedBoundary, "Resume must reach temporary EOF or wait on the actual Store monitor")
+            finishWriter.countDown()
+            assertEquals(records.size, saved.get(10, TimeUnit.SECONDS), "the producer must complete all 101 Records")
+            awaitPersistence()
+            val firstRequest = requests.poll()
+            val firstRecords = complete.takeIf { it.isFile }?.readLines()
+            val firstStored = storedFile.takeIf { it.isFile }?.readBytes()
+            val firstTotal = MassImportJob.sharedQueue.value.single { it.id == id }.total
+
+            // A wrongly closed seven-record stage must not become authoritative on the next
+            // cache-first Resume either. No real WorkManager worker is executed in this fixture.
+            MassImportJob.pauseBatch(context, id)
+            awaitPersistence()
+            MassImportJob.resumeBatch(context, id)
+            awaitPersistence()
+            val laterRequest = requests.poll()
+            val batch = MassImportJob.sharedQueue.value.single { it.id == id }
+            assertAll(
+                { assertEquals(records, firstRecords, "ordinary EOF during Store replacement is not complete input") },
+                {
+                    assertArrayEquals(
+                        originalBytes,
+                        firstStored,
+                        "recovery must not replace the good Store with its prefix",
+                    )
+                },
+                { assertEquals(records.size, firstTotal, "a temporary prefix cannot reset the batch total") },
+                { assertTrue(recoveryReads.get() > 0, "Resume must consume the actual Store input stream") },
+                { assertTrue(recoveryCloses.get() > 0, "Resume must close its actual Store input stream") },
+                {
+                    assertEquals(
+                        0,
+                        unlockedReads.get(),
+                        "a locked reader open is insufficient: full staging must consume it under ioLock",
+                    )
+                },
+                { assertEquals(0, unlockedCloses.get(), "the recovery reader must close before releasing ioLock") },
+                {
+                    assertNotNull(firstRequest, "the initial Resume must enqueue all 101 Records")
+                    assertRecordRequest(requireNotNull(firstRequest), records)
+                },
+                {
+                    assertNotNull(laterRequest, "later Resume must retain all 101 Records")
+                    assertRecordRequest(requireNotNull(laterRequest), records)
+                },
+                { assertArrayEquals(originalBytes, storedFile.readBytes()) },
+                { assertEquals(records.size, batch.total) },
+                { assertEquals(records.take(100), batch.sourceUrls) },
+                { assertEquals(records.size, MassImportStore.loadMeta(context, id)?.total) },
+            )
+        } finally {
+            finishWriter.countDown()
+            writer.shutdownNow()
+            try {
+                assertTrue(writer.awaitTermination(10, TimeUnit.SECONDS), "Store fixture writer must terminate")
+            } finally {
+                awaitPersistence()
+                MassImportJob.removeBatch(context, id)
+                awaitPersistence()
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StagedInputCleanup::class)
+    fun `explicit batch cleanup removes abandoned attempt parts without touching another batch`(
+        cleanup: StagedInputCleanup,
+    ) {
+        val id = "attempt-cleanup-${cleanup.name.lowercase()}"
+        val otherId = "$id-other"
+        val inputNames = listOf("mass_import_$id.records", "mass_import_$id.txt", "mass_import_$id.txt.tokens")
+        val owned = inputNames.flatMap { name ->
+            listOf(name, "$name.part", "$name.first-attempt.part", "$name.second-attempt.part")
+        }.map { name -> File(cacheDir, name).apply { writeText("owned input: $name") } }
+        val unrelatedNames = inputNames.flatMap { name ->
+            listOf(
+                name.replace(id, otherId),
+                "${name.replace(id, otherId)}.part",
+                "${name.replace(id, otherId)}.attempt.part",
+                "$name.attempt.part.keep",
+            )
+        } + listOf("mass_import_$id.records-not-an-input.attempt.part", "mass_import_$id.txt-not-an-input.attempt.part")
+        val unrelated = unrelatedNames.associate { name ->
+            val contents = "unrelated input: $name"
+            File(cacheDir, name).apply { writeText(contents) } to contents
+        }
+        MassImportStore.saveUrls(context, id, listOf("https://example.invalid/owned,A)"))
+        MassImportStore.saveMeta(context, meta(id, progress = 0, total = 1, status = "Paused"))
+        MassImportStore.saveUrls(context, otherId, listOf("https://example.invalid/other,B)"))
+        MassImportStore.saveMeta(context, meta(otherId, progress = 0, total = 1, status = "Paused"))
+        MassImportJob.restoreActiveJobsFromWorkManager(context)
+        awaitPersistence()
+        val otherMeta = MassImportStore.loadMeta(context, otherId)
+
+        when (cleanup) {
+            StagedInputCleanup.Cancel -> MassImportJob.cancelBatch(context, id)
+            StagedInputCleanup.Remove -> MassImportJob.removeBatch(context, id)
+        }
+        awaitPersistence()
+
+        assertAll(
+            {
+                assertEquals(
+                    emptyList<File>(),
+                    owned.filter { it.exists() },
+                    "explicit cleanup must include abandoned invocation-owned .part siblings",
+                )
+            },
+            {
+                for ((file, contents) in unrelated) {
+                    assertEquals(contents, file.takeIf { it.isFile }?.readText(), "must retain ${file.name}")
+                }
+            },
+            { assertEquals(otherMeta, MassImportStore.loadMeta(context, otherId)) },
+            { assertEquals(listOf("https://example.invalid/other,B)"), MassImportStore.loadUrls(context, otherId)) },
+            { assertTrue(requests.isEmpty(), "cleanup must not admit a worker") },
+        )
+    }
+
+    @Test
+    fun `replay error estimates remain positive and bounded without repeated overlap inflation`() {
+        var saved = 0
+        repeat(20) {
+            saved = MassImportJob.importErrorCount(saved, counted = 0, replayed = 2, total = 3)
+            assertEquals(2, saved, "re-observing the same overlap must not add it on every resume")
+        }
+        assertEquals(5, MassImportJob.importErrorCount(saved = 1, counted = 2, replayed = 3, total = 10))
+        assertEquals(5, MassImportJob.importErrorCount(saved = 3, counted = 2, replayed = 1, total = 10))
+        assertEquals(3, MassImportJob.importErrorCount(saved = 3, counted = 3, replayed = 3, total = 3))
+        assertEquals(0, MassImportJob.importErrorCount(saved = 0, counted = 0, replayed = 0, total = 3))
+    }
+
+    @Test
+    fun `offset zero worker replay retains the previously uncompleted failure for export and retry`() {
+        assertReplayFailureRetained(
+            records = listOf(
+                "https://a.example.invalid/u0,A)",
+                "https://b.example.invalid/u1",
+                "https://b.example.invalid/u2",
+            ),
+            progress = 1,
+            failedIndex = 0,
+            favoriteIndices = listOf(1),
+        )
+    }
+
+    @Test
+    fun `offset zero worker replay preserves earlier errors as well as its new failure`() {
+        assertReplayFailureRetained(
+            records = listOf(
+                "https://a.example.invalid/u0,A)",
+                "https://b.example.invalid/old,B)",
+                "https://b.example.invalid/u1",
+                "https://b.example.invalid/u2",
+            ),
+            progress = 2,
+            failedIndex = 0,
+            favoriteIndices = listOf(2),
+            previousErrorIndex = 1,
+        )
+    }
+
+    @Test
+    fun `positive offset worker replay retains failures in the baseline overlap window`() {
+        // The positive-offset weakness predates the sync; exercise the same retention fix without
+        // representing this as another introduced regression. Three records are safely dropped.
+        val records = List(550) { index ->
+            if (index == 3) "https://a.example.invalid/u3,A)" else "https://b.example.invalid/u$index"
+        }
+        assertReplayFailureRetained(
+            records = records,
+            progress = 545,
+            failedIndex = 3,
+            favoriteIndices = (0..545).filter { it != 3 },
+        )
+    }
+
+    private fun assertOffloadRecovery(
+        failure: UrlWriteFailure,
+        partialStore: Boolean,
+        input: RecoveryInput = RecoveryInput.Records,
+    ) {
+        val refuse = AtomicBoolean(true)
+        val observedFailures = AtomicInteger()
+        every { directory.createFile(match { it.startsWith("mi_") && it.endsWith(".txt") }) } answers {
+            if (refuse.get() && failure == UrlWriteFailure.Create) {
+                observedFailures.incrementAndGet()
+                null
+            } else {
+                val file = File(storeDir, firstArg<String>()).apply { createNewFile() }
+                storeFile(file).also { stored ->
+                    every { stored.openOutputStream() } answers {
+                        if (!refuse.get()) {
+                            file.outputStream()
+                        } else {
+                            val output = file.outputStream()
+                            object : OutputStream() {
+                                override fun write(value: Int) {
+                                    output.write(value)
+                                    if (failure == UrlWriteFailure.Write) failWrite()
+                                }
+
+                                override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                                    if (failure == UrlWriteFailure.Write) {
+                                        output.write(bytes, offset, minOf(length, 32))
+                                        failWrite()
+                                    }
+                                    output.write(bytes, offset, length)
+                                }
+
+                                override fun close() {
+                                    output.close()
+                                    if (failure == UrlWriteFailure.Close) failWrite()
+                                }
+
+                                private fun failWrite(): Nothing {
+                                    observedFailures.incrementAndGet()
+                                    throw IOException("controlled SAF ${failure.name.lowercase()} refusal")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Already-extracted Records, not new raw paste: commas, inner slashes, case and closing
+        // punctuation must survive persistence/recovery without going through urlTokens again.
+        val records = List(101) { "https://example.invalid/Novel//A$it,B)#tail" }
+        val authored = records.joinToString("\n") { "Title,\"$it\",3" }
+        when (input) {
+            RecoveryInput.Records -> MassImportJob.start(context, records)
+            RecoveryInput.RawText -> MassImportJob.start(
+                context,
+                emptyList(),
+                rawText = "Header,".repeat(15_000) + "\n" + authored,
+            )
+            RecoveryInput.PickedFile -> MassImportJob.startFromFile(
+                context,
+                File(root, "picked-recovery.txt").apply { writeText(authored) },
+            )
+        }
+        awaitPersistence()
+
+        val interrupted = MassImportJob.sharedQueue.value.single()
+        assertTrue(observedFailures.get() > 0, "the real URL-list persistence must observe the refusal")
+        assertEquals(MassImportJob.BatchStatus.Paused, interrupted.status)
+        assertTrue(interrupted.interrupted)
+        assertEquals(101, interrupted.total)
+        assertEquals(records.take(100), interrupted.sourceUrls)
+        assertTrue(requests.isEmpty(), "failed persistence must not authorize a worker")
+        assertTrue(MassImportStore.loadUrls(context, interrupted.id).isEmpty())
+
+        // A second persistence refusal must not consume the complete fallback either.
+        MassImportJob.resumeBatch(context, interrupted.id)
+        awaitPersistence()
+        assertEquals(MassImportJob.BatchStatus.Paused, MassImportJob.sharedQueue.value.single().status)
+        assertTrue(requests.isEmpty())
+        assertEquals(records, File(cacheDir, "mass_import_${interrupted.id}.records").readLines())
+
+        if (partialStore) {
+            // Model a provider exposing a stale prefix on recovery (for example after failed
+            // partial-file cleanup). It must not replace the complete app-owned recovery input.
+            File(storeDir, "mi_${interrupted.id}.txt").writeText(records.take(7).joinToString("\n"))
+        }
+        refuse.set(false)
+        // Exercise restart metadata discovery too, rather than retaining an unpublished full list
+        // in the live Batch or reaching directly into a private staging helper.
+        queue().value = emptyList()
+        MassImportJob.restoreActiveJobsFromWorkManager(context)
+        awaitPersistence()
+        assertEquals(MassImportJob.BatchStatus.Paused, MassImportJob.sharedQueue.value.single().status)
+
+        MassImportJob.resumeBatch(context, interrupted.id)
+        awaitPersistence()
+
+        val resumed = requests.poll()
+        assertNotNull(resumed, "Resume must enqueue after SAF recovery without re-pasting the 101st record")
+        assertRecordRequest(requireNotNull(resumed), records)
+        assertEquals(0, resumed.workSpec.input.getInt(MassImportJob.KEY_RESUME_OFFSET, -1))
+        assertTrue(resumed.workSpec.input.getBoolean(MassImportJob.KEY_IS_RESUME, false))
+        assertTrue(requests.isEmpty(), "one Resume must enqueue one complete record stream")
+        MassImportJob.cancelBatch(context, interrupted.id)
+        awaitPersistence()
+        assertFalse(File(requireNotNull(resumed.workSpec.input.getString(MassImportJob.KEY_URLS_FILE))).exists())
+        assertFalse(File(cacheDir, "mass_import_${interrupted.id}.records.part").exists())
+        assertTrue(
+            cacheDir.listFiles().orEmpty().isEmpty(),
+            "cancellation must clean invocation-owned partial files too",
+        )
+    }
+
+    private fun assertReplayFailureRetained(
+        records: List<String>,
+        progress: Int,
+        failedIndex: Int,
+        favoriteIndices: List<Int>,
+        previousErrorIndex: Int? = null,
+    ) = runBlocking {
+        withTimeout(30_000) {
+            mockWorkerPresentation()
+            val preferences = InMemoryPreferenceStore()
+            val forwarding = DomainForwarding(preferences.getString("replay-forwarding", "[]"))
+            val runtime = mockk<JsRuntime>()
+            sourceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            Injekt.addSingleton<NetworkHelper>(mockk { every { domainForwarding } returns forwarding })
+            Injekt.addSingleton<JsRuntime>(runtime)
+            Injekt.addSingleton<CoroutineScope>(requireNotNull(sourceScope))
+            val sources = listOf(
+                replaySource("replay-a", "A", "https://a.example.invalid"),
+                replaySource("replay-b", "B", "https://b.example.invalid"),
+            )
+            assertNotEquals(sources[0].id, sources[1].id)
+
+            val failedUrl = records[failedIndex]
+            val failedPath = URI(failedUrl).rawPath
+            val calls = ConcurrentLinkedQueue<String>()
+            val failures = AtomicInteger()
+            coEvery { runtime.call(any(), any()) } coAnswers {
+                val method = firstArg<String>()
+                val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
+                when (method) {
+                    "plugin.load" -> "{}"
+                    "plugin.parseNovel" -> {
+                        val key = requireNotNull(payload["key"]).jsonPrimitive.content
+                        val path = requireNotNull(payload["path"]).jsonPrimitive.content
+                        calls.add("$key:$path")
+                        if (key == "replay-a" && path == failedPath) {
+                            failures.incrementAndGet()
+                            throw IOException("controlled replay details failure")
+                        }
+                        check(key == "replay-b") { "Unexpected source call $key:$path" }
+                        """{"name":"Replay novel"}"""
+                    }
+                    else -> error("Unexpected typed RPC: $method")
+                }
+            }
+
+            val rows = ConcurrentHashMap<Pair<Long, String>, Manga>()
+            val nextId = AtomicLong()
+            for (index in favoriteIndices) {
+                val path = URI(records[index]).rawPath
+                rows[sources[1].id to path] = Manga.create().copy(
+                    id = nextId.incrementAndGet(),
+                    source = sources[1].id,
+                    url = path,
+                    title = "Already imported",
+                    initialized = true,
+                    favorite = true,
+                    dateAdded = 1L,
+                )
+            }
+            val repository = mockk<MangaRepository>()
+            coEvery { repository.getMangaByUrlAndSourceId(any(), any()) } coAnswers {
+                rows[secondArg<Long>() to firstArg<String>()]
+            }
+            coEvery { repository.insertNetworkManga(any()) } coAnswers {
+                firstArg<List<Manga>>().map { incoming ->
+                    rows.computeIfAbsent(incoming.source to incoming.url) {
+                        incoming.copy(id = nextId.incrementAndGet())
+                    }
+                }
+            }
+            coEvery { repository.update(any()) } coAnswers {
+                val update = firstArg<MangaUpdate>()
+                val entry = rows.entries.single { it.value.id == update.id }
+                rows[entry.key] = entry.value.copy(
+                    favorite = update.favorite ?: entry.value.favorite,
+                    dateAdded = update.dateAdded ?: entry.value.dateAdded,
+                )
+                true
+            }
+            val sourceManager = mockk<SourceManager> { every { getAll() } returns sources }
+            val sourcePreferences = mockk<SourcePreferences> {
+                every { enabledLanguages } returns preferences.getStringSet("replay-languages", setOf("en"))
+                every { disabledSources } returns preferences.getStringSet("replay-disabled", emptySet())
+            }
+            val networkToLocal = NetworkToLocalManga(repository)
+            Injekt.addSingleton<SourceManager>(sourceManager)
+            Injekt.addSingleton<MangaRepository>(repository)
+            Injekt.addSingleton<NetworkToLocalManga>(networkToLocal)
+            Injekt.addSingleton<GetMangaByUrlAndSourceId>(GetMangaByUrlAndSourceId(repository))
+            Injekt.addSingleton<MassImport>(MassImport(sourceManager, networkToLocal, repository, sourcePreferences))
+            Injekt.addSingleton<NovelDownloadPreferences>(
+                NovelDownloadPreferences(preferences).apply {
+                    parallelMassImport().set(2)
+                    skipSourceIfFailedXTimes().set(0)
+                },
+            )
+            Injekt.addSingleton<GetLibraryManga>(mockk(relaxed = true))
+
+            val oldErrors = previousErrorIndex?.let { listOf(records[it] to "earlier failure") }.orEmpty()
+            assertEquals(progress, favoriteIndices.size + oldErrors.size, "checkpoint tallies must be internally valid")
+            assertTrue(failedIndex < progress, "the never-completed record must be inside the suppressed overlap")
+            val id = UUID.randomUUID().toString()
+            // Seed a valid durable checkpoint, not worker-local counters: the earlier completion
+            // was a later record, while failedIndex was still pending. No Android process-kill or
+            // first-half/throttle scheduling claim is made by this replay regression.
+            MassImportStore.saveUrls(context, id, records)
+            MassImportStore.saveMeta(
+                context,
+                meta(id, progress, records.size, "Running").copy(
+                    added = favoriteIndices.size,
+                    errored = oldErrors.size,
+                    erroredUrls = oldErrors.map { it.first },
+                    errorMessages = oldErrors.toMap(),
+                ),
+            )
+            MassImportStore.appendErrors(context, id, oldErrors)
+            MassImportJob.restoreActiveJobsFromWorkManager(context)
+            assertEquals(MassImportJob.BatchStatus.Paused, MassImportJob.sharedQueue.value.single().status)
+            MassImportJob.resumeBatch(context, id)
+            val resumed = nextRequest().workSpec.input
+            assertEquals((progress - 542).coerceAtLeast(0), resumed.getInt(MassImportJob.KEY_RESUME_OFFSET, -1))
+            assertTrue(resumed.getBoolean(MassImportJob.KEY_IS_RESUME, false))
+            assertTrue(resumed.getBoolean(MassImportJob.KEY_TOKEN_RECORDS, false))
+            assertEquals(records, File(requireNotNull(resumed.getString(MassImportJob.KEY_URLS_FILE))).readLines())
+
+            assertEquals(ListenableWorker.Result.success(), replayWorker(resumed).doWork())
+            awaitPersistence()
+            val finished = MassImportJob.sharedQueue.value.single { it.id == id }
+            assertEquals(MassImportJob.BatchStatus.Completed, finished.status)
+            assertEquals(records.size, finished.progress)
+            assertTrue(finished.progress <= finished.total, "replay failure must not increment overlap progress again")
+            assertTrue(
+                finished.errored in 1..finished.total,
+                "existing numeric UI gates must see a bounded positive count",
+            )
+            assertTrue(finished.erroredUrls.containsAll(oldErrors.map { it.first }), "preserve the saved error preview")
+            assertEquals(1, failures.get(), "the real JsSource details fetch must have failed for the pending record")
+            assertTrue(calls.contains("replay-a:$failedPath"))
+            for (index in favoriteIndices) {
+                assertFalse(calls.contains("replay-b:${URI(records[index]).rawPath}"), "favorite must skip without RPC")
+            }
+            assertEquals(
+                records.indices.filter { it != failedIndex }.map { URI(records[it]).rawPath }.toSet(),
+                rows.values.filter { it.favorite }.map { it.url }.toSet(),
+            )
+
+            // Error retention and clean-batch eligibility must survive another metadata restore,
+            // not just a transient live list left by this worker instance.
+            queue().value = emptyList()
+            MassImportJob.restoreActiveJobsFromWorkManager(context)
+            awaitPersistence()
+            assertEquals(MassImportJob.BatchStatus.Completed, MassImportJob.sharedQueue.value.single().status)
+            assertEquals(finished.errored, MassImportJob.sharedQueue.value.single().errored)
+
+            val expectedErrors = oldErrors.map { it.first } + failedUrl
+            val savedErrors = MassImportStore.loadErrors(context, id).map { it.first }
+            val copyErrors = MassImportJob.getErroredUrls(context, id)
+            val output = ByteArrayOutputStream()
+            val exportedCount = MassImportJob.exportBatchErrorsTo(context, id, output)
+            val exportedErrors = output.toString(Charsets.UTF_8.name())
+                .lineSequence().filter { it.isNotBlank() }.toList()
+            val queuedCount = AtomicInteger(-1)
+            MassImportJob.retryFailed(context, id) { queuedCount.set(it) }
+            awaitPersistence()
+            val retry = requests.poll()
+            MassImportJob.clearCompleted(context, onlyWithoutErrors = true)
+            awaitPersistence()
+
+            assertAll(
+                {
+                    assertEquals(
+                        expectedErrors.toSet(),
+                        savedErrors.toSet(),
+                        "every real failure needs a durable retry outcome",
+                    )
+                },
+                { assertEquals(expectedErrors.toSet(), copyErrors.toSet()) },
+                { assertEquals(expectedErrors.size, exportedCount) },
+                {
+                    assertEquals(
+                        expectedErrors.toSet(),
+                        exportedErrors.toSet(),
+                        "export must preserve comma/path bytes",
+                    )
+                },
+                {
+                    assertEquals(
+                        expectedErrors.size,
+                        queuedCount.get(),
+                        "Retry Failed must actually queue the failed records",
+                    )
+                },
+                {
+                    assertNotNull(retry, "Completed must not mean clean when a replayed pending record failed")
+                    assertRecordRequest(requireNotNull(retry), expectedErrors)
+                },
+                {
+                    assertTrue(
+                        MassImportJob.sharedQueue.value.any { it.id == id },
+                        "Clear without errors must not discard replay failure evidence",
+                    )
+                },
+            )
+        }
+    }
+
+    private fun mockWorkerPresentation() {
+        every { context.externalCacheDir } returns cacheDir
+        mockkStatic(
+            "eu.kanade.tachiyomi.util.system.NotificationExtensionsKt",
+            "tachiyomi.core.common.i18n.LocalizeKt",
+        )
+        presentationMocked = true
+        val builder = mockk<NotificationCompat.Builder>(relaxed = true)
+        every { builder.build() } returns mockk<Notification>()
+        every { context.notificationBuilder(any(), any()) } returns builder
+        every { context.stringResource(any<StringResource>()) } returns "Mass import replay"
+        every { context.stringResource(any<StringResource>(), *anyVararg()) } returns "Mass import replay"
+        every { context.notify(any(), any<Notification>()) } just Runs
+        every { context.cancelNotification(any()) } just Runs
+    }
+
+    private fun replayWorker(input: Data): MassImportJob {
+        val foreground = mockk<ForegroundUpdater> {
+            every { setForegroundAsync(any(), any(), any()) } returns Futures.immediateVoidFuture()
+        }
+        val workerId = UUID.randomUUID()
+        val parameters = mockk<WorkerParameters>(relaxed = true) {
+            every { inputData } returns input
+            every { id } returns workerId
+            every { foregroundUpdater } returns foreground
+        }
+        return MassImportJob(context, parameters)
+    }
+
+    private fun replaySource(id: String, suffix: String, site: String) = JsSource(
+        InstalledJsPlugin(
+            plugin = JsPlugin(id = id, name = "Replay source $suffix", site = site, lang = "English", version = "1"),
+            code = "exports.default = {};",
+            installedVersion = "1",
+            repositoryUrl = "$site/plugins.json",
+        ),
+    )
 
     private fun assertRecordRequest(request: OneTimeWorkRequest, expected: List<String>) = runBlocking {
         val input = request.workSpec.input

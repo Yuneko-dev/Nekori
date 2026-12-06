@@ -219,6 +219,12 @@ object MassImportStore {
         }.getOrNull()
     }
 
+    /** Recovery must consume and close its reader before a URL-list replacement can start. */
+    internal fun <T> withUrlsReader(context: Context, batchId: String, read: (java.io.BufferedReader?) -> T): T =
+        synchronized(ioLock) {
+            openUrlsReader(context, batchId).use(read)
+        }
+
     /** Truncate a log; each worker run re-evaluates every URL, so old entries are stale. */
     fun clearErrors(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
         clearLog(batchId, ::errorsName, ::legacyErrorsName)

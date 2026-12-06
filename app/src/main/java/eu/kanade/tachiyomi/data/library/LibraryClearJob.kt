@@ -223,15 +223,8 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
             if (operations.isEmpty() || mangaIds.isEmpty()) return true
             return withIOContext {
                 val pending = enqueue(context, mangaIds, operations) ?: return@withIOContext true
-                try {
-                    pending.operation.result.await()
-                } catch (e: CancellationException) {
-                    // The worker may already be queued/running and still owns its input file.
-                    throw e
-                } catch (e: Exception) {
-                    pending.idsFile?.delete()
-                    throw e
-                }
+                // Enqueue can fail after its WorkSpec commits; the worker may still own its input.
+                pending.operation.result.await()
                 val info = context.workManager.getWorkInfoByIdFlow(pending.id)
                     .filterNotNull()
                     .first { it.state.isFinished }
@@ -239,7 +232,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
             }
         }
 
-        private class PendingClear(val id: UUID, val operation: Operation, val idsFile: File?)
+        private class PendingClear(val id: UUID, val operation: Operation)
 
         private fun enqueue(context: Context, mangaIds: List<Long>, operations: List<String>): PendingClear? {
             if (operations.isEmpty() || mangaIds.isEmpty()) return null
@@ -267,7 +260,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
                     ExistingWorkPolicy.APPEND_OR_REPLACE,
                     workRequest,
                 )
-                return PendingClear(workRequest.id, operation, idsFile)
+                return PendingClear(workRequest.id, operation)
             } catch (e: Exception) {
                 idsFile?.delete()
                 throw e

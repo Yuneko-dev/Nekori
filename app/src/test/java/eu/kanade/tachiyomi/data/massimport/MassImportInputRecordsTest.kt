@@ -2,8 +2,10 @@ package eu.kanade.tachiyomi.data.massimport
 
 import eu.kanade.domain.manga.interactor.MassImport
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 class MassImportInputRecordsTest {
@@ -19,9 +21,10 @@ class MassImportInputRecordsTest {
     }
 
     @Test
-    fun `explicit record marker preserves token bytes through file staging`() {
+    fun `explicit record marker preserves token bytes through file staging`(@TempDir tempDir: File) {
         val input = "https://example.com/novel/a,b"
-        val file = File.createTempFile("mass-import-records", ".txt")
+        val file = File(tempDir, "mass-import-records.txt")
+        assertFalse(file.exists())
         try {
             val format = MassImportJob.workerFileFormat(tokenRecords = true)
             val staged = MassImportJob.stageRecordFile(file, sequenceOf(input), format)

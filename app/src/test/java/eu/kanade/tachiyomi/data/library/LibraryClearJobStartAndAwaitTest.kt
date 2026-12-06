@@ -1,18 +1,34 @@
 package eu.kanade.tachiyomi.data.library
 
+import android.app.Notification
 import android.content.Context
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
 import androidx.work.Operation
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.SettableFuture
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.notificationBuilder
+import eu.kanade.tachiyomi.util.system.notify
+import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import io.mockk.Called
+import io.mockk.Runs
+import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -34,6 +50,15 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.domain.chapter.interactor.RemoveChapters
+import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.repository.MangaRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -193,29 +218,78 @@ class LibraryClearJobStartAndAwaitTest {
         verify(exactly = 0) { workManager.getWorkInfoByIdFlow(any()) }
     }
 
-    @Test
-    fun `failed enqueue Operation removes its staged input and propagates the cause`() = runTest {
-        val failure = IOException("asynchronous enqueue refused")
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `failed post handoff Operation preserves the complete staged input and propagates its cause`(
+        schedulingFailure: Boolean,
+    ) = runTest {
+        val ids = (1L..500L).toList() + Long.MAX_VALUE
+        val unrelated = File(cacheDir, "unrelated-input.txt").apply { writeText("keep") }
+        val failure = if (schedulingFailure) {
+            IllegalStateException("scheduling failed after WorkSpec commit")
+        } else {
+            IOException("asynchronous enqueue failed")
+        }
         every { operation.result } returns Futures.immediateFailedFuture(failure)
 
-        val thrown = assertThrows<IOException> {
-            LibraryClearJob.startAndAwait(context, (1L..501L).toList(), operations)
+        val thrown = assertThrows<Exception> {
+            LibraryClearJob.startAndAwait(context, ids, operations)
         }
 
+        assertEquals(failure.javaClass, thrown.javaClass)
         assertEquals(failure.message, thrown.message)
-        assertFalse(stagedIds(requests.receive()).exists())
+        val inputFile = stagedIds(requests.receive())
+        assertTrue(inputFile.isFile, "A failed Operation does not prove its WorkSpec was not persisted")
+        assertEquals(ids.joinToString(","), inputFile.readText())
+        assertEquals("keep", unrelated.readText())
         verify(exactly = 0) { workManager.getWorkInfoByIdFlow(any()) }
     }
 
     @Test
-    fun `cancelling the enqueue wait does not remove input which a queued worker may still own`() = runTest {
+    fun `a captured large request remains consumable by the real worker after its Operation fails`() = runTest {
+        val ids = (1L..500L).toList() + Long.MAX_VALUE
         val enqueueResult = SettableFuture.create<Operation.State.SUCCESS>()
         val resultRequested = CompletableDeferred<Unit>()
         every { operation.result } answers {
             resultRequested.complete(Unit)
             enqueueResult
         }
-        val result = async { LibraryClearJob.startAndAwait(context, (1L..501L).toList(), operations) }
+        val schedulingFailure = IllegalStateException("scheduling failed after WorkSpec commit")
+        val caller = async {
+            assertThrows<IllegalStateException> {
+                LibraryClearJob.startAndAwait(context, ids, listOf(LibraryClearJob.OP_CLEAR_CHAPTERS))
+            }
+        }
+        val request = requests.receive()
+        resultRequested.await()
+        val inputFile = stagedIds(request)
+        assertEquals(ids.joinToString(","), inputFile.readText())
+
+        // Model the failed scheduling result of an already handed-off request, not DB rollback.
+        enqueueResult.setException(schedulingFailure)
+        val thrown = caller.await()
+        assertEquals(schedulingFailure.javaClass, thrown.javaClass)
+        assertEquals(schedulingFailure.message, thrown.message)
+        verify(exactly = 0) { workManager.getWorkInfoByIdFlow(any()) }
+
+        val consumedChunks = mutableListOf<List<Long>>()
+        val workerResult = consumeWithRealWorker(request, consumedChunks)
+
+        assertEquals(ListenableWorker.Result.success(), workerResult)
+        assertEquals(ids.chunked(200), consumedChunks)
+        assertFalse(inputFile.exists(), "The worker, not the failed enqueue waiter, consumes its staged input")
+    }
+
+    @Test
+    fun `cancelling the enqueue wait does not remove input which a queued worker may still own`() = runTest {
+        val ids = (1L..501L).toList()
+        val enqueueResult = SettableFuture.create<Operation.State.SUCCESS>()
+        val resultRequested = CompletableDeferred<Unit>()
+        every { operation.result } answers {
+            resultRequested.complete(Unit)
+            enqueueResult
+        }
+        val result = async { LibraryClearJob.startAndAwait(context, ids, operations) }
         val request = requests.receive()
         resultRequested.await()
 
@@ -223,7 +297,55 @@ class LibraryClearJobStartAndAwaitTest {
 
         assertTrue(result.isCancelled)
         assertTrue(stagedIds(request).exists())
+        assertEquals(ids.joinToString(","), stagedIds(request).readText())
         verify(exactly = 0) { workManager.getWorkInfoByIdFlow(any()) }
+    }
+
+    private suspend fun consumeWithRealWorker(
+        request: OneTimeWorkRequest,
+        consumedChunks: MutableList<List<Long>>,
+    ): ListenableWorker.Result {
+        val previousInjekt = Injekt
+        val removeChapters = mockk<RemoveChapters>()
+        val library = mockk<GetLibraryManga>()
+        val parameters = mockk<WorkerParameters>(relaxed = true) {
+            every { inputData } returns request.workSpec.input
+        }
+        val presentationStatics = arrayOf(
+            "eu.kanade.tachiyomi.util.system.WorkManagerExtensionsKt",
+            "eu.kanade.tachiyomi.util.system.NotificationExtensionsKt",
+            "tachiyomi.core.common.i18n.LocalizeKt",
+        )
+        try {
+            Injekt = InjektScope(DefaultRegistrar()).also {
+                it.addSingleton<CoverCache>(mockk())
+                it.addSingleton<RemoveChapters>(removeChapters)
+                it.addSingleton<MangaRepository>(mockk())
+                it.addSingleton<GetLibraryManga>(library)
+            }
+            // Match LibraryClearJobCleanupTest: keep real file loading, worker dispatch and chunks.
+            mockkStatic(*presentationStatics)
+            coEvery { any<CoroutineWorker>().setForegroundSafely() } just Runs
+            every { context.stringResource(any<StringResource>()) } returns "Cleanup"
+            every { context.stringResource(any<StringResource>(), *anyVararg()) } returns "Complete"
+            every { context.cancelNotification(any()) } just Runs
+            every { context.notify(any(), any<Notification>()) } just Runs
+            every { library.notifyChanged() } just Runs
+            val builder = mockk<NotificationCompat.Builder>()
+            every { builder.setContentTitle(any()) } returns builder
+            every { builder.setContentText(any()) } returns builder
+            every { builder.setProgress(any(), any(), any()) } returns builder
+            every { builder.build() } returns mockk()
+            every { context.notificationBuilder(any(), any()) } returns builder
+            coEvery { removeChapters.awaitByMangaIds(any()) } coAnswers {
+                consumedChunks += firstArg<List<Long>>().toList()
+            }
+
+            return LibraryClearJob(context, parameters).doWork()
+        } finally {
+            unmockkStatic(*presentationStatics)
+            Injekt = previousInjekt
+        }
     }
 
     private fun workInfo(state: WorkInfo.State): WorkInfo = mockk {
