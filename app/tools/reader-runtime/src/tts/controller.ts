@@ -19,7 +19,7 @@ export interface TtsController {
   dispose(): void;
 }
 
-export function createTtsController(root: HTMLElement, host: ReaderHost, config: ReaderConfig): TtsController {
+export function createTtsController(root: HTMLElement, mount: HTMLElement, host: ReaderHost, config: ReaderConfig): TtsController {
   const document = root.ownerDocument;
   const window = document.defaultView;
   if (!window) throw new Error('TTS controller requires an active document window');
@@ -41,7 +41,7 @@ export function createTtsController(root: HTMLElement, host: ReaderHost, config:
     return null;
   });
   van.add(controller, action, iconBinding);
-  (document.getElementById('reader-ui') ?? document.body).append(controller);
+  mount.append(controller);
   let pointer: { id: number; x: number; y: number; moved: boolean } | null = null;
   let hover: HTMLElement | null = null;
 

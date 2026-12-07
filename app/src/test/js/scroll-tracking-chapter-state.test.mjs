@@ -109,14 +109,14 @@ test('resetChapterTracking re-samples a stationary viewport', () => {
   fixture.dispose();
 });
 
-test('measured boundaries exclude trailing status banners and preserve prepended content offsets', () => {
+test('measured boundaries include authored status IDs and preserve prepended content offsets', () => {
   const fixture = trackingFixture();
   fixture.configure();
   for (const id of ['inline-loading', 'inline-error']) {
     fixture.setBanner(id, 'trailing');
     assert.deepEqual(measureChapterBoundaries(fixture.root), [
       { chapterId: '1', startOffset: 0, height: 1_000 },
-      { chapterId: '2', startOffset: 1_000, height: 3_000 },
+      { chapterId: '2', startOffset: 1_000, height: 3_100 },
     ]);
   }
   fixture.setBanner('inline-loading', 'leading');
@@ -127,19 +127,25 @@ test('measured boundaries exclude trailing status banners and preserve prepended
   fixture.dispose();
 });
 
-test('last-chapter progress stays stable while a trailing banner appears and disappears', () => {
+test('last-chapter progress includes in-flow trailing content and recovers when it is removed', () => {
   const fixture = trackingFixture();
   fixture.configure();
   fixture.setScroll(2_600);
   fixture.flushFrames();
-  const before = fixture.emitted.filter((event) => event.name === 'scroll.progressPreview').at(-1).payload.progress;
-  fixture.setBanner('inline-loading', 'trailing');
-  fixture.controller.updateChapterBoundaries(); fixture.flushFrames();
-  const during = fixture.emitted.filter((event) => event.name === 'scroll.progressPreview').at(-1).payload.progress;
-  fixture.setBanner('inline-loading', 'none');
-  fixture.controller.updateChapterBoundaries(); fixture.flushFrames();
-  const after = fixture.emitted.filter((event) => event.name === 'scroll.progressPreview').at(-1).payload.progress;
-  assert.equal(during, before);
-  assert.equal(after, before);
+  fixture.view.dispatchEvent(new Event('scrollend'));
+  const before = fixture.emitted.filter((event) => event.name === 'scroll.progressPersist').at(-1).payload.progress;
+  for (const id of ['inline-loading', 'inline-error']) {
+    fixture.setBanner(id, 'trailing');
+    fixture.controller.updateChapterBoundaries(); fixture.flushFrames();
+    fixture.view.dispatchEvent(new Event('scrollend'));
+    const during = fixture.emitted.filter((event) => event.name === 'scroll.progressPersist').at(-1).payload;
+    assert.ok(during.progress < before, 'new in-flow content extends the unread chapter tail');
+    assert.equal(during.atEnd, false);
+    fixture.setBanner(id, 'none');
+    fixture.controller.updateChapterBoundaries(); fixture.flushFrames();
+    fixture.view.dispatchEvent(new Event('scrollend'));
+    const after = fixture.emitted.filter((event) => event.name === 'scroll.progressPersist').at(-1).payload.progress;
+    assert.equal(after, before);
+  }
   fixture.dispose();
 });

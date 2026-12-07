@@ -2,13 +2,15 @@ import type { ReaderHost, Unsubscribe } from '../protocol/reader-api.ts';
 
 interface Labels { hasNext: boolean; finishedText: string; nextText: string; noNextText: string }
 
-export function registerNextChapterCommand(host: ReaderHost): Unsubscribe {
+export function registerNextChapterCommand(host: ReaderHost, mount: HTMLElement): Unsubscribe {
   let labels: Labels | null = null;
+  let container: HTMLDivElement | null = null;
   const render = (): void => {
-    host.root.ownerDocument.querySelector('#nekori-next-chapter')?.remove();
+    container?.remove();
+    container = null;
     if (!labels) return;
-    const document = host.root.ownerDocument;
-    const container = document.createElement('div');
+    const document = mount.ownerDocument;
+    container = document.createElement('div');
     container.id = 'nekori-next-chapter';
     const finished = van.tags.div({ class: 'info-text' }, labels.finishedText);
     container.append(finished);
@@ -23,14 +25,19 @@ export function registerNextChapterCommand(host: ReaderHost): Unsubscribe {
       const message = van.tags.div({ class: 'info-text' }, labels.noNextText);
       container.append(message);
     }
-    (document.getElementById('reader-ui') ?? document.body).append(container);
+    mount.append(container);
   };
-  return host.onCommand('ui.configureNextChapter', (value) => {
+  const unsubscribe = host.onCommand('ui.configureNextChapter', (value) => {
     if (!isRecord(value) || typeof value.hasNext !== 'boolean' || typeof value.finishedText !== 'string' || typeof value.nextText !== 'string' ||
         typeof value.noNextText !== 'string') throw new TypeError('Invalid next chapter labels');
     labels = { hasNext: value.hasNext, finishedText: value.finishedText, nextText: value.nextText, noNextText: value.noNextText };
     render();
   });
+  return () => {
+    unsubscribe();
+    container?.remove();
+    container = null;
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

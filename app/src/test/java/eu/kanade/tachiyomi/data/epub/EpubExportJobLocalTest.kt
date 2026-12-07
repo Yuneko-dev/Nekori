@@ -15,6 +15,7 @@ import com.hippo.unifile.UniFile
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -75,6 +76,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -150,10 +152,12 @@ class EpubExportJobLocalTest {
             },
         )
         val preferences = InMemoryPreferenceStore()
+        val cover = mockk<UniFile>()
+        every { cover.uri } returns uri("content://covers/local")
         Injekt = InjektScope(DefaultRegistrar()).also {
             it.addSingleton<Context>(context)
             it.addSingleton(fileSystem)
-            it.addSingleton<LocalNovelCoverManager>(mockk { every { find(any()) } returns mockk() })
+            it.addSingleton<LocalNovelCoverManager>(mockk { every { find(any()) } returns cover })
             it.addSingleton<MangaRepository>(mangaRepository)
             it.addSingleton(GetChaptersByMangaId(chapterRepository))
             it.addSingleton<DownloadProvider>(mockk())
@@ -198,6 +202,84 @@ class EpubExportJobLocalTest {
         val nav = Jsoup.parse(entries.getValue("OEBPS/nav.xhtml").decodeToString())
         assertEquals(listOf("front", "Indexed chapter"), nav.select("nav a").map { it.text() })
         assertEquals(2, entries.keys.count { it.matches(Regex("OEBPS/chapter\\d+\\.xhtml")) })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [" Book.epub", "Book.epub"])
+    fun `source created root EPUB export keeps raw identity with a trimmed sibling`(filename: String) = runTest {
+        writeBook(File(localDirectory, " Book.epub"), "Spaced chapter", "Spaced book prose only", frontImage)
+        writeBook(File(localDirectory, "Book.epub"), "Ordinary chapter", "Ordinary book prose only", mainImage)
+        val novels = source.getSearchManga(1, "", FilterList()).mangas
+        assertEquals(setOf(" Book.epub", "Book.epub"), novels.map { it.url }.toSet())
+        val novel = novels.single { it.url == filename }
+        val chapter = source.getChapterList(novel).single { it.url.endsWith("#OEBPS/ch1.xhtml") }
+        val storedNovel = manga.copy(url = novel.url, title = novel.title)
+        val spaced = filename.startsWith(' ')
+        val title = if (spaced) "Spaced chapter" else "Ordinary chapter"
+        val text = if (spaced) "Spaced book prose only" else "Ordinary book prose only"
+        val excludedText = if (spaced) "Ordinary book prose only" else "Spaced book prose only"
+        val image = if (spaced) frontImage else mainImage
+        assertEquals(filename, storedNovel.url)
+        assertEquals("$filename/$filename#OEBPS/ch1.xhtml", chapter.url)
+        assertEquals(title, chapter.name)
+
+        val entries = export(listOf(chapter), storedNovel)
+
+        assertExportedChapter(entries, 0, title, text, excludedText, image)
+        val nav = Jsoup.parse(entries.getValue("OEBPS/nav.xhtml").decodeToString())
+        assertEquals(listOf(title), nav.select("nav a").map { it.text() })
+        assertEquals(filename, storedNovel.url)
+        assertEquals("$filename/$filename#OEBPS/ch1.xhtml", chapter.url)
+    }
+
+    @Test
+    fun `source created spaced root EPUB exports its image without a trimmed sibling`() = runTest {
+        val filename = " Book.epub"
+        writeBook(File(localDirectory, filename), "Spaced chapter", "Spaced book prose only", frontImage)
+        assertFalse(File(localDirectory, "Book.epub").exists())
+        val novel = source.getSearchManga(1, "", FilterList()).mangas.single()
+        val chapter = source.getChapterList(novel).single { it.url.endsWith("#OEBPS/ch1.xhtml") }
+        val storedNovel = manga.copy(url = novel.url, title = novel.title)
+        assertEquals(filename, novel.url)
+        assertEquals("$filename/$filename#OEBPS/ch1.xhtml", chapter.url)
+        assertEquals("Spaced chapter", chapter.name)
+
+        val entries = export(listOf(chapter), storedNovel)
+
+        assertExportedChapter(
+            entries,
+            0,
+            "Spaced chapter",
+            "Spaced book prose only",
+            "Ordinary book prose only",
+            frontImage,
+        )
+        val nav = Jsoup.parse(entries.getValue("OEBPS/nav.xhtml").decodeToString())
+        assertEquals(listOf("Spaced chapter"), nav.select("nav a").map { it.text() })
+        assertEquals(filename, storedNovel.url)
+        assertEquals("$filename/$filename#OEBPS/ch1.xhtml", chapter.url)
+    }
+
+    @Test
+    fun `volume label retains whitespace before extension in a display filename copy`() {
+        writeBook(File(localDirectory, "Book .epub"))
+        val worker = worker(emptyList(), ByteArrayOutputStream())
+        val parse = EpubExportJob::class.java.getDeclaredMethod("parseLocalEpubReference", String::class.java)
+            .apply { isAccessible = true }
+        val reference = requireNotNull(parse.invoke(worker, "Book .epub/Book .epub#OEBPS/ch1.xhtml"))
+        val create = EpubExportJob::class.java.getDeclaredMethod(
+            "getOrCreateLocalEpubContext",
+            reference.javaClass,
+            Map::class.java,
+        ).apply { isAccessible = true }
+        val context = requireNotNull(create.invoke(worker, reference, mutableMapOf<String, Any>()))
+        try {
+            val label = context.javaClass.getDeclaredField("volumeLabel").apply { isAccessible = true }
+            assertEquals("Book ", label.get(context), "Trim the display filename before taking its stem, not after")
+        } finally {
+            val reader = context.javaClass.getDeclaredField("reader").apply { isAccessible = true }
+            (reader.get(context) as EpubReader).close()
+        }
     }
 
     @ParameterizedTest
@@ -362,32 +444,32 @@ class EpubExportJobLocalTest {
         assertArrayEquals(mainImage, source.getChapterImage(chapters[1], "OEBPS/main.png")?.use { it.readBytes() })
     }
 
-    private suspend fun export(chapters: List<SChapter>): Map<String, ByteArray> {
+    private suspend fun export(chapters: List<SChapter>, novel: Manga = manga): Map<String, ByteArray> {
         val output = ByteArrayOutputStream()
-        assertEquals(ListenableWorker.Result.success(), worker(chapters, output).doWork())
+        assertEquals(ListenableWorker.Result.success(), worker(chapters, output, novel).doWork())
         assertTrue(output.size() > 0)
         return readZip(output.toByteArray())
     }
 
-    private fun worker(chapters: List<SChapter>, output: ByteArrayOutputStream): EpubExportJob {
+    private fun worker(chapters: List<SChapter>, output: ByteArrayOutputStream, novel: Manga = manga): EpubExportJob {
         val storedChapters = chapters.mapIndexed { index, chapter ->
             Chapter.create().copy(
                 id = index.toLong() + 1,
-                mangaId = manga.id,
+                mangaId = novel.id,
                 url = chapter.url,
                 name = chapter.name,
                 sourceOrder = (chapters.size - index).toLong(),
             )
         }.reversed()
-        coEvery { mangaRepository.getMangasByIds(listOf(manga.id)) } returns listOf(manga)
-        coEvery { chapterRepository.getChapterByMangaId(manga.id, false) } returns storedChapters
+        coEvery { mangaRepository.getMangasByIds(listOf(novel.id)) } returns listOf(novel)
+        coEvery { chapterRepository.getChapterByMangaId(novel.id, false) } returns storedChapters
         val outputUri = uri("content://exports/book.epub")
         every { resolver.openOutputStream(outputUri, "wt") } returns output
         every { resolver.delete(outputUri, null, null) } returns 1
         val parameters = mockk<WorkerParameters>(relaxed = true) {
             every { id } returns UUID.randomUUID()
             every { inputData } returns workDataOf(
-                "manga_ids" to longArrayOf(manga.id),
+                "manga_ids" to longArrayOf(novel.id),
                 "output_uri" to outputUri.toString(),
             )
         }
@@ -413,10 +495,17 @@ class EpubExportJobLocalTest {
         assertNotNull(src, "The actual exported XHTML must retain its image")
         assertTrue(src!!.startsWith("images/${chapterName}_"))
         assertArrayEquals(image, entries["OEBPS/$src"])
-        assertTrue(entries.getValue("OEBPS/content.opf").decodeToString().contains(src))
+        val manifest = Jsoup.parse(entries.getValue("OEBPS/content.opf").decodeToString())
+        val item = manifest.select("manifest item").single { it.attr("href") == src }
+        assertEquals("image/png", item.attr("media-type"))
     }
 
-    private fun writeBook(file: File) = writeZip(
+    private fun writeBook(
+        file: File,
+        chapterTitle: String = "Indexed chapter",
+        chapterText: String = "Main chapter only",
+        chapterImage: ByteArray = mainImage,
+    ) = writeZip(
         file,
         mapOf(
             "mimetype" to "application/epub+zip".toByteArray(),
@@ -444,16 +533,21 @@ class EpubExportJobLocalTest {
                 </package>
             """.trimIndent().toByteArray(),
             "OEBPS/nav.xhtml" to """
-                <html><body><nav id="toc"><ol>
-                  <li><a href="ch1.xhtml">Indexed chapter</a></li>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                <head><title>Contents</title></head><body><nav id="toc" epub:type="toc"><ol>
+                  <li><a href="ch1.xhtml">$chapterTitle</a></li>
                 </ol></nav></body></html>
             """.trimIndent().toByteArray(),
-            "OEBPS/front.xhtml" to
-                "<html><body><p>Front matter only</p><img src=\"front.png\"/></body></html>".toByteArray(),
-            "OEBPS/ch1.xhtml" to
-                "<html><body><p>Main chapter only</p><img src=\"main.png\"/></body></html>".toByteArray(),
+            "OEBPS/front.xhtml" to """
+                <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Front</title></head>
+                <body><p>Front matter only</p><img src="front.png"/></body></html>
+            """.trimIndent().toByteArray(),
+            "OEBPS/ch1.xhtml" to """
+                <html xmlns="http://www.w3.org/1999/xhtml"><head><title>$chapterTitle</title></head>
+                <body><h1>$chapterTitle</h1><p>$chapterText</p><img src="main.png"/></body></html>
+            """.trimIndent().toByteArray(),
             "OEBPS/front.png" to frontImage,
-            "OEBPS/main.png" to mainImage,
+            "OEBPS/main.png" to chapterImage,
         ),
     )
 
@@ -461,7 +555,15 @@ class EpubExportJobLocalTest {
         file.parentFile!!.mkdirs()
         ZipOutputStream(file.outputStream()).use { zip ->
             entries.forEach { (name, bytes) ->
-                zip.putNextEntry(ZipEntry(name))
+                zip.putNextEntry(
+                    ZipEntry(name).apply {
+                        if (name == "mimetype") {
+                            method = ZipEntry.STORED
+                            size = bytes.size.toLong()
+                            crc = CRC32().apply { update(bytes) }.value
+                        }
+                    },
+                )
                 zip.write(bytes)
                 zip.closeEntry()
             }

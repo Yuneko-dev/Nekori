@@ -4,15 +4,15 @@ export interface ImageModal {
   dispose(): void;
 }
 
-export function createImageModal(root: HTMLElement, closeLabel: string): ImageModal {
-  const document = root.ownerDocument;
+export function createImageModal(mount: HTMLElement, closeLabel: string): ImageModal {
+  const document = mount.ownerDocument;
   const window = document.defaultView;
   if (!window) throw new Error('Image modal requires an active document window');
   const image = van.tags.img({ id: 'nekori-image-modal-image' });
   const container = van.tags.div({
     id: 'nekori-image-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': closeLabel,
   }, image);
-  (document.getElementById('reader-ui') ?? document.body).append(container);
+  mount.append(container);
 
   let previousViewport: string | null = null;
   const viewportMeta = (): HTMLMetaElement => {
@@ -73,4 +73,3 @@ export function createImageModal(root: HTMLElement, closeLabel: string): ImageMo
   };
 }
 import van from 'vanjs-core';
-

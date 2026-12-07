@@ -30,10 +30,12 @@ export interface WidgetsController {
 }
 
 export function createWidgets({ root, host, config, layout }: CreateWidgetsOptions): WidgetsController {
+  // Native documents own this direct-child slot; chapter IDs must never select the widget mount.
+  const mount = root.querySelector<HTMLElement>(':scope > div#reader-ui') ?? root.ownerDocument.body;
   const closeLabel = config.ui?.labels.imageClose ?? config.strings.imageClose ?? 'Close image';
-  const imageModal = createImageModal(root, closeLabel);
+  const imageModal = createImageModal(mount, closeLabel);
   const stopImages = observeImageLoading(root);
-  const tts = createTtsController(root, host, config);
+  const tts = createTtsController(root, mount, host, config);
   let bionicEnabled = config.ui?.bionicEnabled ?? false;
   const bionic = createBionicReading(root, bionicEnabled, () => config.runtime.editing);
   const feedback = createInlineFeedback(root, host, layout);
@@ -47,7 +49,7 @@ export function createWidgets({ root, host, config, layout }: CreateWidgetsOptio
     ...registerVerticalScrollCommands(host),
     ...registerSummaryCommands(host, layout),
     registerSnippetCommand(host),
-    registerNextChapterCommand(host),
+    registerNextChapterCommand(host, mount),
     host.onCommand('ui.configure', (value) => configureUi(value)),
     host.onCommand('ui.setTtsEnabled', (value) => tts.setEnabled(readEnabled(value))),
     host.onCommand('ui.setBionic', (value) => {

@@ -25,7 +25,7 @@ async function bundleTts() {
             onCommand(name, handler) { commands.set(name, handler); return () => {}; },
           };
           const commands = new Map();
-          const controller = createTtsController(root, host, config);
+          const controller = createTtsController(root, root.ownerDocument.body, host, config);
           registerTtsDomCommands(host, layout);
           return { controller, events, commands };
         };

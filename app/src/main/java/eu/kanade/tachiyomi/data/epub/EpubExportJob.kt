@@ -724,14 +724,14 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     )
 
     private fun parseLocalEpubReference(chapterUrl: String): LocalEpubReference? {
-        val filePath = chapterUrl.substringBefore("#").trim()
+        val filePath = chapterUrl.substringBefore("#")
         val chapterHref = chapterUrl.substringAfter("#", "").trim().takeIf { it.isNotBlank() }
 
         val pathParts = filePath.split('/', limit = 2)
         if (pathParts.size != 2) return null
 
-        val novelDirName = pathParts[0].trim()
-        val epubFileName = pathParts[1].trim()
+        val novelDirName = pathParts[0]
+        val epubFileName = pathParts[1]
         if (
             novelDirName.isBlank() ||
             epubFileName.isBlank() ||
@@ -776,7 +776,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 emptyList()
             }
 
-        val volumeLabel = epubFileName.substringBeforeLast('.', epubFileName)
+        val displayFileName = epubFileName.trim()
+        val volumeLabel = displayFileName.substringBeforeLast('.', displayFileName)
         val context = LocalEpubContext(
             key = reference.key,
             volumeLabel = volumeLabel,
