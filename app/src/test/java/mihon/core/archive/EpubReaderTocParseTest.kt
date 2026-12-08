@@ -1,8 +1,13 @@
 package mihon.core.archive
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
 class EpubReaderTocParseTest {
@@ -17,6 +22,38 @@ class EpubReaderTocParseTest {
         Jsoup.parse(xml, "", Parser.xmlParser())
             .selectFirst("nav")!!
             .selectFirst("ol")!!
+
+    private fun navHtml(navs: String) =
+        """<html xmlns:epub="http://www.idpf.org/2007/ops" xmlns:book="urn:example:book"><body>$navs</body></html>"""
+
+    private fun navDocument(navs: String) = Jsoup.parse(navHtml(navs), "", Parser.xmlParser())
+
+    // Same entry-map seam as EpubReaderContentTest: exercise EpubReader without native archive construction.
+    private fun archive(navs: String, includeNcx: Boolean = true): ArchiveReader {
+        val entries = mapOf(
+            "META-INF/container.xml" to """
+                <container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>
+            """.trimIndent(),
+            "OEBPS/content.opf" to """
+                <package><manifest>
+                  <item id="nav" href="Navigation/nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+                  <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                  <item id="spine" href="Text/spine.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="spine"/></spine></package>
+            """.trimIndent(),
+            "OEBPS/Navigation/nav.xhtml" to navHtml(navs),
+            "OEBPS/toc.ncx" to """
+                <ncx><navMap><navPoint><navLabel><text>NCX fallback</text></navLabel>
+                  <content src="Text/ncx-only.xhtml#ncx"/></navPoint></navMap></ncx>
+            """.trimIndent().takeIf {
+                includeNcx
+            },
+            "OEBPS/Text/spine.xhtml" to "<html><body><p>Spine fallback</p></body></html>",
+        )
+        return mockk<ArchiveReader>(relaxed = true) {
+            every { getInputStream(any()) } answers { entries[firstArg<String>()]?.byteInputStream() }
+        }
+    }
 
     // EPUB 2 NCX
 
@@ -223,5 +260,167 @@ class EpubReaderTocParseTest {
 
         assertEquals(listOf("Chapter 1"), toc.map { it.title })
         assertEquals(listOf(0), toc.map { it.depth })
+    }
+
+    @Test
+    fun `toc nav is found by its epub type among other navs`() {
+        val doc = navDocument(
+            """
+            <nav epub:type="landmarks"><ol><li><a href="cover.xhtml">Cover</a></li></ol></nav>
+            <nav epub:type="toc"><ol><li><a href="c1.xhtml">Arrival</a></li></ol></nav>
+            """.trimIndent(),
+        )
+
+        assertEquals("Arrival", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `toc nav falls back to id toc`() {
+        val doc = navDocument("""<nav id="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav>""")
+
+        assertEquals("One", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `toc tokens accept plain and prefixed type attributes with XML whitespace separators`() {
+        for (key in listOf("type", "epub:type", "book:type")) {
+            for (separator in listOf(" ", "&#x9;", "&#xD;", "&#xA;")) {
+                val doc = navDocument(
+                    """
+                    <nav epub:type="landmarks"><ol><li><a href="cover.xhtml">Cover</a></li></ol></nav>
+                    <nav $key="frontmatter${separator}toc${separator}bodymatter">
+                      <ol><li><a href="c1.xhtml">Selected</a></li></ol>
+                    </nav>
+                    """.trimIndent(),
+                )
+
+                assertEquals(
+                    "Selected",
+                    EpubReader.findTocNav(doc)?.selectFirst("a")?.text(),
+                    "Attribute $key with separator $separator",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `toc token matching rejects partial tokens case variants and non XML whitespace`() {
+        for (value in listOf("tocish", "notoc", "TOC", "toc&#xA0;bodymatter", "bodymatter&#xA0;toc")) {
+            val doc = navDocument(
+                """<nav epub:type="$value"><ol><li><a href="wrong.xhtml">Wrong</a></li></ol></nav>""",
+            )
+
+            assertNull(EpubReader.findTocNav(doc), "Attribute value $value must not match toc")
+        }
+        val doc = navDocument("""<nav data-type="toc"><ol><li><a href="wrong.xhtml">Wrong</a></li></ol></nav>""")
+        assertNull(EpubReader.findTocNav(doc), "Only type or a literal :type suffix is accepted")
+    }
+
+    @Test
+    fun `id toc nav with a list wins over an earlier typed toc nav without one`() {
+        val doc = navDocument(
+            """
+            <nav epub:type="toc"><p>No list here</p></nav>
+            <nav id="toc"><ol><li><a href="c1.xhtml">Listed</a></li></ol></nav>
+            """.trimIndent(),
+        )
+
+        assertEquals("Listed", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `typed toc nav with a list wins over an earlier id toc nav and listless typed nav`() {
+        val doc = navDocument(
+            """
+            <nav id="toc"><ol><li><a href="id.xhtml">ID fallback</a></li></ol></nav>
+            <nav epub:type="toc"><p>No list here</p></nav>
+            <nav epub:type="toc"><div><ol><li><a href="typed.xhtml">Typed</a></li></ol></div></nav>
+            """.trimIndent(),
+        )
+
+        assertEquals("Typed", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `first typed toc nav remains the final fallback when no nav has a list or toc id`() {
+        val doc = navDocument(
+            """
+            <nav epub:type="landmarks"><p>Landmarks</p></nav>
+            <nav epub:type="toc" id="first"><p>First typed</p></nav>
+            <nav type="toc" id="second"><p>Second typed</p></nav>
+            """.trimIndent(),
+        )
+
+        assertSame(doc.getElementById("first"), EpubReader.findTocNav(doc))
+    }
+
+    @Test
+    fun `public toc chooses tokenized NAV over NCX and spine preserving relative paths fragments and order`() {
+        val tocList = """
+            <ol>
+              <li><a href="../Text/shared.xhtml#one">One</a>
+                <ol><li><a href="#two">Two</a></li></ol>
+              </li>
+              <li><a href="../Text/second.xhtml#top">Second</a></li>
+            </ol>
+        """.trimIndent()
+        // Both root-list shapes must keep using the production parser, not just the nav-selection helper.
+        for (rootList in listOf(tocList, "<div>$tocList</div>")) {
+            val archive = archive(
+                """
+                <nav epub:type="landmarks"><ol><li><a href="../Text/cover.xhtml">Cover</a></li></ol></nav>
+                <nav id="toc"><ol><li><a href="../Text/id-only.xhtml">ID fallback</a></li></ol></nav>
+                <nav epub:type="toc&#x9;bodymatter">$rootList</nav>
+                """.trimIndent(),
+            )
+
+            EpubReader(archive).use { reader ->
+                assertEquals(
+                    listOf(
+                        EpubReader.EpubChapter("One", "OEBPS/Text/shared.xhtml#one", 0, 0),
+                        EpubReader.EpubChapter("Two", "OEBPS/Text/shared.xhtml#two", 1, 1),
+                        EpubReader.EpubChapter("Second", "OEBPS/Text/second.xhtml#top", 2, 0),
+                    ),
+                    reader.getTableOfContents(),
+                )
+            }
+            verify(exactly = 1) { archive.getInputStream("OEBPS/Navigation/nav.xhtml") }
+            verify(exactly = 0) { archive.getInputStream("OEBPS/toc.ncx") }
+        }
+    }
+
+    @Test
+    fun `public toc falls back to NCX when NAV has no exact toc token or no list`() {
+        val navs = listOf(
+            """
+            <nav epub:type="tocish"><ol><li><a href="wrong.xhtml">Partial token</a></li></ol></nav>
+            <nav epub:type="TOC"><ol><li><a href="wrong.xhtml">Wrong case</a></li></ol></nav>
+            <nav epub:type="toc&#xA0;bodymatter"><ol><li><a href="wrong.xhtml">NBSP</a></li></ol></nav>
+            """.trimIndent(),
+            """<nav epub:type="toc bodymatter"><p>No list here</p></nav>""",
+        )
+        for (nav in navs) {
+            val archive = archive(nav)
+            EpubReader(archive).use { reader ->
+                assertEquals(
+                    listOf(EpubReader.EpubChapter("NCX fallback", "OEBPS/Text/ncx-only.xhtml#ncx", 0)),
+                    reader.getTableOfContents(),
+                )
+            }
+            verify(exactly = 1) { archive.getInputStream("OEBPS/toc.ncx") }
+        }
+    }
+
+    @Test
+    fun `public toc falls back to spine when NAV has no list and NCX is missing`() {
+        val archive = archive("""<nav epub:type="toc bodymatter"><p>No list here</p></nav>""", includeNcx = false)
+
+        EpubReader(archive).use { reader ->
+            assertEquals(
+                listOf(EpubReader.EpubChapter("Chapter 1", "OEBPS/Text/spine.xhtml", 0)),
+                reader.getTableOfContents(),
+            )
+        }
+        verify(exactly = 1) { archive.getInputStream("OEBPS/toc.ncx") }
     }
 }
