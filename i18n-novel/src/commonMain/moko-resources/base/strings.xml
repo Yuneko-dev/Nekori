@@ -1464,8 +1464,8 @@
     <!-- Stepper settings -->
     <string name="stepper_decrease">Decrease</string>
     <string name="stepper_increase">Increase</string>
-    <string name="stepper_enter_value">Enter value (%1$d–%2$d)</string>
-    <string name="stepper_value_range_error">Must be between %1$d and %2$d</string>
+    <string name="stepper_enter_value">Enter value (%1$s–%2$s)</string>
+    <string name="stepper_value_range_error">Must be between %1$s and %2$s</string>
     <string name="novel_text_align_justify">Justify</string>
     <string name="replacement_scope_novel">This novel</string>
     <string name="replacement_scope_global">Global</string>

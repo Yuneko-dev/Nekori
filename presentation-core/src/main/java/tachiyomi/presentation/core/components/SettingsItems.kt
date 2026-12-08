@@ -168,6 +168,7 @@ fun RadioItem(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
+// [value] is in 1/[scale] units of the displayed number (scale 10 shows 16 as "1.6").
 @Composable
 fun StepperItem(
     label: String,
@@ -177,6 +178,8 @@ fun StepperItem(
     step: Int = 1,
     defaultValue: Int? = null,
     verticalPadOverride: Int = 8,
+    scale: Int = 1,
+    unit: String = "",
 ) {
     var showDialog by remember { mutableStateOf(false) }
 
@@ -185,6 +188,8 @@ fun StepperItem(
             value = value,
             valueRange = valueRange,
             defaultValue = defaultValue,
+            scale = scale,
+            unit = unit,
             onDismiss = { showDialog = false },
             onConfirm = {
                 onChange(it)
@@ -216,7 +221,7 @@ fun StepperItem(
                 Icon(Icons.Outlined.Remove, contentDescription = stringResource(TDMR.strings.stepper_decrease))
             }
             Text(
-                text = value.toString(),
+                text = formatStepperValue(value, scale, unit),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .widthIn(min = 32.dp)
@@ -240,6 +245,7 @@ fun StepperItem(
     valueRange: IntRange,
     step: Int = 1,
     verticalPadOverride: Int = 8,
+    unit: String = "",
 ) {
     val value by pref.collectAsState()
     StepperItem(
@@ -250,6 +256,7 @@ fun StepperItem(
         step = step,
         defaultValue = pref.defaultValue(),
         verticalPadOverride = verticalPadOverride,
+        unit = unit,
     )
 }
 
@@ -261,55 +268,98 @@ fun StepperItem(
     step: Int = 1,
     multiplier: Int,
     verticalPadOverride: Int = 8,
+    unit: String = "",
 ) {
     val value by pref.collectAsState()
     StepperItem(
         label = label,
-        value = (value * multiplier).toInt(),
-        onChange = { pref.set(it / multiplier.toFloat()) },
+        value = value.toStepperValue(multiplier),
+        onChange = { pref.setStepperValue(it, multiplier) },
         valueRange = valueRange,
         step = step,
-        defaultValue = (pref.defaultValue() * multiplier).toInt(),
+        defaultValue = pref.defaultValue().toStepperValue(multiplier),
         verticalPadOverride = verticalPadOverride,
+        scale = multiplier,
+        unit = unit,
     )
+}
+
+fun Float.toStepperValue(multiplier: Int): Int = Math.round(this * multiplier)
+
+fun Preference<Float>.setStepperValue(value: Int, multiplier: Int) {
+    set(value / multiplier.toFloat())
+}
+
+/** The current reader steppers store whole values or tenths. */
+fun formatStepperValue(value: Int, scale: Int = 1, unit: String = ""): String {
+    require(scale == 1 || scale == 10) { "Reader stepper scale must be 1 or 10" }
+    if (scale == 1) return "$value$unit"
+    val magnitude = kotlin.math.abs(value.toLong())
+    val sign = if (value < 0) "-" else ""
+    return "$sign${magnitude / 10}.${magnitude % 10}$unit"
+}
+
+fun parseStepperValue(
+    input: String,
+    scale: Int = 1,
+    valueRange: IntRange = Int.MIN_VALUE..Int.MAX_VALUE,
+): Int? {
+    require(scale == 1 || scale == 10) { "Reader stepper scale must be 1 or 10" }
+    val normalized = input.replace(',', '.')
+    val number = if (scale == 1) normalized.toIntOrNull()?.toDouble() else normalized.toDoubleOrNull()
+    val scaled = (number ?: return null) * scale
+    // Reject before rounding as well: e.g. 5.01 must not become the valid upper endpoint 5.0.
+    if (!scaled.isFinite() || scaled < valueRange.first.toDouble() || scaled > valueRange.last.toDouble()) return null
+    return Math.round(scaled).toInt()
 }
 
 @Composable
 private fun StepperInputDialog(
     value: Int,
     valueRange: IntRange,
+    scale: Int,
+    unit: String,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
     defaultValue: Int? = null,
 ) {
-    var input by remember { mutableStateOf(value.toString()) }
-    val parsed = input.toIntOrNull()
-    val isValid = parsed != null && parsed in valueRange
+    var input by remember { mutableStateOf(formatStepperValue(value, scale)) }
+    val parsed = parseStepperValue(input, scale, valueRange)
+    val isValid = parsed != null
+    val minValue = formatStepperValue(valueRange.first, scale, unit)
+    val maxValue = formatStepperValue(valueRange.last, scale, unit)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(stringResource(TDMR.strings.stepper_enter_value, valueRange.first, valueRange.last))
+            Text(stringResource(TDMR.strings.stepper_enter_value, minValue, maxValue))
         },
         text = {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it.filter { c -> c.isDigit() } },
+                onValueChange = { input = it },
                 singleLine = true,
                 isError = !isValid,
                 supportingText = if (!isValid) {
                     {
-                        Text(stringResource(TDMR.strings.stepper_value_range_error, valueRange.first, valueRange.last))
+                        Text(stringResource(TDMR.strings.stepper_value_range_error, minValue, maxValue))
                     }
                 } else {
                     null
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                suffix = if (unit.isNotEmpty()) {
+                    { Text(unit) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (scale > 1) KeyboardType.Decimal else KeyboardType.Number,
+                ),
             )
         },
         confirmButton = {
             TextButton(
-                onClick = { if (isValid) onConfirm(parsed) },
+                onClick = { parsed?.let(onConfirm) },
                 enabled = isValid,
             ) {
                 Text(stringResource(MR.strings.action_ok))

@@ -173,16 +173,16 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         label = stringResource(TDMR.strings.pref_font_size),
         pref = screenModel.preferences.novelFontSize,
         valueRange = 10..40,
+        unit = "px",
     )
 
-    // Line Height — 1..50 / 10 = 0.1x..5.0x. Below ~0.5x both TextView and
-    // WebView collapse lines so they overlap (text becomes unreadable but
-    // not crashy). Negative not exposed (pref is Int-backed via multiplier).
+    // Line height is stored as a Float; the stepper uses tenths (0.1x..5.0x).
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_line_height),
         pref = screenModel.preferences.novelLineHeight,
         valueRange = 1..50,
         multiplier = 10,
+        unit = "x",
     )
 
     // Paragraph Indentation
@@ -191,6 +191,7 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         pref = screenModel.preferences.novelParagraphIndent,
         valueRange = 0..100,
         multiplier = 10,
+        unit = "em",
     )
 
     // Paragraph Spacing
@@ -199,6 +200,7 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         pref = screenModel.preferences.novelParagraphSpacing,
         valueRange = 0..30,
         multiplier = 10,
+        unit = "em",
     )
 
     // Margins
@@ -206,21 +208,25 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         label = stringResource(TDMR.strings.pref_novel_margin_left),
         pref = screenModel.preferences.novelMarginLeft,
         valueRange = 0..100,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_right),
         pref = screenModel.preferences.novelMarginRight,
         valueRange = 0..100,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_top),
         pref = screenModel.preferences.novelMarginTop,
         valueRange = 0..300,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_bottom),
         pref = screenModel.preferences.novelMarginBottom,
         valueRange = 0..300,
+        unit = "dp",
     )
 
     HorizontalDivider()

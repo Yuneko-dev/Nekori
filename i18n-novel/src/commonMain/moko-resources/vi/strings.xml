@@ -1439,8 +1439,8 @@
     <!-- Stepper settings -->
     <string name="stepper_decrease">Giảm</string>
     <string name="stepper_increase">Tăng</string>
-    <string name="stepper_enter_value">Nhập giá trị (%1$d–%2$d)</string>
-    <string name="stepper_value_range_error">Giá trị phải nằm trong khoảng %1$d đến %2$d</string>
+    <string name="stepper_enter_value">Nhập giá trị (%1$s–%2$s)</string>
+    <string name="stepper_value_range_error">Giá trị phải nằm trong khoảng %1$s đến %2$s</string>
     <string name="novel_text_align_justify">Căn đều</string>
     <string name="replacement_scope_novel">Truyện này</string>
     <string name="replacement_scope_global">Toàn cục</string>
