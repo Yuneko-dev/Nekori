@@ -59,12 +59,18 @@ internal class NovelWebViewStyler(
     )
 
     fun applyScrollbarSettings(target: WebView = webView) {
-        target.isVerticalScrollBarEnabled = preferences.novelShowProgressSlider.get()
-        target.isHorizontalScrollBarEnabled = false
+        updateScrollbarVisibility(target)
         target.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         target.isScrollbarFadingEnabled = true
         target.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         target.layoutDirection = View.LAYOUT_DIRECTION_LTR
+    }
+
+    fun updateScrollbarVisibility(target: WebView = webView) {
+        // Live changes must not overwrite the paged controller's overscroll/layout setup.
+        target.isVerticalScrollBarEnabled =
+            preferences.novelShowProgressSlider.get() && !preferences.novelHideWebViewScrollbar.get()
+        target.isHorizontalScrollBarEnabled = false
     }
 
     fun buildPayload(): CustomStylePayload {

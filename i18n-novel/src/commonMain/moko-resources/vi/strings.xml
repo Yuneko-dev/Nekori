@@ -437,6 +437,7 @@
     <string name="novel_vertical_progress_slider_full">Toàn màn hình</string>
     <string name="novel_vertical_scrollbar_left">Bên trái</string>
     <string name="novel_vertical_scrollbar_right">Bên phải</string>
+    <string name="pref_novel_hide_webview_scrollbar">Ẩn thanh cuộn WebView</string>
     <string name="pref_novel_css_snippets">Đoạn mã CSS</string>
     <string name="pref_novel_plugin_use_custom_css">Dùng CSS tùy chỉnh của phần mở rộng</string>
     <string name="pref_novel_plugin_use_custom_js">Dùng JavaScript tùy chỉnh của phần mở rộng</string>

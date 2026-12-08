@@ -17,10 +17,18 @@ internal class NovelWebViewPreferenceObserver(
     private val onBlockMediaChanged: (Boolean) -> Unit,
     private val onTtsSettingsChanged: () -> Unit,
     private val onTtsEngineChanged: () -> Unit,
+    private val onScrollbarVisibilityChanged: () -> Unit,
 ) {
 
     @OptIn(FlowPreview::class)
     fun observe() {
+        scope.launch {
+            merge(
+                preferences.novelShowProgressSlider.changes().drop(1),
+                preferences.novelHideWebViewScrollbar.changes().drop(1),
+            ).collect { onScrollbarVisibilityChanged() }
+        }
+
         scope.launch {
             merge(
                 preferences.novelFontSize.changes().drop(1),

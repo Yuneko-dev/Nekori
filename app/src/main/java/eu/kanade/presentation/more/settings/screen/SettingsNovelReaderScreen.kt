@@ -45,6 +45,12 @@ object SettingsNovelReaderScreen : SearchableSettings {
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
         val readerPref = remember { Injekt.get<ReaderPreferences>() }
+        return additionalResetPreferences(readerPref)
+    }
+
+    internal fun additionalResetPreferences(
+        readerPref: ReaderPreferences,
+    ): List<tachiyomi.core.common.preference.Preference<*>> {
         // Preserve user-authored snippets and replacement rules when resetting reader controls.
         return listOf(
             readerPref.novelFontSize,
@@ -89,6 +95,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
             readerPref.novelVerticalScrollbarPosition,
             readerPref.novelVerticalProgressSliderSize,
             readerPref.novelShowProgressSlider,
+            readerPref.novelHideWebViewScrollbar,
             readerPref.novelTheme,
             readerPref.novelCustomBrightnessValue,
             readerPref.novelAutoSplitText,
@@ -335,6 +342,14 @@ object SettingsNovelReaderScreen : SearchableSettings {
                                 "half" to stringResource(TDMR.strings.novel_vertical_progress_slider_half),
                                 "full" to stringResource(TDMR.strings.novel_vertical_progress_slider_full),
                             ),
+                        ),
+                    )
+                }
+                if (scrollbarMode != "none") {
+                    add(
+                        Preference.PreferenceItem.SwitchPreference(
+                            preference = readerPreferences.novelHideWebViewScrollbar,
+                            title = stringResource(TDMR.strings.pref_novel_hide_webview_scrollbar),
                         ),
                     )
                 }

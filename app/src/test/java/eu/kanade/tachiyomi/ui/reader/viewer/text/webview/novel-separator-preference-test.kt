@@ -41,6 +41,7 @@ class NovelSeparatorPreferenceTest {
             onBlockMediaChanged = {},
             onTtsSettingsChanged = {},
             onTtsEngineChanged = {},
+            onScrollbarVisibilityChanged = {},
         ).observe()
         runCurrent()
         for ((index, hidden) in listOf(true, false).withIndex()) {

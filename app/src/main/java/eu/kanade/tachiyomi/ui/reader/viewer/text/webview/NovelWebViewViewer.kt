@@ -1493,6 +1493,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 ttsController.onEngineChanged()
                 dispatchTtsState()
             },
+            onScrollbarVisibilityChanged = { styler.updateScrollbarVisibility() },
         ).observe()
     }
 
