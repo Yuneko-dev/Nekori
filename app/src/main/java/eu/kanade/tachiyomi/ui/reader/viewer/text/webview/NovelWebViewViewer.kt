@@ -2193,7 +2193,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // Intercepted streams cannot seek; let WebView handle media byte ranges.
         if (request.requestHeaders.keys.any { it.equals("Range", ignoreCase = true) }) return null
         val acceptsImages = request.requestHeaders.entries.any { (name, value) ->
-            name.equals("Accept", ignoreCase = true) && "image/" in value
+            name.equals("Accept", ignoreCase = true) && value.contains("image/", ignoreCase = true)
         }
         val looksLikeImage = IMAGE_URL_REGEX.containsMatchIn(request.url.path.orEmpty())
         val imageRequestInit = if (acceptsImages || looksLikeImage) {
