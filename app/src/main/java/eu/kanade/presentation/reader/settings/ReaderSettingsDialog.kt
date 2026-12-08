@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
@@ -39,6 +40,8 @@ import soup.compose.material.motion.animation.rememberSlideDistance
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.AdaptiveSheet
 import tachiyomi.presentation.core.i18n.stringResource
+
+private var lastNovelSettingsTab = 0
 
 @Composable
 fun ReaderSettingsDialog(
@@ -131,7 +134,13 @@ private fun NovelReaderSettingsDialog(
         TabTitle.Icon(imageVector = Icons.Outlined.RecordVoiceOver), // TTS
         TabTitle.Icon(imageVector = Icons.Outlined.Code), // Advanced
     )
-    val pagerState = rememberPagerState { tabTitles.size }
+    val pagerState = rememberPagerState(initialPage = lastNovelSettingsTab.coerceIn(0, tabTitles.lastIndex)) {
+        tabTitles.size
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { lastNovelSettingsTab = it }
+    }
+
     val dismiss = {
         onDismissRequest()
         onShowMenus()
