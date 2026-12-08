@@ -46,6 +46,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
 ### Fixed
+- Keep missing app-owned reader URLs from falling through to network requests or browser navigation.
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.
 - Read and export chapters and images from single-file local novels without changing saved paths or confusing filenames with surrounding whitespace, and keep explicit EPUB chapter links from being replaced by unrelated table-of-contents entries.
 - Preserve SVG fragment targets and picture, body and document anchors when reading or exporting EPUB chapters; avoid premature chapter completion or next-chapter loading, hidden reader controls, and removed chapter images when preserved IDs overlap reader UI IDs.

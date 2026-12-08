@@ -845,7 +845,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             (
                                 url.scheme.equals("http", ignoreCase = true) ||
                                     url.scheme.equals("https", ignoreCase = true)
-                                )
+                                ) && !NovelWebViewHosts.isAppOwned(url.toString())
                         ) {
                             activity.openInBrowser(url)
                         }
@@ -875,6 +875,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     val fallbackChapterId = currentPage?.chapter?.chapter?.id ?: fallbackChapter?.chapter?.id
                     val fallbackLoader = fallbackChapter?.pageLoader
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader, fallbackChapter)?.let { return it }
+                    // Valid local routes have already had their chance; a miss must not reach either network stack.
+                    if (NovelWebViewHosts.isAppOwned(url)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            404,
+                            "Not Found",
+                            emptyMap(),
+                            ByteArray(0).inputStream(),
+                        )
+                    }
                     if (preferences.novelWebViewNetworkMode.get() == NovelWebViewNetworkMode.NETWORK_HELPER) {
                         interceptNetworkRequest(request)?.let { return it }
                     }
