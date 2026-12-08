@@ -156,7 +156,10 @@ function registerLayoutCommands(host: ReaderHost, layout: ReaderLayout, root: HT
     const chapterId = stringField(payload, 'chapterId');
     const chapter = Array.from(root.querySelectorAll(CHAPTER_TAG_NAME))
       .find((element) => element.getAttribute(CHAPTER_ID_ATTR) === chapterId);
-    return chapter ? layout.revealElement(chapter) : false;
+    if (!chapter) return false;
+    if (layout.enabled) return layout.revealElement(chapter);
+    chapter.scrollIntoView({ behavior: 'auto', block: 'start' });
+    return true;
   });
   host.onCommand('layout.configure', (payload) => {
     if (!isRecord(payload) || typeof payload.enabled !== 'boolean' ||

@@ -52,6 +52,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.
 - Recognize image Accept headers regardless of letter case when applying existing plugin image request settings.
 - Display and enter reader typography and margin values in their actual units instead of scaled integers.
+- Reveal loaded chapters in the vertical viewport when using scrolling mode, while retaining paged and vertical-reading navigation.
 - Read and export chapters and images from single-file local novels without changing saved paths or confusing filenames with surrounding whitespace, and keep explicit EPUB chapter links from being replaced by unrelated table-of-contents entries.
 - Preserve SVG fragment targets and picture, body and document anchors when reading or exporting EPUB chapters; avoid premature chapter completion or next-chapter loading, hidden reader controls, and removed chapter images when preserved IDs overlap reader UI IDs.
 - Close local text and image file streams after reading them.
