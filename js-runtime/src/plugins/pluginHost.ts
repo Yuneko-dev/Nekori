@@ -13,7 +13,7 @@ import { defaultCover } from './helpers/constants';
 import CookieManager from './helpers/cookie';
 import { fetchApi, fetchProto, fetchText } from './helpers/fetch';
 import { isUrlAbsolute } from './helpers/isAbsoluteUrl';
-import { getUserAgent } from './helpers/nativeHost';
+import { getUserAgent, nativeFetchViaWebview } from './helpers/nativeHost';
 import {
   bytesToUtf8,
   cbc,
@@ -37,6 +37,7 @@ import {
   removePluginStorageContext,
   storageModule,
 } from './helpers/storage';
+import { webviewModuleFor } from './helpers/webviewFetch';
 import {
   NodeHtmlMarkdown,
   PostProcessResult,
@@ -163,6 +164,13 @@ function makeRequire(runtimeKey: string): (name: string) => unknown {
   return (name: string) => {
     if (name === '@libs/storage') {
       return storageModule(runtimeKey);
+    }
+    if (name === '@nekori/webview') {
+      return webviewModuleFor(
+        nekoriPackages[name] as Record<string, unknown>,
+        () => plugins.get(runtimeKey)?.site,
+        nativeFetchViaWebview,
+      );
     }
     const module = nekoriPackages[name] ?? packages[name];
     if (module === undefined) {

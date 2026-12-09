@@ -8,6 +8,14 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.turbomodule.core.interfaces.TurboModule
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.security.SecureRandom
 
 /**
@@ -24,6 +32,8 @@ internal class NativeHostApiModule(
 ) : ReactContextBaseJavaModule(reactContext), TurboModule {
 
     private val pluginStorage = PluginStorage(reactContext)
+    private val webViewFetcher = HiddenWebViewFetcher.get(reactContext, userAgentProvider)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     init {
         JsCallDispatcher.attach(this)
@@ -86,7 +96,49 @@ internal class NativeHostApiModule(
             .onFailure { promise.reject("PLUGIN_STORAGE_WRITE", it.message, it) }
     }
 
+    /**
+     * Loads [url] in the shared hidden WebView; see [HiddenWebViewFetcher]. The JavaScript side
+     * has already checked the URL against the plugin's site. Resolves with
+     * `{"ok", "url", "title", "html"}` as JSON.
+     */
+    @ReactMethod
+    @DoNotStrip
+    fun fetchViaWebview(
+        url: String,
+        waitForSelector: String,
+        timeoutMs: Double,
+        settleMs: Double,
+        userAgent: String,
+        promise: Promise,
+    ) {
+        scope.launch {
+            try {
+                val result = webViewFetcher.fetch(
+                    url = url,
+                    waitForSelector = waitForSelector.ifBlank { null },
+                    timeoutMs = WebViewFetchPolicy.timeoutMs(timeoutMs),
+                    settleMs = WebViewFetchPolicy.settleMs(settleMs),
+                    userAgent = userAgent.ifBlank { null },
+                )
+                promise.resolve(
+                    buildJsonObject {
+                        put("ok", JsonPrimitive(result.ok))
+                        put("url", JsonPrimitive(result.url))
+                        put("title", JsonPrimitive(result.title))
+                        put("html", JsonPrimitive(result.html))
+                    }.toString(),
+                )
+            } catch (e: CancellationException) {
+                promise.reject("WEBVIEW_FETCH_CANCELLED", "fetchViaWebview was cancelled", e)
+                throw e
+            } catch (e: Throwable) {
+                promise.reject("WEBVIEW_FETCH", e.message ?: e.toString(), e)
+            }
+        }
+    }
+
     override fun invalidate() {
+        scope.cancel()
         JsCallDispatcher.detach(this)
         super.invalidate()
     }
