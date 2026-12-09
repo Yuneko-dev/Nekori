@@ -1154,6 +1154,8 @@
     <string name="settings_reader_tts_pitch_title">TTS pitch</string>
     <string name="settings_reader_tts_auto_next_title">TTS auto-next chapter</string>
     <string name="settings_reader_tts_auto_next_summary">Automatically continue to next chapter when TTS finishes</string>
+    <string name="pref_novel_tts_pause_for_other_audio">Pause for other audio and unplugged headphones</string>
+    <string name="pref_novel_tts_pause_for_other_audio_summary">Speech pauses for calls, alarms and audio from other apps, and comes back after short interruptions. It also pauses when headphones are unplugged.</string>
 
     <!-- Settings: tracking -->
     <string name="settings_tracking_min_chapters_title">Minimum chapters before tracking</string>

@@ -100,6 +100,7 @@ import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.service.TtsAudioFocus
 import eu.kanade.tachiyomi.ui.reader.service.TtsPlaybackService
 import eu.kanade.tachiyomi.ui.reader.setting.NovelBackgroundSettings
 import eu.kanade.tachiyomi.ui.reader.setting.NovelPagePosition
@@ -231,6 +232,14 @@ class ReaderActivity : BaseActivity() {
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
     private var activeActionMode: ActionMode? = null
+
+    private val ttsAudioFocus by lazy {
+        TtsAudioFocus(
+            context = this,
+            pause = ::pauseTtsFromNotification,
+            resume = ::resumeTtsFromNotification,
+        )
+    }
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -856,6 +865,7 @@ class ReaderActivity : BaseActivity() {
         debuggerTarget = null
         binding.devtoolsOverlay.disposeComposition()
         stopBackgroundTtsIfRunning()
+        ttsAudioFocus.release()
         ttsNotificationSyncJob?.cancel()
         unregisterReceiver(ttsNotificationControlReceiver)
         super.onDestroy()
@@ -1451,8 +1461,14 @@ class ReaderActivity : BaseActivity() {
     }
 
     internal fun onNovelTtsStateChanged() {
-        if (currentNovelTtsState()?.active == true) startBackgroundTtsIfEnabled()
+        val ttsState = currentNovelTtsState()
+        if (ttsState?.active == true) startBackgroundTtsIfEnabled()
         syncBackgroundTtsState()
+        if (readerPreferences.novelTtsPauseForOtherAudio.get()) {
+            ttsAudioFocus.onTtsState(active = ttsState?.active == true, paused = ttsState?.paused == true)
+        } else {
+            ttsAudioFocus.release()
+        }
     }
 
     private fun stopBackgroundTtsIfRunning() {
