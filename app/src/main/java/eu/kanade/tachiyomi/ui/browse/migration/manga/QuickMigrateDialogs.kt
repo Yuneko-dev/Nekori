@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -36,13 +35,11 @@ import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun QuickMigrateSourcePickerDialog(
-    defaultIsNovel: Boolean,
-    getSources: (Boolean) -> List<CatalogueSource>,
+    getSources: () -> List<CatalogueSource>,
     onSourceSelected: (Long) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    var showNovel by remember { mutableStateOf(defaultIsNovel) }
-    val sources = remember(showNovel) { getSources(showNovel) }
+    val sources = remember { getSources() }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -54,20 +51,6 @@ fun QuickMigrateSourcePickerDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(bottom = 16.dp),
                 )
-
-                Row(modifier = Modifier.padding(bottom = 8.dp)) {
-                    FilterChip(
-                        selected = !showNovel,
-                        onClick = { showNovel = false },
-                        label = { Text(stringResource(TDMR.strings.label_manga)) },
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    FilterChip(
-                        selected = showNovel,
-                        onClick = { showNovel = true },
-                        label = { Text(stringResource(TDMR.strings.pref_category_novel)) },
-                    )
-                }
 
                 if (sources.isEmpty()) {
                     Text(
