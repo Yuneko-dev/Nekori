@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.manga.search
 import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,18 +22,22 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,6 +54,7 @@ import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
 import uy.kohesive.injekt.Injekt
@@ -93,6 +99,10 @@ class ChapterSearchScreen(
                 )
             },
         )
+
+        LaunchedEffect(viewModel) {
+            viewModel.events.collectLatest { context.toast(it) }
+        }
     }
 
     class Model(
@@ -108,9 +118,16 @@ class ChapterSearchScreen(
         ),
     ) : StateViewModel<State>(State()) {
 
+        private val searchGeneration = AtomicLong()
+        private val _events = Channel<Long>(Channel.CONFLATED)
+
+        // Do not deliver a queued failure after a newer query has replaced its search.
+        val events = _events.receiveAsFlow().mapNotNull { generation ->
+            MR.strings.internal_error.takeIf { searchGeneration.get() == generation }
+        }
+
         private var searchJob: Job? = null
         private var rangeJob: Job? = null
-        private val searchGeneration = AtomicLong()
         private var source: Source? = null
         private val chapterIds = chapterIds.toSet()
 
@@ -248,12 +265,6 @@ class ChapterSearchScreen(
             val ignoreCase = !current.options.caseSensitive
             searchJob = viewModelScope.launchIO {
                 val context = currentCoroutineContext()
-                val readsLocally = source.isLocal() || manga.isLocalNovel()
-                val chapterFiles = if (readsLocally) {
-                    emptyMap()
-                } else {
-                    contentReader.findChapterFiles(manga, chapters, source)
-                }
                 val found = ConcurrentSkipListMap<Int, ChapterSearchResult>()
                 val searched = AtomicInteger()
                 val failed = AtomicInteger()
@@ -275,53 +286,66 @@ class ChapterSearchScreen(
                 }
 
                 val permits = Semaphore(SEARCH_PARALLELISM)
-                coroutineScope {
-                    chapters.mapIndexed { index, chapter ->
-                        async {
-                            permits.withPermit {
-                                context.ensureActive()
-                                val matches = try {
-                                    val content = if (readsLocally) {
-                                        source.fetchPageText(Page(0, chapter.url))
-                                    } else {
-                                        chapterFiles[chapter.id]?.let(contentReader::readDownloadedContent)
-                                    }
-                                    content?.let {
-                                        val text = ChapterTextSearch.toPlainText(it)
-                                        if (isLiteral) {
-                                            ChapterTextSearch.findLiteralMatches(
-                                                text = text,
-                                                query = query,
-                                                ignoreCase = ignoreCase,
-                                                isActive = { context.isActive },
-                                            )
-                                        } else {
-                                            ChapterTextSearch.findMatches(
-                                                text = text,
-                                                regex = regex,
-                                                isActive = { context.isActive },
-                                            )
+                // Close only after every worker has returned, including cancellation cleanup.
+                try {
+                    contentReader.openChapterTextReader(manga, chapters, source).use { reader ->
+                        coroutineScope {
+                            chapters.mapIndexed { index, chapter ->
+                                async {
+                                    permits.withPermit {
+                                        context.ensureActive()
+                                        val matches = try {
+                                            reader.read(chapter)?.let { content ->
+                                                val text = ChapterTextSearch.toPlainText(content)
+                                                if (isLiteral) {
+                                                    ChapterTextSearch.findLiteralMatches(
+                                                        text = text,
+                                                        query = query,
+                                                        ignoreCase = ignoreCase,
+                                                        isActive = { context.isActive },
+                                                    )
+                                                } else {
+                                                    ChapterTextSearch.findMatches(
+                                                        text = text,
+                                                        regex = regex,
+                                                        isActive = { context.isActive },
+                                                    )
+                                                }
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            logcat(LogPriority.ERROR, e) {
+                                                "Chapter search failed to read ${chapter.name}"
+                                            }
+                                            null
                                         }
+                                        if (matches == null) {
+                                            failed.incrementAndGet()
+                                        } else if (matches.count > 0) {
+                                            matchedTotal.addAndGet(matches.count)
+                                            found[index] = ChapterSearchResult(chapter, matches.snippets)
+                                        }
+                                        val done = searched.incrementAndGet()
+                                        val changed = matches == null || matches.count > 0
+                                        val due = System.currentTimeMillis() - lastPublish.get() >= PUBLISH_INTERVAL_MS
+                                        if ((changed && due) || done % PROGRESS_STEP == 0) publish(finished = false)
                                     }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    logcat(LogPriority.ERROR, e) { "Chapter search failed to read ${chapter.name}" }
-                                    null
                                 }
-                                if (matches == null) {
-                                    failed.incrementAndGet()
-                                } else if (matches.count > 0) {
-                                    matchedTotal.addAndGet(matches.count)
-                                    found[index] = ChapterSearchResult(chapter, matches.snippets)
-                                }
-                                val done = searched.incrementAndGet()
-                                val changed = matches == null || matches.count > 0
-                                val due = System.currentTimeMillis() - lastPublish.get() >= PUBLISH_INTERVAL_MS
-                                if ((changed && due) || done % PROGRESS_STEP == 0) publish(finished = false)
-                            }
+                            }.awaitAll()
                         }
-                    }.awaitAll()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Chapter search scan failed" }
+                    withUIContext {
+                        if (searchGeneration.get() == generation) {
+                            publish(finished = true)
+                            _events.send(generation)
+                        }
+                    }
+                    return@launchIO
                 }
                 publish(finished = true)
             }

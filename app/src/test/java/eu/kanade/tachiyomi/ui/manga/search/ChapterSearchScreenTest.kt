@@ -1,14 +1,23 @@
 package eu.kanade.tachiyomi.ui.manga.search
 
 import androidx.lifecycle.viewModelScope
+import eu.kanade.tachiyomi.data.download.ChapterContentReader
+import eu.kanade.tachiyomi.data.download.ChapterContentReader.ChapterTextReader
+import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.Source
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -16,7 +25,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,12 +42,20 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.i18n.MR
+import java.io.IOException
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 
 class ChapterSearchScreenTest {
     private val getManga = mockk<GetManga>()
     private val getChapters = mockk<GetChaptersByMangaId>()
     private val sources = mockk<SourceManager>()
     private val source = mockk<Source>()
+    private val downloads = mockk<DownloadManager>()
+    private val contentReader = mockk<ChapterContentReader>()
+    private val reader = mockk<ChapterTextReader>()
     private val mainDispatcher = UnconfinedTestDispatcher()
     private var model: ChapterSearchScreen.Model? = null
 
@@ -45,6 +64,8 @@ class ChapterSearchScreenTest {
         Dispatchers.setMain(mainDispatcher)
         every { source.id } returns 1L
         every { sources.get(1L) } returns source
+        every { contentReader.openChapterTextReader(any(), any(), source) } returns reader
+        every { reader.close() } just Runs
         coEvery { getManga.await(10L) } returns Manga.create().copy(id = 10L, source = 1L)
         coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns listOf(
             Chapter.create().copy(id = 20L, mangaId = 10L),
@@ -62,21 +83,26 @@ class ChapterSearchScreenTest {
         }
     }
 
-    private fun createModel() = ChapterSearchScreen.Model(
+    private fun createModel(chapterIds: List<Long> = listOf(20L)) = ChapterSearchScreen.Model(
         mangaId = 10L,
-        chapterIds = listOf(20L),
+        chapterIds = chapterIds,
         getManga = getManga,
         getChaptersByMangaId = getChapters,
         sourceManager = sources,
-        downloadManager = mockk(),
-        contentReader = mockk(),
+        downloadManager = downloads,
+        contentReader = contentReader,
     ).also { model = it }
 
     @Test
     fun `clearing the toolbar cancels the active read and resets results`() = runBlocking {
         val reading = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
-        coEvery { source.fetchPageText(any()) } coAnswers {
+        val closed = CompletableDeferred<Unit>()
+        every { reader.close() } answers {
+            closed.complete(Unit)
+            Unit
+        }
+        coEvery { reader.read(any()) } coAnswers {
             reading.complete(Unit)
             try {
                 awaitCancellation()
@@ -91,9 +117,11 @@ class ChapterSearchScreenTest {
         withTimeout(5_000) { reading.await() }
         model.updateQuery("")
         withTimeout(5_000) { cancelled.await() }
+        withTimeout(5_000) { closed.await() }
         assertFalse(model.state.value.isSearching)
         assertNull(model.state.value.submittedQuery)
         assertTrue(model.state.value.results.isEmpty())
+        verify(exactly = 1) { reader.close() }
     }
 
     @Test
@@ -109,14 +137,15 @@ class ChapterSearchScreenTest {
         withTimeout(5_000) { model.state.first { it.chapters != null } }
         assertFalse(model.state.value.pendingSearch)
         assertFalse(model.state.value.isSearching)
-        coVerify(exactly = 0) { source.fetchPageText(any()) }
+        coVerify(exactly = 0) { reader.read(any()) }
+        verify(exactly = 0) { contentReader.openChapterTextReader(any(), any(), any()) }
     }
 
     @Test
     fun `initialization replays the submitted query rather than later field edits`() = runBlocking {
         val manga = CompletableDeferred<Manga>()
         coEvery { getManga.await(10L) } coAnswers { manga.await() }
-        coEvery { source.fetchPageText(any()) } returns "submitted needle"
+        coEvery { reader.read(any()) } returns "submitted needle"
 
         val model = createModel()
         model.updateQuery("needle")
@@ -131,7 +160,8 @@ class ChapterSearchScreenTest {
             model.state.first { !it.pendingSearch && !it.isSearching && it.submittedQuery == "needle" }
         }
         assertTrue(model.state.value.results.isNotEmpty())
-        coVerify(exactly = 1) { source.fetchPageText(any()) }
+        coVerify(exactly = 1) { reader.read(any()) }
+        verify(exactly = 1) { reader.close() }
     }
 
     private fun toggle(options: ChapterSearchOptions, option: String): ChapterSearchOptions = when (option) {
@@ -150,7 +180,7 @@ class ChapterSearchScreenTest {
             entered.complete(Unit)
             manga.await()
         }
-        coEvery { source.fetchPageText(any()) } returns "second second"
+        coEvery { reader.read(any()) } returns "second second"
         val model = createModel()
         withTimeout(5_000) { entered.await() }
         model.updateQuery("first")
@@ -167,13 +197,13 @@ class ChapterSearchScreenTest {
         }
         assertEquals("second", model.state.value.submittedQuery)
         assertEquals(2, model.state.value.totalMatches)
-        coVerify(exactly = 1) { source.fetchPageText(any()) }
+        coVerify(exactly = 1) { reader.read(any()) }
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["case", "regex", "word"])
     fun `option click searches toolbar edits after an earlier search completed`(option: String) = runBlocking {
-        coEvery { source.fetchPageText(any()) } returns "second second"
+        coEvery { reader.read(any()) } returns "second second"
         val model = createModel()
         withTimeout(5_000) { model.state.first { it.chapters != null } }
         model.updateQuery("first")
@@ -187,7 +217,7 @@ class ChapterSearchScreenTest {
             model.state.first { it.submittedQuery == "second" && !it.isSearching && it.searchedCount == 1 }
         }
         assertEquals(2, model.state.value.totalMatches)
-        coVerify(exactly = 2) { source.fetchPageText(any()) }
+        coVerify(exactly = 2) { reader.read(any()) }
     }
 
     @Test
@@ -200,12 +230,13 @@ class ChapterSearchScreenTest {
         assertNull(model.state.value.submittedQuery)
         assertFalse(model.state.value.pendingSearch)
         assertFalse(model.state.value.isSearching)
-        coVerify(exactly = 0) { source.fetchPageText(any()) }
+        coVerify(exactly = 0) { reader.read(any()) }
+        verify(exactly = 0) { contentReader.openChapterTextReader(any(), any(), any()) }
     }
 
     @Test
     fun `option click submits corrected text after an invalid first regex`() = runBlocking {
-        coEvery { source.fetchPageText(any()) } returns "second"
+        coEvery { reader.read(any()) } returns "second"
         val model = createModel()
         withTimeout(5_000) { model.state.first { it.chapters != null } }
         model.updateOptions(model.state.value.options.copy(isRegex = true))
@@ -221,12 +252,12 @@ class ChapterSearchScreenTest {
         }
         assertNull(model.state.value.regexError)
         assertEquals(1, model.state.value.totalMatches)
-        coVerify(exactly = 1) { source.fetchPageText(any()) }
+        coVerify(exactly = 1) { reader.read(any()) }
     }
 
     @Test
     fun `range replays the submitted query but a later option click submits current text`() = runBlocking {
-        coEvery { source.fetchPageText(any()) } returns "first second second"
+        coEvery { reader.read(any()) } returns "first second second"
         val model = createModel()
         withTimeout(5_000) { model.state.first { it.chapters != null } }
         model.updateQuery("first")
@@ -241,7 +272,7 @@ class ChapterSearchScreenTest {
         assertEquals("first", model.state.value.submittedQuery)
         assertEquals("second", model.state.value.query)
         assertEquals(1, model.state.value.totalMatches)
-        coVerify(exactly = 2) { source.fetchPageText(any()) }
+        coVerify(exactly = 2) { reader.read(any()) }
 
         // The option action also cancels a queued range replay, so it cannot restore "first" later.
         model.updateRange("", "")
@@ -252,7 +283,7 @@ class ChapterSearchScreenTest {
             model.state.first { it.submittedQuery == "second" && !it.isSearching && it.searchedCount == 1 }
         }
         assertEquals(2, model.state.value.totalMatches)
-        coVerify(exactly = 3) { source.fetchPageText(any()) }
+        coVerify(exactly = 3) { reader.read(any()) }
     }
 
     @Test
@@ -262,18 +293,10 @@ class ChapterSearchScreenTest {
             Chapter.create().copy(id = 22L, mangaId = 10L, chapterNumber = 2.5, sourceOrder = 2, url = "/c2"),
             Chapter.create().copy(id = 23L, mangaId = 10L, chapterNumber = 4.0, sourceOrder = 1, url = "/c3"),
         )
-        coEvery { source.fetchPageText(any()) } answers {
-            "match in ${firstArg<eu.kanade.tachiyomi.source.model.Page>().url}"
+        coEvery { reader.read(any()) } answers {
+            "match in ${firstArg<Chapter>().url}"
         }
-        val rangedModel = ChapterSearchScreen.Model(
-            mangaId = 10L,
-            chapterIds = listOf(21L, 22L, 23L),
-            getManga = getManga,
-            getChaptersByMangaId = getChapters,
-            sourceManager = sources,
-            downloadManager = mockk(),
-            contentReader = mockk(),
-        ).also { model = it }
+        val rangedModel = createModel(listOf(21L, 22L, 23L))
 
         withTimeout(5_000) { rangedModel.state.first { it.chapters != null } }
         rangedModel.updateRange("1,5", "3")
@@ -287,10 +310,243 @@ class ChapterSearchScreenTest {
             },
         )
         org.junit.jupiter.api.Assertions.assertEquals(1, rangedModel.state.value.searchTotal)
+        coVerify(exactly = 1) { reader.read(match { it.id == 22L }) }
+        coVerify(exactly = 0) { reader.read(match { it.id != 22L }) }
+        verify(exactly = 1) { reader.close() }
 
         rangedModel.updateRange("abc", "3")
         rangedModel.search()
         assertFalse(rangedModel.state.value.isSearching)
         assertTrue(rangedModel.state.value.results.isEmpty())
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `scan reader receives only caller IDs that are eligible and in range`(local: Boolean) = runBlocking {
+        val sourceId = if (local) 1L else 30L
+        val manga = Manga.create().copy(id = 10L, source = sourceId, title = "Novel")
+        val chapters = listOf(
+            chapter(21, number = 1.0),
+            chapter(22, number = 2.0),
+            chapter(23, number = 4.0),
+            chapter(24, number = 2.0),
+        )
+        every { source.id } returns sourceId
+        every { sources.get(sourceId) } returns source
+        coEvery { getManga.await(10L) } returns manga
+        coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns chapters
+        if (!local) {
+            coEvery { downloads.awaitDownloadCacheReady() } returns true
+            every { downloads.isChapterDownloaded(any(), any(), any(), any(), sourceId) } answers {
+                thirdArg<String>() != "/chapter/22#raw"
+            }
+        }
+        val readIds = Collections.synchronizedList(mutableListOf<Long>())
+        coEvery { reader.read(any()) } coAnswers {
+            readIds += firstArg<Chapter>().id
+            "<p>needle</p>"
+        }
+        val model = createModel(listOf(21L, 22L, 23L))
+        withTimeout(5_000) { model.state.first { it.chapters != null } }
+
+        model.updateRange("1", "3")
+        model.updateQuery("needle")
+        model.search()
+        withTimeout(5_000) { model.state.first { !it.isSearching && it.searchedCount > 0 } }
+
+        val expectedIds = if (local) listOf(21L, 22L) else listOf(21L)
+        assertEquals(expectedIds.sorted(), readIds.sorted())
+        assertEquals(expectedIds, model.state.value.results.map { it.chapter.id })
+        assertEquals(expectedIds.size, model.state.value.searchTotal)
+        verify(exactly = 1) {
+            contentReader.openChapterTextReader(manga, match { it.map(Chapter::id) == expectedIds }, source)
+        }
+        verify(exactly = 1) { reader.close() }
+        verify(exactly = 0) { contentReader.findChapterFiles(any(), any(), any()) }
+        coVerify(exactly = 0) { source.fetchPageText(any()) }
+    }
+
+    @Test
+    fun `null and failed reads remain unreadable and close the scan reader`() = runBlocking {
+        val chapters = listOf(chapter(21), chapter(22), chapter(23))
+        coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns chapters
+        coEvery { reader.read(any()) } coAnswers {
+            when (firstArg<Chapter>().id) {
+                21L -> "needle"
+                22L -> null
+                else -> throw IOException("Unreadable chapter")
+            }
+        }
+        val model = createModel(chapters.map { it.id })
+        withTimeout(5_000) { model.state.first { it.chapters != null } }
+
+        model.updateQuery("needle")
+        model.search()
+        withTimeout(5_000) { model.state.first { !it.isSearching && it.searchedCount == 3 } }
+
+        assertEquals(2, model.state.value.failedCount)
+        assertEquals(1, model.state.value.totalMatches)
+        assertEquals(listOf(21L), model.state.value.results.map { it.chapter.id })
+        verify(exactly = 1) { reader.close() }
+    }
+
+    @Test
+    fun `cancellation closes only after all workers unwind and the next scan opens a fresh reader`() = runBlocking {
+        val chapters = listOf(chapter(21), chapter(22))
+        coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns chapters
+        val replacement = mockk<ChapterTextReader>()
+        every { replacement.close() } just Runs
+        coEvery { replacement.read(any()) } returns "fresh fresh"
+        every { contentReader.openChapterTextReader(any(), any(), source) } returnsMany listOf(reader, replacement)
+
+        val active = AtomicInteger()
+        val cleaning = AtomicInteger()
+        val bothReading = CompletableDeferred<Unit>()
+        val bothCleaning = CompletableDeferred<Unit>()
+        val releaseCleanup = CompletableDeferred<Unit>()
+        val closed = CompletableDeferred<Unit>()
+        coEvery { reader.read(any()) } coAnswers {
+            if (active.incrementAndGet() == 2) bothReading.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    if (cleaning.incrementAndGet() == 2) bothCleaning.complete(Unit)
+                    releaseCleanup.await()
+                    active.decrementAndGet()
+                }
+            }
+        }
+        every { reader.close() } answers {
+            assertEquals(0, active.get(), "Reader closed before child read cleanup")
+            closed.complete(Unit)
+            Unit
+        }
+        val model = createModel(chapters.map { it.id })
+        withTimeout(5_000) { model.state.first { it.chapters != null } }
+        try {
+            model.updateQuery("old")
+            model.search()
+            withTimeout(5_000) { bothReading.await() }
+
+            model.updateQuery("")
+            withTimeout(5_000) { bothCleaning.await() }
+            verify(exactly = 0) { reader.close() }
+            releaseCleanup.complete(Unit)
+            withTimeout(5_000) { closed.await() }
+
+            model.updateQuery("fresh")
+            model.search()
+            withTimeout(5_000) {
+                model.state.first { !it.isSearching && it.submittedQuery == "fresh" && it.searchedCount == 2 }
+            }
+
+            assertEquals(4, model.state.value.totalMatches)
+            assertEquals(0, model.state.value.failedCount)
+            verify(exactly = 2) { contentReader.openChapterTextReader(any(), chapters, source) }
+            verify(exactly = 1) { reader.close() }
+            verify(exactly = 1) { replacement.close() }
+            coVerify(exactly = 2) { replacement.read(any()) }
+        } finally {
+            releaseCleanup.complete(Unit)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["setup", "close"])
+    fun `session setup and close failures end the search job and report existing error feedback`(phase: String) =
+        runBlocking {
+            val chapters = listOf(
+                chapter(21).copy(url = "Book.epub#one"),
+                chapter(22).copy(url = "Book.epub#two"),
+            )
+            coEvery { getChapters.await(10L, applyScanlatorFilter = true) } returns chapters
+            coEvery { reader.read(any()) } returns "needle"
+            val failure = IOException("$phase failed")
+            if (phase == "setup") {
+                every { contentReader.openChapterTextReader(any(), any(), source) } throws failure
+            } else {
+                every { reader.close() } throws failure
+            }
+            val model = createModel(chapters.map { it.id })
+            withTimeout(5_000) { model.state.first { it.chapters != null } }
+            val feedback = async(start = CoroutineStart.UNDISPATCHED) { model.events.first() }
+            try {
+                model.updateQuery("needle")
+                model.search()
+                val job = searchJob(model)
+                withTimeout(5_000) { job.join() }
+
+                assertFalse(job.isCancelled, "Ordinary session failure escaped the search job")
+                assertFalse(model.state.value.isSearching)
+                assertFalse(model.state.value.pendingSearch)
+                assertEquals(MR.strings.internal_error, withTimeout(5_000) { feedback.await() })
+                assertEquals(if (phase == "close") 2 else 0, model.state.value.searchedCount)
+                assertEquals(if (phase == "close") 2 else 0, model.state.value.totalMatches)
+                assertEquals(0, model.state.value.failedCount, "Session failure is not a failed chapter count")
+                coVerify(exactly = if (phase == "close") 2 else 0) { reader.read(any()) }
+                verify(exactly = if (phase == "close") 1 else 0) { reader.close() }
+            } finally {
+                feedback.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun `search job preserves cancellation with suppressed cleanup failure and emits no error`() = runBlocking {
+        val cancellation = CancellationException("Read cancelled")
+        val cleanupFailure = IOException("Close failed")
+        coEvery { reader.read(any()) } throws cancellation
+        every { reader.close() } throws cleanupFailure
+        val model = createModel()
+        withTimeout(5_000) { model.state.first { it.chapters != null } }
+
+        model.updateQuery("needle")
+        model.search()
+        val job = searchJob(model)
+        val completed = CompletableDeferred<Throwable?>()
+        job.invokeOnCompletion { completed.complete(it) }
+        val cause = withTimeout(5_000) { completed.await() }
+
+        assertTrue(job.isCancelled)
+        assertTrue(cause is CancellationException)
+        assertEquals(cancellation.message, cause?.message)
+        assertTrue(cause!!.suppressed.contains(cleanupFailure))
+        assertNull(withTimeoutOrNull(100) { model.events.first() })
+        verify(exactly = 1) { reader.close() }
+    }
+
+    @Test
+    fun `a queued error from a previous search generation is not shown for a new query`() = runBlocking {
+        every { contentReader.openChapterTextReader(any(), any(), source) } throws IOException("Setup failed")
+        val model = createModel()
+        withTimeout(5_000) { model.state.first { it.chapters != null } }
+        model.updateQuery("old")
+        model.search()
+        withTimeout(5_000) { searchJob(model).join() }
+
+        every { contentReader.openChapterTextReader(any(), any(), source) } returns reader
+        coEvery { reader.read(any()) } returns "fresh"
+        model.updateQuery("fresh")
+        model.search()
+        withTimeout(5_000) { searchJob(model).join() }
+
+        assertEquals("fresh", model.state.value.submittedQuery)
+        assertFalse(model.state.value.isSearching)
+        assertEquals(1, model.state.value.totalMatches)
+        assertNull(withTimeoutOrNull(100) { model.events.first() })
+    }
+
+    private fun searchJob(model: ChapterSearchScreen.Model): Job = ChapterSearchScreen.Model::class.java
+        .getDeclaredField("searchJob")
+        .apply { isAccessible = true }
+        .get(model) as Job
+
+    private fun chapter(id: Long, number: Double = id.toDouble()) = Chapter.create().copy(
+        id = id,
+        mangaId = 10L,
+        chapterNumber = number,
+        sourceOrder = 100 - id,
+        name = "Chapter $id",
+        url = "/chapter/$id#raw",
+    )
 }

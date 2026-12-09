@@ -45,7 +45,6 @@ import eu.kanade.tachiyomi.data.translation.TranslationJob
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
@@ -57,6 +56,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
@@ -1855,9 +1855,7 @@ class MangaViewModel(
     fun showWordCountDialog() {
         val state = successState ?: return
         val manga = state.manga
-        val isLocalEntry = manga.isLocal() || manga.isLocalNovel()
         val chapters = state.readableChapters.map { it.chapter }
-        val totalChapters = state.processedChapters.size
 
         wordCountJob?.cancel()
         updateSuccessState {
@@ -1866,46 +1864,84 @@ class MangaViewModel(
         if (chapters.isEmpty()) return
 
         wordCountJob = viewModelScope.launchIO {
-            val source = sourceManager.getOrStub(manga.source)
-            val contentReader = ChapterContentReader(context, Injekt.get<DownloadProvider>())
-            val chapterFiles = if (isLocalEntry) emptyMap() else contentReader.findChapterFiles(manga, chapters, source)
-            var totalWords = 0L
-            var countedChapters = 0
-            var unreadableChapters = 0
-            chapters.forEachIndexed { index, chapter ->
-                ensureActive()
-                val content = try {
-                    if (isLocalEntry) {
-                        source.fetchPageText(Page(0, chapter.url))
-                    } else {
-                        chapterFiles[chapter.id]?.let(contentReader::readDownloadedContent)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
-                    null
-                }
-                if (content != null) {
-                    totalWords += WordDensity.countWords(content)
-                    countedChapters++
-                } else {
-                    unreadableChapters++
-                }
-                ensureActive()
-                updateWordCountDialog { it.copy(checkedChapters = index + 1) }
-            }
-            val result = WordDensity(
-                totalWords = totalWords,
-                countedChapters = countedChapters,
-                totalChapters = totalChapters,
-                unreadableChapters = unreadableChapters,
+            WordCountScan.run(
+                state = state,
+                context = context,
+                source = { sourceManager.getOrStub(manga.source) },
+                contentReader = { ChapterContentReader(context, Injekt.get<DownloadProvider>()) },
+                updateDialog = ::updateWordCountDialog,
             )
-            updateWordCountDialog { it.copy(result = result) }
         }
     }
 
-    private inline fun updateWordCountDialog(func: (Dialog.WordCount) -> Dialog.WordCount) {
+    /** Sequential word count over the same filtered snapshot used by the dialog. */
+    internal object WordCountScan {
+        suspend fun run(
+            state: State.Success,
+            context: Context,
+            source: () -> Source,
+            contentReader: () -> ChapterContentReader,
+            updateDialog: ((Dialog.WordCount) -> Dialog.WordCount?) -> Unit,
+        ) {
+            try {
+                val result = count(state, source(), contentReader()) { checked ->
+                    updateDialog { it.copy(checkedChapters = checked) }
+                }
+                updateDialog { it.copy(result = result) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Word count scan failed" }
+                withUIContext {
+                    updateDialog { null }
+                    context.toast(MR.strings.internal_error)
+                }
+            }
+        }
+
+        suspend fun count(
+            state: State.Success,
+            source: Source,
+            contentReader: ChapterContentReader,
+            onChapterChecked: (Int) -> Unit,
+        ): WordDensity {
+            val chapters = state.readableChapters.map { it.chapter }
+            val totalChapters = state.processedChapters.size
+            val context = currentCoroutineContext()
+            return contentReader.openChapterTextReader(state.manga, chapters, source).use { reader ->
+                var totalWords = 0L
+                var countedChapters = 0
+                var unreadableChapters = 0
+                chapters.forEachIndexed { index, chapter ->
+                    context.ensureActive()
+                    val content = try {
+                        reader.read(chapter)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
+                        null
+                    }
+                    if (content != null) {
+                        totalWords += WordDensity.countWords(content)
+                        countedChapters++
+                    } else {
+                        unreadableChapters++
+                    }
+                    context.ensureActive()
+                    onChapterChecked(index + 1)
+                }
+                WordDensity(
+                    totalWords = totalWords,
+                    countedChapters = countedChapters,
+                    totalChapters = totalChapters,
+                    unreadableChapters = unreadableChapters,
+                )
+            }
+        }
+    }
+
+    private inline fun updateWordCountDialog(func: (Dialog.WordCount) -> Dialog.WordCount?) {
         updateSuccessState { state ->
             val dialog = state.dialog as? Dialog.WordCount ?: return@updateSuccessState state
             state.copy(dialog = func(dialog))

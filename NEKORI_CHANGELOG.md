@@ -38,6 +38,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep the reader's text-selection toolbar and system bars visible in immersive mode, except during video fullscreen.
 
 ### Improved
+- Reuse a bounded set of local EPUB readers within each chapter search or word count, preserving the selected chapter scope.
 - Reopen novel reader settings on the last used tab within the current app session.
 - Bound synchronous find-and-replace work with shared, finite worker capacity; report skipped rules, defer optional translation when containment skips rules, and disclose affected chapters in original EPUB export notifications.
 - Resume interrupted background translations only from checkpoints matching their source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds. Keep queued work active across handoffs, count only confirmed translation temporary-file deletions, surface cleanup failures, and preserve known translation status when storage reports a read failure.

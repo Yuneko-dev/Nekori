@@ -410,80 +410,37 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     }
 
     // Novel source - fetch page text
-    override suspend fun fetchPageText(page: Page): String = withIOContext {
+    override suspend fun fetchPageText(page: Page): String {
         try {
-            // Check if URL contains a chapter fragment (for multi-chapter EPUBs)
-            // Format: novelDir/file.ext#chapterHref or file.ext#chapterHref
-            val urlParts = page.url.split("#", limit = 2)
-            val filePath = urlParts[0]
-            val chapterFragment = urlParts.getOrNull(1)
-
-            val chapterFile = fileSystem.getChapterFile(filePath)
-                ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
-
-            when {
-                chapterFile.isDirectory -> {
-                    // Read all text/html files in the directory
-                    val textFiles = chapterFile.listFiles()
-                        ?.filter { isTextFile(it) }
-                        ?.sortedBy { it.name }
-                        ?: emptyList()
-
-                    if (textFiles.isEmpty()) {
-                        throw Exception("No text files found in chapter directory")
-                    }
-
-                    textFiles.joinToString("\n\n") { file ->
-                        val text = file.openInputStream().bufferedReader().use { it.readText() }
-                        NovelAssetRewriter.rewrite(text, file.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
-                    }
-                }
-                chapterFile.extension.equals("epub", true) -> {
-                    // Read epub content
-                    chapterFile.epubReader(context).use { epub ->
-                        if (chapterFragment != null) {
-                            // Multi-chapter EPUB: read specific chapter
-                            NovelAssetRewriter.rewriteEpubChapterLinks(
-                                epub.getChapterContent(chapterFragment),
-                                chapterFragment,
-                            )
-                        } else {
-                            // Single chapter EPUB: read all content
-                            epub.getTextContent()
-                        }
-                    }
-                }
-                isArchiveSupported(chapterFile) -> {
-                    // Read text files from archive
-                    chapterFile.archiveReader(context).use { reader ->
-                        val textEntries = reader.useEntries { entries ->
-                            entries.filter { it.isFile && isTextFileName(it.name) }
-                                .sortedBy { it.name }
-                                .toList()
-                        }
-
-                        textEntries.joinToString("\n\n") { entry ->
-                            val text = reader.getInputStream(entry.name)?.bufferedReader()?.readText() ?: ""
-                            val baseDir = entry.name.substringBeforeLast('/', "")
-                            val ext = entry.name.substringAfterLast('.', "")
-                            NovelAssetRewriter.rewrite(text, ext) { NovelAssetRewriter.archiveScheme(baseDir, it) }
-                        }
-                    }
-                }
-                isTextFile(chapterFile) -> {
-                    // Direct text file
-                    val raw = chapterFile.openInputStream().bufferedReader().use { it.readText() }
-                    NovelAssetRewriter.rewrite(raw, chapterFile.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
-                }
-                else -> {
-                    throw Exception("Unsupported chapter format: ${chapterFile.extension}")
-                }
+            return openChapterTextReader(listOf(page.url)).use { reader ->
+                reader.read(page.url)
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error fetching page text for ${page.url}" }
             throw e
         }
     }
+
+    /** Opens a bounded reader for one search/count scan over the supplied raw chapter URLs. */
+    fun openChapterTextReader(chapterUrls: List<String>): LocalChapterTextReader = LocalChapterTextReader(
+        chapterUrls = chapterUrls,
+        resolveFile = fileSystem::getChapterFile,
+        openEpub = {
+            val archive = it.archiveReader(context)
+            try {
+                EpubReader(archive)
+            } catch (error: Throwable) {
+                try {
+                    archive.close()
+                } catch (closeError: Throwable) {
+                    if (error !== closeError) error.addSuppressed(closeError)
+                }
+                throw error
+            }
+        },
+        openArchive = { it.archiveReader(context) },
+        chapterNotFound = { context.stringResource(MR.strings.chapter_not_found) },
+    )
 
     suspend fun getChapterImage(chapter: SChapter, imagePath: String): java.io.InputStream? = withIOContext {
         try {
@@ -520,16 +477,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         }
     }
 
-    private fun isTextFile(file: UniFile): Boolean {
-        val ext = file.extension?.lowercase() ?: return false
-        return ext in TEXT_EXTENSIONS
-    }
-
-    private fun isTextFileName(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return ext in TEXT_EXTENSIONS
-    }
-
     private fun isArchiveSupported(file: UniFile): Boolean {
         return Archive.isSupported(file)
     }
@@ -555,16 +502,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             "epub", // EPUB
             "zip", "cbz", // ZIP archives
             "rar", "cbr", // RAR archives
-        )
-
-        private val TEXT_EXTENSIONS = setOf(
-            "txt",
-            "text",
-            "md",
-            "markdown",
-            "html",
-            "htm",
-            "xhtml",
         )
     }
 

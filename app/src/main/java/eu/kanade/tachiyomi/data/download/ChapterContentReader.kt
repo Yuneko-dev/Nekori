@@ -2,13 +2,17 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import eu.kanade.tachiyomi.source.Source
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
 import mihon.core.archive.rewriteResolvedAssetRefs
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.source.local.LocalNovelSource
+import java.io.Closeable
 
 /**
  * Shared utility for reading text content (HTML / TXT) from downloaded chapters.
@@ -41,6 +45,73 @@ class ChapterContentReader(
     )
 
     // ── Public API ──────────────────────────────────────────────────
+
+    /**
+     * Opens one text scan. Keep `.use` outside the structured worker scope so
+     * every read has completed before cleanup. A missing downloaded ID stays unreadable.
+     */
+    fun openChapterTextReader(manga: Manga, chapters: List<Chapter>, source: Source): ChapterTextReader {
+        if (source is LocalNovelSource) {
+            val local = source.openChapterTextReader(chapters.map { it.url })
+            return ChapterTextReader(readChapter = { local.read(it.url) }, onClose = local::close)
+        }
+        val files = findChapterFiles(manga, chapters, source)
+        return ChapterTextReader(readChapter = { chapter -> files[chapter.id]?.let(::readDownloadedContent) })
+    }
+
+    class ChapterTextReader internal constructor(
+        private val readChapter: suspend (Chapter) -> String?,
+        private val onClose: () -> Unit = {},
+    ) : Closeable {
+
+        private val lock = Any()
+        private var activeReads = 0
+        private var closeRequested = false
+        private var cleanedUp = false
+
+        suspend fun read(chapter: Chapter): String? {
+            synchronized(lock) {
+                check(!closeRequested) { "Chapter text reader is closed" }
+                activeReads++
+            }
+            var failure: Throwable? = null
+            try {
+                return withIOContext { readChapter(chapter) }
+            } catch (error: Throwable) {
+                failure = error
+                throw error
+            } finally {
+                val close = synchronized(lock) {
+                    activeReads--
+                    takeClose()
+                }
+                if (close) closePreserving(failure)
+            }
+        }
+
+        override fun close() {
+            val close = synchronized(lock) {
+                closeRequested = true
+                takeClose()
+            }
+            if (close) closePreserving(null)
+        }
+
+        private fun takeClose(): Boolean {
+            if (!closeRequested || activeReads != 0 || cleanedUp) return false
+            cleanedUp = true
+            return true
+        }
+
+        private fun closePreserving(primary: Throwable?) {
+            try {
+                onClose()
+            } catch (error: Throwable) {
+                if (primary == null) throw error
+                if (primary !== error) primary.addSuppressed(error)
+            }
+        }
+    }
 
     fun findChapterFiles(
         manga: Manga,
