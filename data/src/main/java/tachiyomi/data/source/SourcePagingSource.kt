@@ -56,6 +56,9 @@ abstract class BaseSourcePagingSource(
     // from corrupting the counter after a listing switch).
     private val myGeneration = generation.get()
 
+    /** Optional instance-owned handoff of original listing metadata and its database rows, before publication. */
+    var onPageReceived: ((MangasPage, List<Manga>) -> Unit)? = null
+
     abstract suspend fun requestNextPage(currentPage: Int): MangasPage
 
     override suspend fun load(params: LoadParams<Long>): LoadResult<Long, Manga> {
@@ -89,6 +92,10 @@ abstract class BaseSourcePagingSource(
                 .map { it.toDomainManga(source.id, source.isNovelSource()) }
                 .filter { seenManga.add(it.url) }
                 .let { networkToLocalManga(it) }
+                // A metadata consumer binds rows by identity to this instance, not a repository-reused object.
+                .let { rows -> if (onPageReceived == null) rows else rows.map { it.copy() } }
+
+            onPageReceived?.invoke(mangasPage, manga)
 
             LoadResult.Page(
                 data = manga,

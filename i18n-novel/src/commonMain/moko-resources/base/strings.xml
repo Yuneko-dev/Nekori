@@ -50,11 +50,13 @@
     <string name="local_novel_source_refresh_covers">Refresh covers</string>
     <string name="local_novel_source_delete_title">Delete novels?</string>
     <string name="local_novel_source_delete">Delete novel</string>
-    <string name="local_novel_source_delete_message">This will permanently delete the folder and all files for each selected novel, and remove them from the library. This cannot be undone.</string>
+    <string name="local_novel_source_delete_message">This will permanently delete the folder or file for each selected novel, and remove them from the library. This cannot be undone.</string>
     <string name="local_novel_source_covers_refreshed">Covers refreshed for %d novel(s)</string>
     <string name="local_novel_source_select_category">Select category</string>
     <string name="local_novel_source_open_folder_error">Could not open folder — no file manager found</string>
-    <string name="local_novel_source_delete_failed">Failed to delete %d novel(s) — check permissions</string>
+    <string name="local_novel_source_delete_failed">Could not delete %d novel(s). The files may have changed or permission was denied.</string>
+    <string name="local_novel_source_delete_cleanup_failed">Local content was deleted for %d novel(s), but library cleanup could not finish. Refresh the library and remove any remaining entries.</string>
+    <string name="local_novel_source_delete_selection_stale">The local listing changed. Select the novels again before deleting.</string>
     <!-- History -->
     <string name="pref_clear_cover">Clear cover</string>
     <!-- Downloads activity and service

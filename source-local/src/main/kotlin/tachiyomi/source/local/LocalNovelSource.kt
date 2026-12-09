@@ -85,7 +85,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             0L
         }
 
-        var novelEntries = fileSystem.getFilesInBaseDirectory()
+        val baseEntries = fileSystem.getFilesInBaseDirectory()
+        val entryNameCounts = baseEntries.groupingBy { it.name }.eachCount()
+        var novelEntries = baseEntries
             .filterNot { it.name.orEmpty().startsWith('.') }
             .filter { it.isDirectory || isChapterSupported(it) }
             .distinctBy { it.name.orEmpty() }
@@ -132,21 +134,29 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
         val novels = novelEntries
             .map { novelEntry ->
+                // Freeze name/kind before the asynchronous cover lookup can suspend or observe a replacement.
+                val name = novelEntry.name.orEmpty()
+                val isDirectory = novelEntry.isDirectory
+                val isFile = novelEntry.isFile
+                val entry = LocalNovelEntryRef(name, isDirectory).takeIf {
+                    isDirectory != isFile && entryNameCounts[name] == 1
+                }
                 async {
-                    SManga.create().apply {
-                        title = if (novelEntry.isDirectory) {
-                            novelEntry.name.orEmpty()
+                    val manga = SManga.create().apply {
+                        title = if (isDirectory) {
+                            name
                         } else {
-                            novelEntry.nameWithoutExtension.orEmpty()
+                            name.substringBeforeLast('.', name)
                         }
                         // Keep URL as the exact entry name so both directories and files can resolve.
-                        url = novelEntry.name.orEmpty()
+                        url = name
 
                         // Try to find the cover
                         coverManager.find(url)?.let {
                             thumbnail_url = it.uri.toString()
                         }
                     }
+                    LocalNovelListedManga(entry, manga)
                 }
             }
             .awaitAll()
@@ -528,6 +538,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     fun deleteNovel(mangaUrl: String): Boolean =
         fileSystem.deleteNovel(mangaUrl)
+
+    fun deleteNovelEntry(target: LocalNovelEntryRef): Boolean =
+        fileSystem.deleteNovelEntry(target)
 
     companion object {
         const val ID = 1L // Different from LocalSource ID (0L)

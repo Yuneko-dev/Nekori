@@ -4,6 +4,7 @@ import com.hippo.unifile.UniFile
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.NullAndEmptySource
 import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.source.local.LocalNovelEntryRef
 
 class LocalNovelSourceFileSystemTest {
 
@@ -65,21 +67,33 @@ class LocalNovelSourceFileSystemTest {
 
     @Test
     fun `delete novel accepts a single file entry`() {
-        val novel = mockk<UniFile> {
-            every { isDirectory } returns false
-            every { delete() } returns true
-        }
-        val base = mockk<UniFile> {
-            every { findFile("book.epub") } returns novel
-        }
-        val fileSystem = LocalNovelSourceFileSystem(
-            mockk<StorageManager> {
-                every { getLocalNovelSourceDirectory() } returns base
-            },
-        )
+        val novel = file("book.epub")
+        every { novel.delete() } returns true
+        val fileSystem = fileSystem(mapOf("book.epub" to novel))
 
         assertTrue(fileSystem.deleteNovel("book.epub"))
         verify(exactly = 1) { novel.delete() }
+    }
+
+    @Test
+    fun `legacy deletion API never uses the reading stem fallback`() {
+        val novel = file("Book.epub")
+        val fileSystem = fileSystem(mapOf("Book.epub" to novel))
+
+        assertSame(novel, fileSystem.getNovelEntry("Book"))
+        assertFalse(fileSystem.deleteNovel("Book"))
+        verify(exactly = 0) { novel.delete() }
+    }
+
+    @Test
+    fun `exact delete refuses a changed kind without touching a same-stem file`() {
+        val replacement = file("Book")
+        val sameStem = file("Book.epub")
+        val fileSystem = fileSystem(mapOf("Book" to replacement, "Book.epub" to sameStem))
+
+        assertFalse(fileSystem.deleteNovelEntry(LocalNovelEntryRef("Book", isDirectory = true)))
+        verify(exactly = 0) { replacement.delete() }
+        verify(exactly = 0) { sameStem.delete() }
     }
 
     private fun file(filename: String?): UniFile = mockk {

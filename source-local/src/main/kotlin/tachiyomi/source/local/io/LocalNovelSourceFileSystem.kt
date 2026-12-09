@@ -3,6 +3,9 @@ package tachiyomi.source.local.io
 import com.hippo.unifile.UniFile
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.source.local.LocalNovelEntryRef
+import tachiyomi.source.local.findLocalNovelEntryToDelete
+import tachiyomi.source.local.isLocalNovelChildName
 
 class LocalNovelSourceFileSystem(
     private val storageManager: StorageManager,
@@ -44,7 +47,15 @@ class LocalNovelSourceFileSystem(
         }
     }
 
-    fun deleteNovel(name: String): Boolean = getNovelEntry(name)?.delete() == true
+    fun deleteNovel(name: String): Boolean {
+        if (!isLocalNovelChildName(name)) return false
+        val entries = getFilesInBaseDirectory()
+        val entry = entries.singleOrNull { it.name == name } ?: return false
+        return findLocalNovelEntryToDelete(LocalNovelEntryRef(name, entry.isDirectory), entries)?.delete() == true
+    }
+
+    fun deleteNovelEntry(target: LocalNovelEntryRef): Boolean =
+        findLocalNovelEntryToDelete(target, getFilesInBaseDirectory())?.delete() == true
 
     fun getFilesInNovelDirectory(name: String): List<UniFile> {
         return getNovelDirectory(name)?.listFiles().orEmpty().toList()

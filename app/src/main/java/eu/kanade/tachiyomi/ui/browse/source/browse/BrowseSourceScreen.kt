@@ -521,9 +521,16 @@ data class BrowseSourceScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = {
-                                        viewModel.setDialog(
-                                            BrowseSourceViewModel.Dialog.ConfirmDeleteLocalNovels(state.selection),
-                                        )
+                                        if (!viewModel.showDeleteLocalNovelsDialog()) {
+                                            scope.launchIO {
+                                                snackbarHostState.showSnackbar(
+                                                    context.stringResource(
+                                                        TDMR.strings.local_novel_source_delete_selection_stale,
+                                                    ),
+                                                    duration = SnackbarDuration.Long,
+                                                )
+                                            }
+                                        }
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -684,14 +691,29 @@ data class BrowseSourceScreen(
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                viewModel.deleteLocalNovels(dialog.mangas) { _, failed ->
-                                    if (failed > 0) {
+                                viewModel.deleteLocalNovels(dialog.selection) { result ->
+                                    if (result.failed > 0 || result.cleanupFailed > 0) {
                                         scope.launchIO {
+                                            val messages = buildList {
+                                                if (result.failed > 0) {
+                                                    add(
+                                                        context.stringResource(
+                                                            TDMR.strings.local_novel_source_delete_failed,
+                                                            result.failed,
+                                                        ),
+                                                    )
+                                                }
+                                                if (result.cleanupFailed > 0) {
+                                                    add(
+                                                        context.stringResource(
+                                                            TDMR.strings.local_novel_source_delete_cleanup_failed,
+                                                            result.cleanupFailed,
+                                                        ),
+                                                    )
+                                                }
+                                            }
                                             snackbarHostState.showSnackbar(
-                                                context.stringResource(
-                                                    TDMR.strings.local_novel_source_delete_failed,
-                                                    failed,
-                                                ),
+                                                messages.joinToString("\n"),
                                                 duration = SnackbarDuration.Long,
                                             )
                                         }

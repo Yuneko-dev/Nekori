@@ -46,11 +46,13 @@
     <string name="local_novel_source_refresh_covers">Làm mới bìa</string>
     <string name="local_novel_source_delete_title">Xóa tiểu thuyết?</string>
     <string name="local_novel_source_delete">Xóa tiểu thuyết</string>
-    <string name="local_novel_source_delete_message">Thao tác này sẽ xóa vĩnh viễn thư mục và mọi tệp của từng tiểu thuyết đã chọn, đồng thời xóa chúng khỏi thư viện. Không thể hoàn tác.</string>
+    <string name="local_novel_source_delete_message">Thao tác này sẽ xóa vĩnh viễn thư mục hoặc tệp của từng tiểu thuyết đã chọn, đồng thời xóa chúng khỏi thư viện. Không thể hoàn tác.</string>
     <string name="local_novel_source_covers_refreshed">Đã làm mới bìa cho %d tiểu thuyết</string>
     <string name="local_novel_source_select_category">Chọn danh mục</string>
     <string name="local_novel_source_open_folder_error">Không thể mở thư mục — không tìm thấy trình quản lý tệp</string>
-    <string name="local_novel_source_delete_failed">Không thể xóa %d tiểu thuyết — hãy kiểm tra quyền</string>
+    <string name="local_novel_source_delete_failed">Không thể xóa %d tiểu thuyết. Tệp có thể đã thay đổi hoặc quyền truy cập bị từ chối.</string>
+    <string name="local_novel_source_delete_cleanup_failed">Đã xóa nội dung cục bộ của %d tiểu thuyết nhưng chưa thể dọn dẹp xong thư viện. Hãy làm mới thư viện và xóa các mục còn sót.</string>
+    <string name="local_novel_source_delete_selection_stale">Danh sách cục bộ đã thay đổi. Hãy chọn lại tiểu thuyết trước khi xóa.</string>
     <!-- History -->
     <string name="pref_clear_cover">Xóa bìa</string>
     <!-- Downloads activity and service

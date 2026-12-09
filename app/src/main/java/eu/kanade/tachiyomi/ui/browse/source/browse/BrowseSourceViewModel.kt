@@ -32,6 +32,7 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.FilterSuggestion
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,7 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
 import tachiyomi.domain.source.interactor.GetRemoteManga
+import tachiyomi.domain.source.repository.SourcePagingSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationPurpose
 import tachiyomi.domain.translation.model.TranslationRequest
@@ -132,8 +134,13 @@ class BrowseSourceViewModel(
     private val _targetEndPage = MutableStateFlow<Int?>(null)
     val targetEndPage: StateFlow<Int?> = _targetEndPage.asStateFlow()
 
-    // Forces the browse pager to recreate after file-system updates like delete/refresh.
+    // Forces pager recreation after file-system updates or repeated local browse submissions.
     private val refreshGeneration = MutableStateFlow(0L)
+
+    private val localBrowseLock = Any()
+    private var localPagerToken: Any? = null
+    private var localPagingToken: Any? = null
+    private var localBrowseSnapshot: LocalNovelBrowseSnapshot? = null
 
     /**
      * Jump to a specific page. This recreates the pager starting from that page.
@@ -141,7 +148,9 @@ class BrowseSourceViewModel(
      */
     fun jumpToPage(page: Int) {
         if (page > 0) {
+            invalidateLocalBrowseSelection()
             _initialPage.value = page.toLong()
+            refreshLocalBrowsePager()
         }
     }
 
@@ -282,22 +291,90 @@ class BrowseSourceViewModel(
         }
         // Set both generation and displayed current page to this pager's start page.
         tachiyomi.data.source.BaseSourcePagingSource.setInitialPage(startPage.toInt())
+        val localPager = beginLocalNovelPager()
         Pager(
             PagingConfig(pageSize = 25),
             initialKey = startPage,
         ) {
-            getRemoteManga(sourceId, query ?: "", filters)
+            prepareLocalNovelPagingSource(getRemoteManga(sourceId, query ?: "", filters), localPager)
         }.flow.map { pagingData ->
             pagingData.map { manga ->
-                getManga.subscribe(manga.url, manga.source)
-                    .map { it ?: manga }
-                    .stateIn(viewModelScope)
+                observeManga(manga)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }
             .cachedIn(viewModelScope)
     }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyFlow())
+
+    internal fun beginLocalNovelPager(): Any? {
+        if (source !is LocalNovelSource) return null
+        return synchronized(localBrowseLock) {
+            invalidateLocalBrowseSelection()
+            Any().also { localPagerToken = it }
+        }
+    }
+
+    internal fun prepareLocalNovelPagingSource(
+        pagingSource: SourcePagingSource,
+        pager: Any?,
+    ): SourcePagingSource {
+        if (source !is LocalNovelSource) return pagingSource
+        val token = synchronized(localBrowseLock) {
+            if (pager == null || localPagerToken !== pager) return pagingSource
+            invalidateLocalBrowseSelection(invalidatePager = false)
+            Any().also { localPagingToken = it }
+        }
+        pagingSource.registerInvalidatedCallback {
+            synchronized(localBrowseLock) {
+                if (localPagingToken === token) invalidateLocalBrowseSelection(invalidatePager = false)
+            }
+        }
+        (pagingSource as? tachiyomi.data.source.BaseSourcePagingSource)?.onPageReceived = { page, mangas ->
+            synchronized(localBrowseLock) {
+                if (localPagingToken === token && !pagingSource.invalid) {
+                    localBrowseSnapshot?.invalidate()
+                    localBrowseSnapshot = LocalNovelBrowseSnapshot(page, mangas)
+                    clearLocalBrowseSelection()
+                }
+            }
+        }
+        return pagingSource
+    }
+
+    internal suspend fun observeManga(manga: Manga): StateFlow<Manga> {
+        val flow = getManga.subscribe(manga.url, manga.source)
+            .map { current ->
+                val row = current ?: manga
+                // Keep local row identity generation-owned even when the repository reuses a model instance.
+                if (source is LocalNovelSource) row.copy() else row
+            }
+            .stateIn(viewModelScope)
+        synchronized(localBrowseLock) { localBrowseSnapshot?.bind(manga, flow) }
+        return flow
+    }
+
+    private fun invalidateLocalBrowseSelection(invalidatePager: Boolean = true) {
+        if (source !is LocalNovelSource) return
+        synchronized(localBrowseLock) {
+            if (invalidatePager) localPagerToken = null
+            localPagingToken = null
+            localBrowseSnapshot?.invalidate()
+            localBrowseSnapshot = null
+            clearLocalBrowseSelection()
+        }
+    }
+
+    private fun refreshLocalBrowsePager() {
+        // Revoked local authority needs a replacement owner even when distinct query/filter/page inputs are unchanged.
+        if (source is LocalNovelSource) refreshGeneration.update { it + 1 }
+    }
+
+    private fun clearLocalBrowseSelection() {
+        mutableState.update {
+            it.copy(selection = emptySet(), dialog = it.dialog.takeUnless { it is Dialog.ConfirmDeleteLocalNovels })
+        }
+    }
 
     fun getColumnsPreference(orientation: Int): GridCells {
         val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -321,10 +398,12 @@ class BrowseSourceViewModel(
     }
 
     fun setListing(listing: Listing) {
+        invalidateLocalBrowseSelection()
         // Reset initial page to 1 when listing changes (e.g., switching between Popular, Latest, Search)
         _initialPage.value = 1L
         _targetEndPage.value = null
         updateFilterState { BrowseSourcePresetState.listingChanged(it, listing) }
+        refreshLocalBrowsePager()
     }
 
     fun setFilters(filters: FilterList) {
@@ -368,6 +447,7 @@ class BrowseSourceViewModel(
 
     fun search(query: String? = null, filters: FilterList? = null, filterPresetId: Long? = null) {
         if (source !is CatalogueSource) return
+        invalidateLocalBrowseSelection()
         logcat(LogPriority.DEBUG) { "search called: query='$query', filters=${filters?.hashCode()}" }
 
         // Reset initial page to 1 when search/filters change
@@ -386,14 +466,17 @@ class BrowseSourceViewModel(
         updateFilterState(replay = { submit(it, filterState?.let(::filtersWithState)) }) {
             submit(it, filters)
         }
+        refreshLocalBrowsePager()
     }
 
     /** Applies the filter-sheet draft without submitting uncommitted toolbar text. */
     fun applyFilters() {
         if (source !is CatalogueSource) return
+        invalidateLocalBrowseSelection()
         _initialPage.value = 1L
         _targetEndPage.value = null
         updateFilterState { BrowseSourcePresetState.apply(it) }
+        refreshLocalBrowsePager()
     }
 
     /** Discards a staged preset and restores the query/filter draft from before the first load. */
@@ -402,6 +485,7 @@ class BrowseSourceViewModel(
     }
 
     fun searchGenre(genreName: String) {
+        invalidateLocalBrowseSelection()
         // Reset initial page to 1 when genre search changes
         _initialPage.value = 1L
         _targetEndPage.value = null
@@ -446,6 +530,7 @@ class BrowseSourceViewModel(
                 toolbarQuery = listing.query,
             )
         }
+        refreshLocalBrowsePager()
     }
 
     /**
@@ -623,9 +708,11 @@ class BrowseSourceViewModel(
     fun applyFilterPreset(presetId: Long) {
         if (source !is CatalogueSource) return
         val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
+        invalidateLocalBrowseSelection()
         _initialPage.value = 1L
         _targetEndPage.value = null
         updateFilterState { BrowseSourcePresetState.applyPreset(it, preset, filtersWithState(preset.filterState)) }
+        refreshLocalBrowsePager()
     }
 
     private fun filtersWithState(filterState: String?): FilterList = source.getFilterList().also { filters ->
@@ -672,7 +759,7 @@ class BrowseSourceViewModel(
     }
 
     fun setDialog(dialog: Dialog?) {
-        logcat(LogPriority.DEBUG) { "setDialog: $dialog" }
+        logcat(LogPriority.DEBUG) { "setDialog: ${dialog?.javaClass?.simpleName}" }
         mutableState.update { it.copy(dialog = dialog) }
     }
 
@@ -712,7 +799,7 @@ class BrowseSourceViewModel(
         ) : Dialog
         data class Migrate(val target: Manga, val current: Manga) : Dialog
         data class BulkAddLocalNovels(val categories: List<Category>) : Dialog
-        data class ConfirmDeleteLocalNovels(val mangas: Set<Manga>) : Dialog
+        data class ConfirmDeleteLocalNovels(val selection: LocalNovelDeleteSelection) : Dialog
     }
 
     // Translation
@@ -885,25 +972,52 @@ class BrowseSourceViewModel(
         }
     }
 
-    fun deleteLocalNovels(mangas: Set<Manga>, onComplete: (deleted: Int, failed: Int) -> Unit = { _, _ -> }) {
-        val localSource = source as? LocalNovelSource ?: return
-        viewModelScope.launchIO {
-            var deleted = 0
-            var failed = 0
-            mangas.forEach { manga ->
-                try {
-                    localSource.deleteNovel(manga.url)
-                    updateManga.await(MangaUpdate(id = manga.id, favorite = false))
-                    manga.removeCovers(coverCache)
-                    deleted++
-                } catch (_: Exception) {
-                    failed++
-                }
+    fun showDeleteLocalNovelsDialog(): Boolean {
+        if (source !is LocalNovelSource) return false
+        val shown = synchronized(localBrowseLock) {
+            val selected = state.value.selection
+            val snapshot = localBrowseSnapshot?.takeIf { it.isCurrent() }
+            val targets = selected.mapNotNull { snapshot?.target(it) }
+            if (snapshot == null || selected.isEmpty() || targets.size != selected.size) {
+                invalidateLocalBrowseSelection()
+                false
+            } else {
+                setDialog(Dialog.ConfirmDeleteLocalNovels(LocalNovelDeleteSelection(snapshot, targets.toList())))
+                true
             }
-            clearSelection()
-            setDialog(null)
-            refreshBrowseResults()
-            onComplete(deleted, failed)
+        }
+        if (!shown) refreshBrowseResults()
+        return shown
+    }
+
+    fun deleteLocalNovels(
+        selection: LocalNovelDeleteSelection,
+        onComplete: (LocalNovelDeleteResult) -> Unit = {},
+    ): Job? {
+        val localSource = source as? LocalNovelSource ?: return null
+        val accepted = synchronized(localBrowseLock) {
+            val dialog = state.value.dialog as? Dialog.ConfirmDeleteLocalNovels
+            val current = dialog?.selection === selection && localBrowseSnapshot === selection.snapshot &&
+                selection.snapshot.isCurrent()
+            clearLocalBrowseSelection()
+            current
+        }
+        if (!accepted) {
+            onComplete(LocalNovelDeleteResult(failed = selection.targets.size))
+            return null
+        }
+        return viewModelScope.launchIO {
+            try {
+                val result = LocalNovelDeletion(localSource, updateManga, getLibraryManga, coverCache)
+                    .delete(selection.targets) {
+                        synchronized(localBrowseLock) {
+                            localBrowseSnapshot === selection.snapshot && selection.snapshot.isCurrent()
+                        }
+                    }
+                onComplete(result)
+            } finally {
+                refreshBrowseResults()
+            }
         }
     }
 
@@ -931,6 +1045,7 @@ class BrowseSourceViewModel(
     }
 
     fun refreshBrowseResults() {
+        invalidateLocalBrowseSelection()
         refreshGeneration.update { it + 1 }
     }
 
