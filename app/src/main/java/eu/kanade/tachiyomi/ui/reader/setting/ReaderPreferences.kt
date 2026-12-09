@@ -369,6 +369,10 @@ class ReaderPreferences(
         "pref_novel_tts_keep_highlight_in_view",
         true,
     )
+    val novelTtsPauseForOtherAudio: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_novel_tts_pause_for_other_audio",
+        true,
+    )
     val novelTtsBackgroundPlayback: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_novel_tts_background_playback",
         false,
