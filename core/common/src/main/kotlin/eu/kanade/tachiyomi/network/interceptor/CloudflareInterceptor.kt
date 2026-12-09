@@ -36,10 +36,13 @@ class CloudflareInterceptor(
     private val context: Context,
     private val cookieManager: AndroidCookieJar,
     scope: CoroutineScope,
-    defaultUserAgentProvider: () -> String,
+    private val defaultUserAgentProvider: () -> String,
+    private val verifierProvider: () -> CloudflareVerifier? = { null },
 ) : WebViewInterceptor(context, scope, defaultUserAgentProvider) {
 
     private val executor = ContextCompat.getMainExecutor(context)
+
+    private val gate = CloudflareVerificationGate()
 
     // Requests to a host share its lock while a challenge is solved under it alone, so concurrent requests wait for
     // one WebView instead of each opening their own
@@ -78,7 +81,7 @@ class CloudflareInterceptor(
                 response.close()
             } else {
                 if (!prepareWebView()) return response
-                solve(request, response, clearance)
+                solve(chain, request, response, clearance)
             }
         }
 
@@ -86,7 +89,7 @@ class CloudflareInterceptor(
     }
 
     override fun intercept(chain: Interceptor.Chain, request: Request, response: Response): Response {
-        solve(request, response, clearance(request.url))
+        solve(chain, request, response, clearance(request.url))
         return chain.proceed(request)
     }
 
@@ -99,11 +102,20 @@ class CloudflareInterceptor(
         return !clearance.isNullOrBlank() && clearance != previousClearance
     }
 
-    private fun solve(request: Request, response: Response, clearance: String?) {
+    private fun solve(chain: Interceptor.Chain, request: Request, response: Response, clearance: String?) {
         try {
             response.close()
             cookieManager.remove(request.url, COOKIE_NAMES, 0)
-            resolveWithWebView(request, clearance)
+            val attempt = resolveWithWebView(request, clearance)
+            if (attempt.passed) return
+            // A clearance from a failed challenge would only be rejected again
+            cookieManager.remove(request.url, COOKIE_NAMES, 0)
+            if (attempt.challengeFound && askPerson(chain, request, clearance)) return
+            // Prompt user to update WebView if it seems too outdated
+            if (attempt.webViewOutdated) {
+                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
+            }
+            throw CloudflareBypassException()
         }
         // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that
         // we don't crash the entire app
@@ -114,8 +126,30 @@ class CloudflareInterceptor(
         }
     }
 
+    /**
+     * Shows the check to the person when the app can, one per host at a time; true once a new
+     * `cf_clearance` exists for the host, whether from this check or one that ran meanwhile.
+     */
+    private fun askPerson(chain: Interceptor.Chain, request: Request, oldClearance: String?): Boolean {
+        val verifier = verifierProvider() ?: return false
+        val url = request.url
+        return gate.verify(
+            host = url.host,
+            alreadyPassed = { isCleared(url, oldClearance) },
+        ) {
+            verifier.verify(
+                url = url.toString(),
+                userAgent = request.header("User-Agent") ?: defaultUserAgentProvider(),
+                oldClearance = oldClearance,
+                isCancelled = { chain.call().isCanceled() },
+            )
+        }
+    }
+
+    private class Attempt(val passed: Boolean, val challengeFound: Boolean, val webViewOutdated: Boolean)
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun resolveWithWebView(originalRequest: Request, originalClearance: String?) {
+    private fun resolveWithWebView(originalRequest: Request, originalClearance: String?): Attempt {
         // We need to lock this thread until the WebView finds the challenge solution url, because
         // OkHttp doesn't support asynchronous interceptors.
         val latch = CountDownLatch(1)
@@ -254,17 +288,11 @@ class CloudflareInterceptor(
             }
         }
 
-        // Throw exception if we failed to bypass Cloudflare
-        if (!cloudflareBypassed) {
-            // A clearance from a failed challenge would only be rejected again
-            cookieManager.remove(originalRequest.url, COOKIE_NAMES, 0)
-            // Prompt user to update WebView if it seems too outdated
-            if (isWebViewOutdated) {
-                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
-            }
-
-            throw CloudflareBypassException()
-        }
+        return Attempt(
+            passed = cloudflareBypassed,
+            challengeFound = challengeFound,
+            webViewOutdated = isWebViewOutdated,
+        )
     }
 }
 

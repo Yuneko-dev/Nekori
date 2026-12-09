@@ -5,6 +5,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.CloudflareVerifier
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.network.interceptor.DomainForwardingInterceptor
 import eu.kanade.tachiyomi.network.interceptor.PerHostDynamicRateLimitInterceptor
@@ -29,6 +30,8 @@ class NetworkHelper(
     private val preferences: NetworkPreferences,
     @AppCoroutineScope private val scope: CoroutineScope,
     rateLimitPolicy: Lazy<RequestRateLimitPolicy>,
+    /** Shows a Cloudflare check to the person when the hidden attempt cannot pass it. */
+    private val cloudflareVerifier: Lazy<CloudflareVerifier> = lazyOf(CloudflareVerifier.NONE),
 ) {
 
     val cookieJar = AndroidCookieJar()
@@ -86,7 +89,9 @@ class NetworkHelper(
     val client: OkHttpClient by lazy {
         clientBuilder()
             .addInterceptor(
-                CloudflareInterceptor(context, cookieJar, scope, ::defaultUserAgentProvider),
+                CloudflareInterceptor(context, cookieJar, scope, ::defaultUserAgentProvider) {
+                    cloudflareVerifier.value
+                },
             )
             .build()
     }
