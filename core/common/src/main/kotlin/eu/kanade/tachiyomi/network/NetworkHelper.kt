@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.network
 
 import android.content.Context
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.CloudflareVerifier
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.network.interceptor.DomainForwardingInterceptor
 import eu.kanade.tachiyomi.network.interceptor.PerHostDynamicRateLimitInterceptor
@@ -18,6 +19,8 @@ import kotlin.time.Duration.Companion.seconds
 class NetworkHelper(
     private val context: Context,
     private val preferences: NetworkPreferences,
+    /** Shows a Cloudflare check to the person when the hidden attempt cannot pass it. */
+    private val cloudflareVerifier: CloudflareVerifier? = null,
 ) {
 
     val cookieJar = AndroidCookieJar()
@@ -73,7 +76,7 @@ class NetworkHelper(
 
     val client = clientBuilder
         .addInterceptor(
-            CloudflareInterceptor(context, cookieJar, ::defaultUserAgentProvider),
+            CloudflareInterceptor(context, cookieJar, ::defaultUserAgentProvider) { cloudflareVerifier },
         )
         .build()
 

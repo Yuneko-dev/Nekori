@@ -38,6 +38,7 @@ import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.source.AndroidSourceManager
+import eu.kanade.tachiyomi.ui.webview.CloudflareCheckActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.plus
@@ -144,7 +145,7 @@ class AppModule(val app: Application) : InjektModule {
         addSingletonFactory { BackupRestoreStatus() }
         addSingletonFactory { LibraryUpdateStatus() }
 
-        addSingletonFactory { NetworkHelper(app, get()) }
+        addSingletonFactory { NetworkHelper(app, get(), CloudflareCheckActivity.Launcher(app)) }
         addSingletonFactory {
             val networkHelper = get<NetworkHelper>()
             JsRuntime(app, networkHelper.jsPluginClient, networkHelper::defaultUserAgentProvider)
