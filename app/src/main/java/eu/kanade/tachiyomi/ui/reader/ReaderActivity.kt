@@ -1126,6 +1126,8 @@ class ReaderActivity : BaseActivity() {
             val pagedProgress by novelViewer.pagePosition.collectAsState()
 
             val ttsPlaybackState by novelViewer.ttsPlaybackState.collectAsState()
+            val ttsSleepTimer by novelViewer.ttsSleepTimerState.collectAsState()
+            val ttsAutoNextChapter by readerPreferences.novelTtsAutoNextChapter.collectAsState()
             val isTtsActive = ttsPlaybackState != NovelWebViewViewer.TtsPlaybackState.STOPPED
             val isTtsPaused = ttsPlaybackState == NovelWebViewViewer.TtsPlaybackState.PAUSED
             val ttsEnabled by readerPreferences.novelTtsEnabled.collectAsState()
@@ -1290,6 +1292,10 @@ class ReaderActivity : BaseActivity() {
                         syncBackgroundTtsState()
                     }
                 },
+                ttsSleepTimer = ttsSleepTimer,
+                ttsAutoNextChapter = ttsAutoNextChapter,
+                onStartTtsSleepTimer = novelViewer::startTtsSleepTimer,
+                onCancelTtsSleepTimer = novelViewer::cancelTtsSleepTimer,
                 onLongPressTts = {
                     // Force stop without hiding panel
                     stopBackgroundTtsIfRunning()
