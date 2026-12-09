@@ -40,6 +40,7 @@ class NovelGlobalSearchScreen(
             },
         )
         val state by viewModel.state.collectAsState()
+        val recentSearches by viewModel.recentSearches.collectAsState()
         var showSingleLoadingScreen by remember {
             mutableStateOf(searchQuery.isNotEmpty() && !extensionFilter.isNullOrEmpty() && state.total == 1)
         }
@@ -67,7 +68,7 @@ class NovelGlobalSearchScreen(
                 state = state,
                 navigateUp = navigator::pop,
                 onChangeSearchQuery = viewModel::updateSearchQuery,
-                onSearch = { viewModel.search() },
+                onSearch = { viewModel.searchAndRemember() },
                 getManga = { viewModel.getManga(it) },
                 onChangeSearchFilter = viewModel::setSourceFilter,
                 onToggleResults = viewModel::toggleFilterResults,
@@ -76,6 +77,10 @@ class NovelGlobalSearchScreen(
                 },
                 onClickItem = { navigator.push(MangaScreen(it.id, true)) },
                 onLongClickItem = { navigator.push(MangaScreen(it.id, true)) },
+                recentSearches = recentSearches,
+                onClickRecentSearch = viewModel::searchRecent,
+                onRemoveRecentSearch = viewModel::removeRecentSearch,
+                onClearRecentSearches = viewModel::clearRecentSearches,
             )
         }
     }
