@@ -451,6 +451,8 @@
     <!-- MR
     -->
     <string name="pref_novel_infinite_scroll">Infinite scroll (auto-load next chapter)</string>
+    <string name="pref_novel_load_next_chapter_ahead">Load the next chapter in advance</string>
+    <string name="pref_novel_load_next_chapter_ahead_summary">While you read, the next chapter is fetched so it opens at once. Uses data for a chapter you may not read. Infinite scroll does this on its own.</string>
     <string name="pref_novel_progress_slider">Show progress slider</string>
     <string name="pref_novel_allow_lonely_lines">Allow lonely lines</string>
     <string name="pref_novel_allow_lonely_lines_summary">Allow a single line of a paragraph at the top or bottom of a page to reduce empty space</string>
