@@ -51,9 +51,9 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
         super.recycle()
         reader.close()
     }
+}
 
-    private fun String.isHtmlContentFileName(): Boolean {
-        val normalized = lowercase()
-        return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
-    }
+internal fun String.isHtmlContentFileName(): Boolean {
+    val normalized = lowercase()
+    return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
 }

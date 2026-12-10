@@ -238,11 +238,6 @@ class DownloadManager(
             }
     }
 
-    private fun String?.isHtmlContentFileName(): Boolean {
-        val name = this?.lowercase() ?: return false
-        return name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".xhtml")
-    }
-
     /**
      * Returns true if the chapter is downloaded.
      *
@@ -669,4 +664,9 @@ class DownloadManager(
                     .asFlow(),
             )
         }
+}
+
+internal fun String?.isHtmlContentFileName(): Boolean {
+    val name = this?.lowercase() ?: return false
+    return name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".xhtml")
 }

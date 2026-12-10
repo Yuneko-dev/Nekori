@@ -2,6 +2,7 @@ package tachiyomi.presentation.widget
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.runtime.collectAsState
@@ -21,6 +22,7 @@ import androidx.glance.background
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.unit.ColorProvider
+import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asDrawable
 import coil3.executeBlocking
@@ -31,6 +33,7 @@ import coil3.request.transformations
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.transform.RoundedCornersTransformation
+import coil3.transform.Transformation
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.flow.map
@@ -83,29 +86,28 @@ abstract class BaseUpdatesGridGlanceWidget(
 
         provideContent {
             // If app lock enabled, don't do anything
-            if (locked) {
+            selectWidgetContent<@androidx.compose.runtime.Composable () -> Unit>(locked, {
                 LockedWidget(
                     foreground = foreground,
                     modifier = containerModifier,
                 )
-                return@provideContent
-            }
-
-            val flow = remember {
-                getUpdates
-                    .subscribe(false, DateLimit.toEpochMilliseconds())
-                    .map { rawData ->
-                        rawData.prepareData(rowCount, columnCount)
-                    }
-            }
-            val data by flow.collectAsState(initial = null)
-            UpdatesWidget(
-                data = data,
-                contentColor = foreground,
-                topPadding = topPadding,
-                bottomPadding = bottomPadding,
-                modifier = containerModifier,
-            )
+            }, {
+                val flow = remember {
+                    getUpdates
+                        .subscribe(false, DateLimit.toEpochMilliseconds())
+                        .map { rawData ->
+                            rawData.prepareData(rowCount, columnCount)
+                        }
+                }
+                val data by flow.collectAsState(initial = null)
+                UpdatesWidget(
+                    data = data,
+                    contentColor = foreground,
+                    topPadding = topPadding,
+                    bottomPadding = bottomPadding,
+                    modifier = containerModifier,
+                )
+            })()
         }
     }
 
@@ -119,38 +121,32 @@ abstract class BaseUpdatesGridGlanceWidget(
         val heightPx = CoverHeight.value.toInt().dpToPx
         val roundPx = context.resources.getDimension(R.dimen.appwidget_inner_radius)
         return withIOContext {
-            this@prepareData
-                .distinctBy { it.mangaId }
-                .take(rowCount * columnCount)
-                .map { updatesView ->
-                    val request = ImageRequest.Builder(context)
-                        .data(
-                            MangaCover(
-                                mangaId = updatesView.mangaId,
-                                sourceId = updatesView.sourceId,
-                                isMangaFavorite = true,
-                                url = updatesView.coverData.url,
-                                lastModified = updatesView.coverData.lastModified,
-                            ),
-                        )
-                        .memoryCachePolicy(CachePolicy.DISABLED)
-                        .precision(Precision.EXACT)
-                        .size(widthPx, heightPx)
-                        .scale(Scale.FILL)
-                        .let {
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                                it.transformations(RoundedCornersTransformation(roundPx))
-                            } else {
-                                it // Handled by system
-                            }
-                        }
-                        .build()
-                    val bitmap = context.imageLoader.executeBlocking(request)
-                        .image
-                        ?.asDrawable(context.resources)
-                        ?.toBitmap()
-                    Pair(updatesView.mangaId, bitmap)
-                }
+            prepareWidgetData(
+                this@prepareData,
+                rowCount * columnCount,
+                Build.VERSION.SDK_INT,
+                roundPx,
+                context.resources,
+            ) { updatesView, transformations ->
+                val request = ImageRequest.Builder(context)
+                    .data(
+                        MangaCover(
+                            mangaId = updatesView.mangaId,
+                            sourceId = updatesView.sourceId,
+                            isMangaFavorite = true,
+                            url = updatesView.coverData.url,
+                            lastModified = updatesView.coverData.lastModified,
+                        ),
+                    )
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .precision(Precision.EXACT)
+                    .size(widthPx, heightPx)
+                    .scale(Scale.FILL)
+                    .transformations(transformations)
+                    .build()
+                context.imageLoader.executeBlocking(request)
+                    .image
+            }
         }
     }
 
@@ -159,3 +155,24 @@ abstract class BaseUpdatesGridGlanceWidget(
             get() = Clock.System.now().minus(3, DateTimeUnit.MONTH, TimeZone.currentSystemDefault())
     }
 }
+
+internal fun prepareWidgetData(
+    updates: List<UpdatesWithRelations>,
+    capacity: Int,
+    sdk: Int,
+    roundPx: Float,
+    resources: Resources,
+    loadCover: (UpdatesWithRelations, List<Transformation>) -> Image?,
+): List<Pair<Long, Bitmap?>> = updates.distinctBy { it.mangaId }.take(capacity).map { update ->
+    val transformations = if (sdk <
+        Build.VERSION_CODES.S
+    ) {
+        listOf(RoundedCornersTransformation(roundPx))
+    } else {
+        emptyList()
+    }
+    update.mangaId to loadCover(update, transformations)?.let { it.asDrawable(resources).toBitmap() }
+}
+
+internal fun <T> selectWidgetContent(locked: Boolean, lockedContent: T, updatesContent: T): T =
+    if (locked) lockedContent else updatesContent

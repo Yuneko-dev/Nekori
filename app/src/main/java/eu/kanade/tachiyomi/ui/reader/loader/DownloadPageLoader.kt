@@ -143,11 +143,11 @@ internal class DownloadPageLoader(
         archivePageLoader?.loadPage(page)
     }
 
-    private fun String.isHtmlContentPath(): Boolean {
-        val normalized = lowercase()
-        return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
-    }
-
     private fun rewriteAssetRefs(text: String, fileExists: (String) -> Boolean): String =
         rewriteResolvedAssetRefs(text, fileExists)
+}
+
+internal fun String.isHtmlContentPath(): Boolean {
+    val normalized = lowercase()
+    return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
 }

@@ -6,6 +6,7 @@ plugins {
 }
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "tachiyomi.presentation.widget"
 }
 
@@ -24,4 +25,11 @@ dependencies {
     implementation(libs.coil.core)
 
     api(libs.injekt)
+
+    testImplementation(libs.bundles.test)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.glance:glance-appwidget-testing:1.1.1")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+    testRuntimeOnly(libs.junit.platform.launcher)
 }

@@ -114,7 +114,7 @@ private fun writeTempUrlsFile(context: Context, text: String): File {
 // writer so a large join never loads a file into memory. Consumes the inputs on success; on a read
 // failure it throws without deleting anything so the caller can surface the error and let the user
 // retry instead of silently dropping the urls that failed to read.
-private fun joinUrlFiles(context: Context, files: List<File>, extraText: String?): File {
+internal fun joinUrlFiles(context: Context, files: List<File>, extraText: String?): File {
     val out = File(context.cacheDir, "mass_import_join_${System.nanoTime()}.txt")
     val failed = ArrayList<File>()
     out.bufferedWriter().use { writer ->

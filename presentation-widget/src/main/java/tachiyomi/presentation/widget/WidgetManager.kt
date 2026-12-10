@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.onEach
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.updates.interactor.GetUpdates
+import tachiyomi.domain.updates.model.UpdatesWithRelations
 
 class WidgetManager(
     private val getUpdates: GetUpdates,
@@ -25,10 +26,7 @@ class WidgetManager(
             securityPreferences.useAuthenticator.changes(),
             transform = { a, b -> a to b },
         )
-            .distinctUntilChanged { old, new ->
-                old.second == new.second &&
-                    old.first.map { it.chapterId }.toSet() == new.first.map { it.chapterId }.toSet()
-            }
+            .distinctUntilChanged(::sameWidgetUpdates)
             .onEach {
                 try {
                     UpdatesGridGlanceWidget().updateAll(this)
@@ -41,3 +39,9 @@ class WidgetManager(
             .launchIn(scope)
     }
 }
+
+internal fun sameWidgetUpdates(
+    old: Pair<List<UpdatesWithRelations>, Boolean>,
+    new: Pair<List<UpdatesWithRelations>, Boolean>,
+): Boolean = old.second == new.second &&
+    old.first.map { it.chapterId }.toSet() == new.first.map { it.chapterId }.toSet()

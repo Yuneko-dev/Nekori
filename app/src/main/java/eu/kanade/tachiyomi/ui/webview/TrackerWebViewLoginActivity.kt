@@ -379,7 +379,7 @@ private fun TrackerWebViewLoginScreen(
     }
 }
 
-private fun normalizeRanobeDbCookie(input: String): String? {
+internal fun normalizeRanobeDbCookie(input: String): String? {
     val raw = input.trim()
     if (raw.isEmpty()) return null
     val match = Regex("(?:^|[;\\s])auth_session=([^;]+)").find(raw)

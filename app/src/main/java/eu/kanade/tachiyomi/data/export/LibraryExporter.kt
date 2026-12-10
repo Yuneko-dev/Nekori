@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -57,20 +58,18 @@ object LibraryExporter {
 
     private val escapeRequired = listOf("\r", "\n", "\"", ",")
 
-    private suspend fun writeCsvData(
+    internal suspend fun writeCsvData(
         writer: java.io.Writer,
         total: Int,
         loadPage: suspend (limit: Long, offset: Long) -> List<Manga>,
         options: ExportOptions,
         onProgress: (ExportProgress) -> Unit = {},
     ) {
-        val sourceManager = Injekt.get<SourceManager>()
-        val getCategories = Injekt.get<tachiyomi.domain.category.interactor.GetCategories>()
         val sourceById = mutableMapOf<Long, Source?>()
 
         val categoryIdToName: Map<Long, String> = if (options.includeCategory) {
             try {
-                getCategories.await().associate { it.id to it.name }
+                Injekt.get<GetCategories>().await().associate { it.id to it.name }
             } catch (_: Exception) {
                 emptyMap()
             }
@@ -150,7 +149,7 @@ object LibraryExporter {
                 }
 
                 if (options.includeUrl) {
-                    val source = sourceById.getOrPut(manga.source) { sourceManager.get(manga.source) }
+                    val source = sourceById.getOrPut(manga.source) { Injekt.get<SourceManager>().get(manga.source) }
                     val sManga = SManga.create().apply { url = manga.url }
                     row.add(source?.getMangaUrlOrNull(sManga) ?: manga.url)
                 }
