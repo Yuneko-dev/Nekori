@@ -11,11 +11,15 @@ import android.os.Build
 import android.os.Looper
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.ProcessGlobalConfig
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
@@ -104,6 +108,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         } else {
             true
         }
+
+        if (isMainProcess) useSynchronousWebViewStartup()
 
         // Warm up the WebView default user agent on the main (UI) thread before any source loads.
         // Some extensions call WebSettings.getDefaultUserAgent() while constructing their sources on
@@ -324,6 +330,30 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 unregisterReceiver(this)
                 registered = false
             }
+        }
+    }
+
+    /**
+     * Makes WebView start Chromium in one go on the UI thread. Newer WebViews start it in posted
+     * steps; when the interceptor (or any caller) needs a WebView before those steps finish, they
+     * finish at once and a later step finds nothing left, which crashes WebViews built with
+     * asserts. Must run before anything loads WebView; without support it changes nothing.
+     */
+    @OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+    private fun useSynchronousWebViewStartup() {
+        if (!WebViewFeature.isStartupFeatureSupported(
+                this,
+                WebViewFeature.STARTUP_FEATURE_SET_UI_THREAD_STARTUP_MODE_V2,
+            )
+        ) {
+            return
+        }
+        try {
+            ProcessGlobalConfig.apply(
+                ProcessGlobalConfig().setUiThreadStartupModeV2(this, ProcessGlobalConfig.UI_THREAD_STARTUP_MODE_SYNC),
+            )
+        } catch (e: IllegalStateException) {
+            logcat(LogPriority.WARN, e) { "WebView startup mode not applied; WebView was already loaded" }
         }
     }
 }
