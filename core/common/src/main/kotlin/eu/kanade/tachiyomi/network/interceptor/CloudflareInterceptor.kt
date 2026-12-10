@@ -26,10 +26,13 @@ import java.util.concurrent.CountDownLatch
 class CloudflareInterceptor(
     private val context: Context,
     private val cookieManager: AndroidCookieJar,
-    defaultUserAgentProvider: () -> String,
+    private val defaultUserAgentProvider: () -> String,
+    private val verifierProvider: () -> CloudflareVerifier? = { null },
 ) : WebViewInterceptor(context, defaultUserAgentProvider) {
 
     private val executor = ContextCompat.getMainExecutor(context)
+
+    private val gate = CloudflareVerificationGate()
 
     override fun shouldIntercept(response: Response): Boolean {
         // Check if Cloudflare anti-bot is on
@@ -48,9 +51,16 @@ class CloudflareInterceptor(
             cookieManager.remove(request.url, COOKIE_NAMES, 0)
             val oldCookie = cookieManager.get(request.url)
                 .firstOrNull { it.name == "cf_clearance" }
-            resolveWithWebView(request, oldCookie)
+            val attempt = resolveWithWebView(request, oldCookie)
+            if (attempt.passed || (attempt.challengeFound && askPerson(chain, request, oldCookie))) {
+                return chain.proceed(request)
+            }
 
-            return chain.proceed(request)
+            // Prompt user to update WebView if it seems too outdated
+            if (attempt.webViewOutdated) {
+                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
+            }
+            throw CloudflareBypassException()
         }
         // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that
         // we don't crash the entire app
@@ -61,8 +71,34 @@ class CloudflareInterceptor(
         }
     }
 
+    /**
+     * Shows the check to the person when the app can, one per host at a time; true once a new
+     * `cf_clearance` exists for the host, whether from this check or one that ran meanwhile.
+     */
+    private fun askPerson(chain: Interceptor.Chain, request: Request, oldCookie: Cookie?): Boolean {
+        val verifier = verifierProvider() ?: return false
+        val url = request.url
+        val oldValue = oldCookie?.value
+        return gate.verify(
+            host = url.host,
+            alreadyPassed = {
+                val current = cookieManager.get(url).firstOrNull { it.name == "cf_clearance" }?.value
+                isNewClearance(current, oldValue)
+            },
+        ) {
+            verifier.verify(
+                url = url.toString(),
+                userAgent = request.header("User-Agent") ?: defaultUserAgentProvider(),
+                oldClearance = oldValue,
+                isCancelled = { chain.call().isCanceled() },
+            )
+        }
+    }
+
+    private class Attempt(val passed: Boolean, val challengeFound: Boolean, val webViewOutdated: Boolean)
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun resolveWithWebView(originalRequest: Request, oldCookie: Cookie?) {
+    private fun resolveWithWebView(originalRequest: Request, oldCookie: Cookie?): Attempt {
         // We need to lock this thread until the WebView finds the challenge solution url, because
         // OkHttp doesn't support asynchronous interceptors.
         val latch = CountDownLatch(1)
@@ -157,15 +193,11 @@ class CloudflareInterceptor(
             }
         }
 
-        // Throw exception if we failed to bypass Cloudflare
-        if (!cloudflareBypassed) {
-            // Prompt user to update WebView if it seems too outdated
-            if (isWebViewOutdated) {
-                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
-            }
-
-            throw CloudflareBypassException()
-        }
+        return Attempt(
+            passed = cloudflareBypassed,
+            challengeFound = challengeFound,
+            webViewOutdated = isWebViewOutdated,
+        )
     }
 }
 

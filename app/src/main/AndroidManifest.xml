@@ -242,6 +242,10 @@
             android:name=".ui.webview.WebViewActivity"
             android:configChanges="uiMode|orientation|screenSize"
             android:exported="false" />
+        <activity
+            android:name=".ui.webview.CloudflareCheckActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
 
         <activity
             android:name=".ui.webview.TrackerWebViewLoginActivity"
