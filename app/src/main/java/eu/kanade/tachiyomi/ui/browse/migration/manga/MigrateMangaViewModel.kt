@@ -10,7 +10,6 @@ import androidx.work.WorkInfo
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.filterEnabledLanguages
-import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -29,6 +28,7 @@ import logcat.LogPriority
 import mihon.core.common.utils.mutate
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.migration.QuickMigrateJob
+import mihon.domain.migration.quickMigrateTargetSources
 import mihon.domain.migration.quickMigrateTargets
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
@@ -62,15 +62,10 @@ class MigrateMangaViewModel(
 
     private var quickMigrateJob: Job? = null
 
-    val isSourceNovel: Boolean
-        get() = sourceManager.get(sourceId)?.isNovelSource() == true
-
-    fun getAvailableSources(filterNovel: Boolean): List<CatalogueSource> {
-        return sourceManager.getAll().filterIsInstance<CatalogueSource>()
-            .filterEnabledLanguages()
-            .filter { it.id != sourceId && it.isNovelSource() == filterNovel }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    }
+    fun getAvailableSources(): List<CatalogueSource> = quickMigrateTargetSources(
+        sourceManager.getAll().filterIsInstance<CatalogueSource>().filterEnabledLanguages(),
+        sourceId,
+    )
 
     init {
         viewModelScope.launch {

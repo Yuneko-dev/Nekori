@@ -158,8 +158,7 @@ data class MigrateMangaScreen(
         when (val dialog = state.dialog) {
             is MigrateMangaViewModel.Dialog.QuickMigrateSourcePicker -> {
                 QuickMigrateSourcePickerDialog(
-                    defaultIsNovel = viewModel.isSourceNovel,
-                    getSources = { viewModel.getAvailableSources(it) },
+                    getSources = viewModel::getAvailableSources,
                     onSourceSelected = { viewModel.checkQuickMigrate(it) },
                     onDismissRequest = { viewModel.dismissDialog() },
                 )

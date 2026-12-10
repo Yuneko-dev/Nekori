@@ -1,5 +1,7 @@
 package mihon.domain.migration
 
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.isNovelSource
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -24,3 +26,13 @@ fun quickMigrateSkipped(
     selected: List<Manga>,
     existingFavoriteUrls: Set<String>,
 ): List<Manga> = selected.filter { it.url in existingFavoriteUrls }
+
+/**
+ * The sources a library can be quick-migrated to: every novel source except the one it is
+ * leaving, by name. Only novel sources are offered whatever the source being left reports, since
+ * a source that is no longer installed is a stub that does not know it was a novel source.
+ */
+fun <T : Source> quickMigrateTargetSources(sources: List<T>, fromSourceId: Long): List<T> =
+    sources
+        .filter { it.id != fromSourceId && it.isNovelSource() }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
