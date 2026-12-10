@@ -15,6 +15,22 @@
     <!-- Screen Titles -->
     <string name="label_manga_sources">Manga Sources</string>
     <string name="label_novel_sources">Novel Sources</string>
+    <string name="source_check_title">Check sources</string>
+    <string name="source_check_start">Start</string>
+    <string name="source_check_stop">Stop</string>
+    <string name="source_check_explanation">Checks the %1$d sources shown in Sources: the first page of novels of each, then the chapter list of the first novel. Nothing is added to your library.</string>
+    <string name="source_check_none">No sources to check. Install or enable some in Browse.</string>
+    <string name="source_check_counts">%1$d working, %2$d with problems, of %3$d</string>
+    <string name="source_check_waiting">Waiting</string>
+    <string name="source_check_checking">Checking</string>
+    <string name="source_check_not_checked">Not checked</string>
+    <string name="source_check_ok">OK</string>
+    <string name="source_check_problem">Problem</string>
+    <string name="source_check_ok_detail">%1$d novels, %2$d chapters, %3$s s</string>
+    <string name="source_check_no_novels">No novels on the first page</string>
+    <string name="source_check_no_chapters">No chapters in %1$s</string>
+    <string name="source_check_timeout_list">No answer for the novel list (stopped after %1$s s)</string>
+    <string name="source_check_timeout_chapters">No answer for the chapter list (stopped after %1$s s)</string>
     <string name="label_manga">Manga</string>
     <string name="label_novels">Novels</string>
     <string name="label_translations">Translations</string>
