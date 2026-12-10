@@ -20,6 +20,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ## [Unreleased]
 
 ### Added
+- Reader themes expose `--nekori-reader-background` and `--nekori-reader-text` with matching JavaScript color keys; existing theme snippets remain compatible.
 - Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
 - Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips.
