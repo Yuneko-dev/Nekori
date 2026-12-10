@@ -173,6 +173,9 @@
     <string name="chapter_search_range_from">From chapter</string>
     <string name="chapter_search_range_to">To chapter</string>
     <string name="chapter_search_regex_hint">RE2 syntax: lookaround and backreferences are not supported.</string>
+    <string name="recent_searches">Recent searches</string>
+    <string name="recent_searches_clear">Clear</string>
+    <string name="recent_search_remove">Remove %1$s</string>
     <string name="action_word_count">Word count</string>
     <string name="word_count_progress">Counting words in %1$d of %2$d chapters…</string>
     <string name="word_count_no_downloads">No downloaded chapters to count. Download some chapters first.</string>
