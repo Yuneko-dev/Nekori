@@ -92,10 +92,151 @@ class JsSourceBrowseContractTest {
         )
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `suggestions retain order and fall back to values for missing labels`(wrapped: Boolean) = runBlocking {
+        val rows = """
+            [
+              null, 0, [], {}, {"value":null}, {"value":" "},
+              {"label":"Display","value":" id "}, {"value":"two"},
+              {"label":null,"value":"three"}, {"label":" ","value":"four"}
+            ]
+        """.trimIndent()
+        respond = { if (wrapped) """{"suggestions":$rows}""" else rows }
+
+        val suggestions = source.getFilterSuggestions("author", "ad")
+
+        assertEquals(
+            listOf("Display" to " id ", "two" to "two", "three" to "three", "four" to "four"),
+            suggestions.map { it.label to it.value },
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["{", "null", "42", "{}", """{"suggestions":{}}""", "[]"])
+    fun `malformed or empty suggestion responses yield no choices`(response: String) = runBlocking {
+        respond = { response }
+        assertTrue(source.getFilterSuggestions("author", "ad").isEmpty())
+    }
+
     @AfterEach
     fun teardown() {
         applicationScope.cancel()
         Injekt = previousInjekt
+    }
+
+    @Test
+    fun `named filter definitions preserve plugin keys chip values and autocomplete`() = runBlocking {
+        respond = {
+            """
+            {
+              "author.id":{"type":"Text","label":"Author","value":"Ada","autocomplete":true},
+              "unsupported":{"type":"Date"},
+              "tags":{"type":"MultiText","value":["a,b","",null,{}, "two words"]},
+              "finished":{"type":"Switch","value":true}
+            }
+            """.trimIndent()
+        }
+
+        val filters = source.getFilterListAsync()
+        assertEquals(listOf("Author", "tags", "finished"), filters.map { it.name })
+        val author = filters[0] as JsSource.JsTextFilter
+        assertEquals("author.id", author.key)
+        assertEquals("Ada", author.state)
+        assertTrue(author.autocomplete)
+        val tags = filters[1] as JsSource.JsMultiTextFilter
+        assertEquals(listOf("a,b", "two words"), tags.state)
+        assertFalse(tags.autocomplete)
+        assertTrue((filters[2] as JsSource.JsSwitchFilter).state)
+    }
+
+    @Test
+    fun `optional filter fields have usable empty defaults`() = runBlocking {
+        respond = {
+            """
+            {
+              "untyped":{},
+              "text":{"type":"Text","autocomplete":false},
+              "chips":{"type":"MultiText","autocomplete":true},
+              "picker":{"type":"Picker"},
+              "checks":{"type":"Checkbox"},
+              "switch":{"type":"Switch"},
+              "invalidSwitch":{"type":"Switch","value":"TRUE"},
+              "tri":{"type":"XCheckbox","options":["one"]},
+              "emptyTri":{"type":"XCheckbox","value":{}},
+              "invalidAutocomplete":{"type":"MultiText","autocomplete":"yes"},
+              "plainText":{"type":"Text"}
+            }
+            """.trimIndent()
+        }
+
+        val filters = source.getFilterListAsync().associateBy { it.name }
+        assertFalse("untyped" in filters)
+        val text = filters.getValue("text") as JsSource.JsTextFilter
+        assertEquals("", text.state)
+        assertFalse(text.autocomplete)
+        assertFalse((filters.getValue("plainText") as JsSource.JsTextFilter).autocomplete)
+        val chips = filters.getValue("chips") as JsSource.JsMultiTextFilter
+        assertTrue(chips.state.isEmpty())
+        assertTrue(chips.autocomplete)
+        assertFalse((filters.getValue("invalidAutocomplete") as JsSource.JsMultiTextFilter).autocomplete)
+        assertEquals("", (filters.getValue("picker") as JsSource.JsSelectFilter).selectedValue())
+        assertTrue((filters.getValue("checks") as JsSource.JsCheckboxGroup).state.isEmpty())
+        assertFalse((filters.getValue("switch") as JsSource.JsSwitchFilter).state)
+        assertFalse((filters.getValue("invalidSwitch") as JsSource.JsSwitchFilter).state)
+        val tri = filters.getValue("tri") as JsSource.JsTriStateGroup
+        assertEquals(listOf("one"), tri.state.map { it.name })
+        assertTrue(tri.includedValues().isEmpty())
+        assertTrue(tri.excludedValues().isEmpty())
+        assertTrue((filters.getValue("emptyTri") as JsSource.JsTriStateGroup).state.isEmpty())
+    }
+
+    @Test
+    fun `unknown type names sharing a hash with supported types are ignored`() = runBlocking {
+        val types = listOf("Text", "MultiText", "Picker", "Checkbox", "Switch", "XCheckbox")
+        respond = {
+            buildJsonObject {
+                types.forEach { type ->
+                    val collision = "${type[0] + 1}${type[1] - 31}${type.drop(2)}"
+                    assertEquals(type.hashCode(), collision.hashCode())
+                    put(type, buildJsonObject { put("type", collision) })
+                }
+                put("valid", buildJsonObject { put("type", "Text") })
+            }.toString()
+        }
+
+        assertEquals(listOf("valid"), source.getFilterListAsync().map { it.name })
+    }
+
+    @Test
+    fun `array filters retain original positions and select options by wire value`() = runBlocking {
+        respond = {
+            val options = """["Any",{"label":"Fiction","value":"fic"},{"label":"Drama"},{"value":"hidden"},[]]"""
+            """
+            [
+              null,
+              {"type":"Picker","options":$options,"value":"fic"},
+              {"type":"Checkbox","options":$options,"value":["Drama","fic"]},
+              {"type":"XCheckbox","options":$options,"value":{"include":["fic"],"exclude":["Drama"]}},
+              {"type":"Picker","options":$options,"value":"removed"}
+            ]
+            """.trimIndent()
+        }
+
+        val filters = source.getFilterListAsync()
+        assertEquals(listOf("filter_1", "filter_2", "filter_3", "filter_4"), filters.map { it.name })
+        val picker = filters[0] as JsSource.JsSelectFilter
+        assertEquals("filter_1", picker.key)
+        assertEquals(listOf("Any", "Fiction", "Drama"), picker.values.toList())
+        assertEquals("fic", picker.selectedValue())
+        val checks = filters[1] as JsSource.JsCheckboxGroup
+        assertEquals(listOf("Any", "Fiction", "Drama"), checks.state.map { it.name })
+        assertEquals(listOf("fic", "Drama"), checks.selectedValues())
+        val tri = filters[2] as JsSource.JsTriStateGroup
+        assertEquals(listOf("Any", "Fiction", "Drama"), tri.state.map { it.name })
+        assertEquals(listOf("fic"), tri.includedValues())
+        assertEquals(listOf("Drama"), tri.excludedValues())
+        assertEquals("Any", (filters[3] as JsSource.JsSelectFilter).selectedValue())
     }
 
     @ParameterizedTest
@@ -373,6 +514,80 @@ class JsSourceBrowseContractTest {
     }
 
     @Test
+    fun `chapter release times use the plugin relative units`() = runBlocking {
+        val ages = mapOf(
+            "2 seconds ago" to 2_000L,
+            "1 minute ago" to 60_000L,
+            "2 Hours Ago" to 7_200_000L,
+            "1 day ago" to 86_400_000L,
+            "2 months ago" to 60L * 86_400_000L,
+            "1 year ago" to 365L * 86_400_000L,
+        )
+        respond = {
+            val rows = ages.keys.joinToString { """{"path":"$it","page":"","releaseTime":"$it"}""" }
+            """{"chapters":[$rows]}"""
+        }
+        val before = System.currentTimeMillis()
+        val dates = source.getPage("/novel", "1", false).associate { it.url to it.date_upload }
+        val after = System.currentTimeMillis()
+        ages.forEach { (input, age) ->
+            assertTrue(dates.getValue(input) in (before - age)..(after - age), input)
+        }
+    }
+
+    @Test
+    fun `chapter release times accept English calendar dates and default malformed values to zero`() = runBlocking {
+        respond = {
+            """{"chapters":[
+                {"path":"calendar","page":"","releaseTime":" January 5, 2025 "},
+                {"path":"iso","page":"","releaseTime":"2025-01-05Tbad"},
+                {"path":"blank","page":"","releaseTime":"  "},
+                {"path":"overflow","page":"","releaseTime":"99999999999999999999 days ago"}
+            ]}"""
+        }
+        val dates = source.getPage("/novel", "1", false).associate { it.url to it.date_upload }
+        val midnight = java.time.LocalDate.of(2025, 1, 5).atStartOfDay(java.time.ZoneId.systemDefault())
+        assertEquals(
+            mapOf(
+                "calendar" to midnight.toInstant().toEpochMilli(),
+                "iso" to 0L,
+                "blank" to 0L,
+                "overflow" to 0L,
+            ),
+            dates,
+        )
+    }
+
+    @Test
+    fun `chapter scanlators clean scalar names and omit empty or unsupported metadata`() = runBlocking {
+        respond = {
+            """{"chapters":[
+                {"path":"scalar","page":"","scanlator":"  Team\u0001 A  "},
+                {"path":"blank","page":"","scanlator":" \u0001 "},
+                {"path":"object","page":"","scanlator":{"name":"ignored"}},
+                {"path":"null","page":"","scanlator":null}
+            ]}"""
+        }
+        val names = source.getPage("/novel", "1", false).associate { it.url to it.scanlator }
+        assertEquals(mapOf("scalar" to "Team A", "blank" to null, "object" to null, "null" to null), names)
+    }
+
+    @Test
+    fun `chapter release times preserve offsets and reject invalid dates`() = runBlocking {
+        respond = {
+            """{"__tsundokuLayout":"FLAT","totalPages":1,"chapters":[{"path":"iso","name":"A","page":"","releaseTime":"1970-01-01T02:00:01+02:00"},
+                {"path":"bad","name":"B","page":"","releaseTime":"not a date"},
+                {"path":"relative","name":"C","page":"","releaseTime":"2 weeks ago"}]}"""
+        }
+        val before = System.currentTimeMillis()
+        val dates = source.getChapterList(existingNovel()).associate { it.url to it.date_upload }
+        assertEquals(1000L, dates["iso"])
+        assertEquals(0L, dates["bad"])
+        val age = 14L * 86_400_000L
+        assertTrue(dates.getValue("relative") in (before - age)..(System.currentTimeMillis() - age))
+    }
+
+    @Test
     fun `failed details keep the shared raw parseNovel result until TTL without a second fetch owner`() = runBlocking {
         val chapterPath = "//chapter//raw/#tail/"
         respond = {
@@ -389,6 +604,106 @@ class JsSourceBrowseContractTest {
         assertEquals(RAW_PATH, parseCall.payload.getValue("path").jsonPrimitive.content)
         assertEquals(PLUGIN_ID, parseCall.payload.getValue("key").jsonPrimitive.content)
         assertEquals(PLUGIN_ID, parseCall.payload.getValue("id").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `details prefer canonical fields and keep the listed novel identity`() = runBlocking {
+        respond = {
+            """
+            {
+              "path":"/other","name":"A &amp; B","author":"C &amp; D","artist":"E &amp; F",
+              "summary":"<p>Hello &amp; welcome</p>","desc":"ignored","description":"ignored",
+              "genres":"Arts &amp; Crafts","tags":"ignored","genre":"ignored",
+              "alternativeNames":" A &amp; B, First ; Second / Third | ; Fourth &amp; Fifth ",
+              "altNames":"ignored","cover":" /covers/new.jpg ","status":"Completed"
+            }
+            """.trimIndent()
+        }
+        val details = source.getMangaDetails(existingNovel())
+
+        assertEquals(RAW_PATH, details.url)
+        assertEquals("A & B", details.title)
+        assertEquals("C & D", details.author)
+        assertEquals("E & F", details.artist)
+        assertEquals("Hello & welcome", details.description)
+        assertEquals("Arts & Crafts", details.genre)
+        assertEquals(listOf("First", "Second", "Third", "Fourth & Fifth"), details.altTitles)
+        assertEquals("https://example.invalid/covers/new.jpg", details.thumbnail_url)
+        assertEquals(SManga.COMPLETED, details.status)
+        assertTrue(details.initialized)
+    }
+
+    @Test
+    fun `legacy detail fields are accepted and missing listing metadata is retained`() = runBlocking {
+        val existing = existingNovel().apply {
+            author = "Listed author"
+            thumbnail_url = "https://example.invalid/listed.jpg"
+        }
+        respond = { """{"desc":"Short","description":"Long","tags":"Tag","genre":"Genre","altNames":"Alias"}""" }
+        val details = source.getMangaDetails(existing)
+        assertEquals(existing.title, details.title)
+        assertEquals(existing.author, details.author)
+        assertEquals(existing.thumbnail_url, details.thumbnail_url)
+        assertEquals("Short", details.description)
+        assertEquals("Tag", details.genre)
+        assertEquals(listOf("Alias"), details.altTitles)
+        assertEquals(SManga.UNKNOWN, details.status)
+
+        respond = { """{"description":"Long","genre":"Genre","altNames":" "}""" }
+        val legacy = source.getMangaDetails(existingNovel().apply { url = "/legacy" })
+        assertEquals("Long", legacy.description)
+        assertEquals("Genre", legacy.genre)
+        assertTrue(legacy.altTitles.isEmpty())
+    }
+
+    @Test
+    fun `details map plugin publication statuses including both hiatus spellings`() = runBlocking {
+        for ((label, expected) in mapOf(
+            "Ongoing" to SManga.ONGOING,
+            "On Hiatus" to SManga.ON_HIATUS,
+            "OnHiatus" to SManga.ON_HIATUS,
+            "Cancelled" to SManga.CANCELLED,
+            "Licensed" to SManga.LICENSED,
+            "Unrecognized" to SManga.UNKNOWN,
+        )) {
+            respond = { buildJsonObject { put("status", label) }.toString() }
+            val details = source.getMangaDetails(existingNovel().apply { url = "/status/$label" })
+            assertEquals(expected, details.status, label)
+        }
+    }
+
+    @Test
+    fun `chapter rows retain raw paths and first page assignments`() = runBlocking {
+        val path = " //chapter//#tail/ "
+        respond = {
+            """
+            {"__tsundokuLayout":"VOLUME","totalPages":1,"chapters":[
+              {"path":"$path","page":"First","name":"A &amp; B","chapterNumber":0.5,"scanlator":["A","B"]},
+              {"path":"$path","page":"Second","chapterNumber":"extra"},
+              {"path":"end","page":"Second"}
+            ]}
+            """.trimIndent()
+        }
+
+        val chapters = source.getChapterList(existingNovel())
+        assertEquals(listOf("end", path, path), chapters.map { it.url })
+        assertEquals(listOf("Chapter 3", "Chapter 2", "A & B"), chapters.map { it.name })
+        assertEquals(listOf(3f, 2f, 0.5f), chapters.map { it.chapter_number })
+        assertEquals(listOf(null, null, "A, B"), chapters.map { it.scanlator })
+        assertEquals(listOf(0L, 0L, 0L), chapters.map { it.date_upload })
+        assertEquals(mapOf(path to "First", "end" to "Second"), source.getNovelStructure(RAW_PATH)?.chapterPages)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["""{"page":"First"}""", """{"path":"missing-page"}""", "[]"])
+    fun `invalid chapter rejects the list and identifies the offending index`(invalid: String) = runBlocking {
+        respond = {
+            """{"__tsundokuLayout":"FLAT","totalPages":1,"chapters":[{"path":"ok","page":""},$invalid]}"""
+        }
+
+        val error = assertThrows<IllegalArgumentException> { source.getChapterList(existingNovel()) }
+        assertEquals("[$PLUGIN_ID] returned an invalid chapter at index 1", error.message)
+        assertTrue(source.getNovelStructure(RAW_PATH) == null)
     }
 
     private suspend fun request(kind: String, page: Int): MangasPage = when (kind) {

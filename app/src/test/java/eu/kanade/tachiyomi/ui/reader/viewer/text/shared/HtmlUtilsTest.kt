@@ -8,6 +8,26 @@ import org.junit.jupiter.api.Test
 class HtmlUtilsTest {
 
     @Test
+    fun `markdown chapter renders emphasis without exposing front matter`() {
+        val content = "---\r\ntitle: Hidden metadata\r\n---\r\nRead **carefully**."
+
+        val html = HtmlUtils.normalizeContentForHtml(content, "chapter.MD?download=1#start")
+
+        assertTrue(html.contains("data-tsundoku-markdown=\"1\""))
+        assertTrue(html.contains("Read <strong>carefully</strong>."))
+        assertFalse(html.contains("Hidden metadata"))
+    }
+
+    @Test
+    fun `markdown chapter preserves thematic breaks that are not front matter`() {
+        val html = HtmlUtils.normalizeContentForHtml("Before\n\n---\n\nAfter", "chapter.markdown")
+
+        assertTrue(html.contains("<p>Before</p>"))
+        assertTrue(html.contains("<hr"))
+        assertTrue(html.contains("<p>After</p>"))
+    }
+
+    @Test
     fun `GFM markdown keeps a bare URL as a clickable link`() {
         val html = NovelMarkdownUtils.toHtml("Website: https://example.com/novel?id=1")
 

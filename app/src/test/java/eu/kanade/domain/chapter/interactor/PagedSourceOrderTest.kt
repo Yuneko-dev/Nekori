@@ -71,6 +71,37 @@ class PagedSourceOrderTest {
         )
     }
 
+    @Test
+    fun chapterCandidatesPreventUnnecessaryAdjacentPageFetches() {
+        fun requests(previous: Long?, next: Long?) = adjacentPagedPagesToLoad(
+            currentPage = 4,
+            totalPages = 8,
+            previousCandidatePage = previous,
+            nextCandidatePage = next,
+            loadedPages = setOf(4),
+        )
+
+        // Sparse chapter lists can jump over both immediate neighbors.
+        assertEquals(listOf(3L, 5L), requests(previous = 1, next = 8))
+        assertEquals(emptyList<Long>(), requests(previous = 3, next = 5))
+        assertEquals(emptyList<Long>(), requests(previous = 4, next = 4))
+        assertEquals(listOf(5L), requests(previous = 3, next = 8))
+        assertEquals(listOf(3L), requests(previous = 1, next = 5))
+    }
+
+    @Test
+    fun finalPageCanBackfillItsPredecessorWithoutFetchingBeyondTheCatalog() {
+        val pages = adjacentPagedPagesToLoad(
+            currentPage = 8,
+            totalPages = 8,
+            previousCandidatePage = null,
+            nextCandidatePage = null,
+            loadedPages = setOf(8),
+        )
+
+        assertEquals(listOf(7L), pages)
+    }
+
     private data class LoadedChapter(
         val number: Int,
         val sourceOrder: Long,

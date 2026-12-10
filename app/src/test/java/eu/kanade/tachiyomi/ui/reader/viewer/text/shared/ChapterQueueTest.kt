@@ -13,6 +13,19 @@ class ChapterQueueTest {
     private fun queue() = ChapterQueue<Item> { it.id }
 
     @Test
+    fun `prepending a chapter without an id leaves the visible chapter and membership intact`() {
+        val q = queue()
+        q.append(Item(11))
+        q.append(Item(22))
+        q.currentIndex = 1
+
+        assertFalse(q.prepend(Item(null)))
+        assertEquals(listOf(Item(11), Item(22)), q.all)
+        assertEquals(setOf(11L, 22L), q.loadedIds)
+        assertEquals(Item(22), q.current())
+    }
+
+    @Test
     fun `empty queue reports correct flags`() {
         val q = queue()
         assertTrue(q.isEmpty())

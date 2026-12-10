@@ -1,0 +1,69 @@
+package eu.kanade.tachiyomi.ui.reader.loader
+
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import io.mockk.Called
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.manga.model.Manga
+
+class ChapterLoaderSourceRoutingTest {
+    private val path = "chapter//1/#part"
+    private val chapter = ReaderChapter(Chapter.create().copy(name = "One", url = path))
+    private val source = mockk<CatalogueSource> { every { isNovelSource } returns true }
+    private val downloads = mockk<DownloadManager>()
+    private val loader = ChapterLoader(
+        mockk(),
+        downloads,
+        mockk(),
+        Manga.create().copy(title = "Book", source = 42L),
+        source,
+        mockk(),
+        mockk(),
+    )
+
+    @Test
+    fun `reopen reuses the page and checks the exact chapter identity once`() = runBlocking {
+        every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns false
+        coEvery { source.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Original" })
+
+        loader.loadChapter(chapter)
+        val page = chapter.pages!!.single()
+        loader.loadChapter(chapter)
+
+        assertSame(page, chapter.pages!!.single())
+        assertSame(chapter, page.chapter)
+        assertEquals("Original", page.text)
+        verify(exactly = 1) { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) }
+        coVerify(exactly = 1) { source.getPageList(chapter.chapter) }
+    }
+
+    @Test
+    fun `forced reload bypasses download lookup and replaces the already loaded source page`() = runBlocking {
+        coEvery { source.getPageList(chapter.chapter) } returnsMany listOf(
+            listOf(Page(0, path).apply { text = "Old" }),
+            listOf(Page(0, path).apply { text = "Updated" }),
+        )
+
+        loader.loadChapter(chapter, forceFromSource = true)
+        val old = chapter.pages!!.single()
+        loader.loadChapter(chapter, forceFromSource = true)
+
+        val fresh = chapter.pages!!.single()
+        assertNotSame(old, fresh)
+        assertEquals("Updated", fresh.text)
+        assertEquals(path, fresh.url)
+        verify { downloads wasNot Called }
+    }
+}

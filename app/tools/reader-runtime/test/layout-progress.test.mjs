@@ -48,3 +48,30 @@ test('single known chapter uses whole-document load threshold', () => {
   assert.equal(shouldLoadNextChapter(state, boundaries, 0.8), true);
   assert.equal(shouldLoadNextChapter(state, boundaries, 0), true);
 });
+
+test('zero load threshold keeps one chapter ahead without fetching past an existing buffer', () => {
+  const boundaries = boundariesFromOffsets(['visible', 'buffered'], [0, 500], 1000);
+  const sample = (top) => computeVerticalProgress(top, 1000, 100, boundaries, true, 0.95);
+
+  // The visible chapter is marked complete, but its successor is already in the document.
+  const beforeDivider = sample(499);
+  assert.equal(beforeDivider.chapterProgress, 1);
+  assert.equal(shouldLoadNextChapter(beforeDivider, boundaries, 0), false);
+
+  const atDivider = sample(500);
+  assert.equal(atDivider.chapterId, 'buffered');
+  assert.equal(atDivider.chapterProgress, 0);
+  assert.equal(shouldLoadNextChapter(atDivider, boundaries, 0), true);
+});
+
+test('a tall last chapter loads its successor at its own viewport-adjusted threshold', () => {
+  const boundaries = boundariesFromOffsets(['long-prefix', 'tail'], [0, 2000], 2500);
+  const sample = (top) => computeVerticalProgress(top, 2500, 100, boundaries, true, 0.95);
+
+  const before = sample(2199);
+  assert.ok(before.progress > 0.5);
+  assert.equal(shouldLoadNextChapter(before, boundaries, 0.5), false);
+  const halfway = sample(2200);
+  assert.equal(halfway.chapterProgress, 0.5);
+  assert.equal(shouldLoadNextChapter(halfway, boundaries, 0.5), true);
+});

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -22,6 +23,7 @@ import org.junit.runner.RunWith
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -30,6 +32,37 @@ class ReaderActivityPreviewSmokeTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Test
+    fun heldFindShortcutDoesNotReopenAfterEscape() {
+        val reader = instrumentation.startActivitySync(
+            ReaderActivity.newPreviewIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as ReaderActivity
+        try {
+            awaitReaderReady(requireNotNull(findReaderWebView(reader)), reader)
+            val check = FutureTask {
+                val downTime = SystemClock.uptimeMillis()
+                fun dispatch(action: Int, code: Int, modifiers: Int = 0, repeats: Int = 0): Boolean =
+                    reader.dispatchKeyEvent(
+                        KeyEvent(downTime, SystemClock.uptimeMillis(), action, code, repeats, modifiers),
+                    )
+
+                assertFalse(reader.isFindInPageOpen())
+                assertTrue(dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON))
+                assertTrue(reader.isFindInPageOpen())
+                assertTrue(dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
+                assertFalse(reader.isFindInPageOpen())
+                assertTrue(dispatch(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+                assertTrue(dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON, repeats = 1))
+                assertFalse(reader.isFindInPageOpen())
+                assertTrue(dispatch(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_F))
+            }
+            instrumentation.runOnMainSync(check)
+            check.get()
+        } finally {
+            instrumentation.runOnMainSync { reader.finish() }
+        }
+    }
 
     @Test
     fun infiniteScrollToggleReloadsRealReader() {

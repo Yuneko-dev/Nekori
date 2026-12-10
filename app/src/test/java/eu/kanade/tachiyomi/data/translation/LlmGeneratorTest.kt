@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
@@ -141,6 +142,51 @@ class LlmGeneratorTest {
             "Model is missing for Provider",
             AiErrorCode.REQUEST_INVALID,
         )
+    }
+
+    @Test
+    fun `responses api prefers top level text and falls back to nested content`() = runTest {
+        val config = AiExecutionConfig(
+            provider = provider(AIProviderType.OPENAI).copy(apiMode = AIApiMode.RESPONSES),
+            apiKey = "test-key",
+        )
+        val nested = """"output":[{"content":[{"text":"nested"}]}]"""
+        for ((body, expected) in listOf(
+            """{"output_text":"primary",$nested}""" to LlmResult.Success("primary"),
+            """{$nested}""" to LlmResult.Success("nested"),
+            """{"output":[{"content":[]}]}""" to LlmResult.Failure(
+                "Provider returned no text",
+                AiErrorCode.SERVICE_UNAVAILABLE,
+            ),
+        )) {
+            respondingGenerator(body).generate(config, request) shouldBe expected
+        }
+    }
+
+    @Test
+    fun `gemini generation uses header authentication and reads candidate text`() = runTest {
+        val config = AiExecutionConfig(provider = provider(AIProviderType.GEMINI), apiKey = "test-key")
+        val generator = respondingGenerator("""{"candidates":[{"content":{"parts":[{"text":"translated"}]}}]}""") {
+            it.header("x-goog-api-key") shouldBe "test-key"
+            it.header("Authorization") shouldBe null
+            it.url.queryParameter("key") shouldBe null
+        }
+
+        generator.generate(config, request) shouldBe LlmResult.Success("translated")
+    }
+
+    private fun respondingGenerator(body: String, inspect: (Request) -> Unit = {}): LlmGenerator {
+        val preferences = mockk<TranslationPreferences>()
+        every { preferences.translationTimeoutMs().get() } returns 10_000L
+        every { preferences.aiRpmLimit().get() } returns 0
+        val network = mockk<NetworkHelper>()
+        every { network.client } returns OkHttpClient.Builder().addInterceptor { chain ->
+            val sent = chain.request()
+            inspect(sent)
+            Response.Builder().request(sent).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        return LlmGenerator(network, Json, preferences)
     }
 
     // Never touched on these paths: unstubbed mocks prove the guards run before any client is built.

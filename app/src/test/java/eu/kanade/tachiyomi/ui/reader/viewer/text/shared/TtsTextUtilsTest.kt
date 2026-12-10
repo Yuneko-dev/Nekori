@@ -7,6 +7,13 @@ import org.junit.jupiter.api.Test
 class TtsTextUtilsTest {
 
     @Test
+    fun `oversized word stays intact on either side of a chunk boundary`() {
+        val word = "characteristically"
+        assertEquals(listOf(word, "short"), TtsTextUtils.splitTextForTts("$word short", 8))
+        assertEquals(listOf("short", word), TtsTextUtils.splitTextForTts("short $word", 8))
+    }
+
+    @Test
     fun `media seek starts paragraphs at their first chunk and clamps out of range targets`() {
         val paragraphs = listOf(0, 0, 1, 3, 3)
         assertEquals(0, TtsTextUtils.getParagraphStartChunk(-1, paragraphs))

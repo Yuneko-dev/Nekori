@@ -443,6 +443,23 @@ class NovelReaderProxyServerTest {
         result.get(2, TimeUnit.SECONDS)
     }
 
+    @Test
+    fun `deleting an open sink discards partial bytes and rejects later commits`(@TempDir tempDir: Path) {
+        useSink(tempDir)
+        ready()
+        assertEquals(200, put(byteArrayOf(1, 2)))
+        val request = Request.Builder()
+            .url("${proxy.sinkEndpoint}/sink")
+            .header("Origin", SINK_ORIGIN)
+            .delete()
+            .build()
+
+        client.newCall(request).execute().use { assertEquals(200, it.code) }
+        Files.list(tempDir).use { assertEquals(0L, it.count()) }
+        assertEquals(409, commit())
+        client.newCall(request).execute().use { assertEquals(409, it.code) }
+    }
+
     private fun useSink(tempDir: Path, onNetworkActivity: () -> Unit = {}): NovelReaderProxyServer.Sink {
         proxy.close()
         val sink = NovelReaderProxyServer.Sink(mockDirectory(tempDir), SINK_ORIGIN)

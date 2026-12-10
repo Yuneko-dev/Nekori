@@ -1,12 +1,42 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import android.content.res.AssetManager
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NovelWebViewAssetLoaderTest {
+
+    @Test
+    fun `interceptor claims private requests and opens only valid packaged paths`() {
+        val assets = mockk<AssetManager>()
+        val loader = NovelWebViewAssetLoader(assets)
+        val path = "novel-reader/themes/reader light.css"
+        every { assets.open(path, AssetManager.ACCESS_STREAMING) } returns "body {}".byteInputStream()
+
+        assertNull(loader.intercept("https://example.org/assets/reader.css"))
+        assertNotNull(loader.intercept("https://nekori.reader/assets/"))
+        verify(exactly = 0) { assets.open(any(), any()) }
+
+        assertNotNull(loader.intercept("https://nekori.reader/assets/themes/reader%20light.css?v=2"))
+        verify(exactly = 1) { assets.open(path, AssetManager.ACCESS_STREAMING) }
+    }
+
+    @Test
+    fun `missing packaged asset is handled locally`() {
+        val assets = mockk<AssetManager>()
+        val path = "novel-reader/missing.js"
+        every { assets.open(path, AssetManager.ACCESS_STREAMING) } throws java.io.FileNotFoundException(path)
+
+        assertNotNull(NovelWebViewAssetLoader(assets).intercept("https://nekori.reader/assets/missing.js"))
+        verify(exactly = 1) { assets.open(path, AssetManager.ACCESS_STREAMING) }
+    }
 
     @Test
     fun `reader assets resolve below the fixed asset root`() {

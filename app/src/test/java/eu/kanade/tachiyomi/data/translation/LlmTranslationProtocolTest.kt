@@ -20,6 +20,30 @@ import tachiyomi.domain.translation.model.TranslationResult
 class LlmTranslationProtocolTest {
 
     @Test
+    fun `unreadable slots in a mixed response preserve their own source paragraphs`() {
+        val source = listOf("First", "Second", "Third", "Fourth", "Fifth")
+        val response = """{"paragraphs":[null,{"i":4},["unexpected"],"  ",{"i":0,"t":"Translated fifth"}]}"""
+
+        LlmResponseParser.parse(response, source, structuredOutput = true) shouldBe
+            listOf("First", "Second", "Third", "Fourth", "Translated fifth")
+    }
+
+    @Test
+    fun `out of range markers do not contaminate adjacent translations`() {
+        val response = "⟦2⟧Third<br>line⟦99999999999999999999⟧Discard⟦0⟧First⟦3⟧Also discard"
+
+        LlmResponseParser.parse(response, listOf("A", "B", "C"), structuredOutput = false) shouldBe
+            listOf("First", "B", "Third<br>line")
+    }
+
+    @Test
+    fun `unmarked text cannot replace multiple paragraphs`() {
+        shouldThrow<InvalidStructuredOutputException> {
+            LlmResponseParser.parse("One merged translation", listOf("One", "Two"), structuredOutput = false)
+        }
+    }
+
+    @Test
     fun `structured prompt uses json payload and custom guidelines`() {
         val prompt = LlmPromptBuilder.build(
             texts = listOf("One", "Two"),

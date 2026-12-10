@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -50,6 +51,40 @@ class NovelWebViewImageCacheTest {
             override suspend fun getPages(): List<ReaderPage> = emptyList()
             override suspend fun getPageDataStream(url: String): java.io.InputStream? =
                 fileMap[url]?.let { ByteArrayInputStream(it.copyOf()) }
+        }
+    }
+
+    @Test
+    fun `intercept supplies media types for embedded chapter assets`(@TempDir tempDir: Path) {
+        val cache = makeCache(tempDir.toFile())
+        val assets = mapOf(
+            "cover.JPEG" to "image/jpeg",
+            "art.svg?version=1.png" to "image/svg+xml",
+            "page.webp" to "image/webp",
+            "page.avif" to "image/avif",
+            "page.bmp" to "image/bmp",
+            "icon.ico" to "image/x-icon",
+            "theme.css" to "text/css",
+            "script.js" to "text/javascript",
+            "module.mjs" to "text/javascript",
+            "face.woff" to "font/woff",
+            "face.woff2" to "font/woff2",
+            "face.ttf" to "font/ttf",
+            "face.otf" to "font/otf",
+            "clip.mp4" to "video/mp4",
+            "clip.webm" to "video/webm",
+            "clip.ogg" to "video/ogg",
+            "clip.ogv" to "video/ogg",
+            "voice.mp3" to "audio/mpeg",
+            "voice.wav" to "audio/wav",
+            "voice.m4a" to "audio/mp4",
+            "captions.vtt" to "text/vtt",
+            "cover" to "image/jpeg",
+        )
+        for ((path, expected) in assets) {
+            val loader = fakeLoader(path to byteArrayOf(1))
+            val response = cache.interceptAndClose("tsundoku-novel-image://$path", 1L, loader)
+            assertEquals(expected, response?.mimeType, path)
         }
     }
 

@@ -45,6 +45,78 @@ class BackupProtoMigrationTest {
     )
 
     @Test
+    fun `legacy probe skips wrong wire envelope fields before finding a real record`() {
+        // A varint under the manga envelope field is not a nested record.
+        val opaque = byteArrayOf(0x08, 1)
+        val legacyStore = byteArrayOf(0xd2.toByte(), 6, 2, 0x40, 1)
+        val expectedStore = byteArrayOf(0xd2.toByte(), 6, 4, 0x80.toByte(), 0xf4.toByte(), 3, 1)
+
+        val migrated = BackupProtoMigration.migrateLegacyIsNovel(opaque + legacyStore)
+
+        assertEquals((opaque + expectedStore).toList(), migrated.toList())
+    }
+
+    @Test
+    fun `unsupported group before a legacy field leaves original bytes for the decoder`() {
+        val group = byteArrayOf(0x13, 0x18, 1, 0x14)
+        val manga = group + byteArrayOf(0x80.toByte(), 7, 1)
+        val envelope = byteArrayOf(0x0a, manga.size.toByte()) + manga
+
+        assertEquals(manga.toList(), BackupProtoMigration.migrateManga(manga).toList())
+        assertEquals(envelope.toList(), BackupProtoMigration.migrateLegacyIsNovel(envelope).toList())
+    }
+
+    @Test
+    fun `streamed records migrate only their own legacy varint and preserve opaque fields`() {
+        val fixed = byteArrayOf(0x11, 0x40, 1, 2, 3, 4, 5, 6, 7, 0x1d, 8, 9, 10, 11)
+        val oldManga = byteArrayOf(0x80.toByte(), 7, 1) // field 112
+        val oldStore = byteArrayOf(0x40, 0) // field 8, varint
+        val url = byteArrayOf(0x42, 1, 0x78) // field 8, string
+        val current = byteArrayOf(0x80.toByte(), 0xf4.toByte(), 3) // field 8000
+
+        val manga = BackupProtoMigration.migrateManga(fixed + oldStore + oldManga)
+        val store = BackupProtoMigration.migrateExtensionStore(fixed + oldManga + url + oldStore)
+
+        assertEquals((fixed + oldStore + current + byteArrayOf(1)).toList(), manga.toList())
+        assertEquals((fixed + oldManga + url + current + byteArrayOf(0)).toList(), store.toList())
+        assertTrue(manga === BackupProtoMigration.migrateManga(manga))
+        assertTrue(store === BackupProtoMigration.migrateExtensionStore(store))
+    }
+
+    @Test
+    fun `truncation after a legacy tag does not publish a partial migration`() {
+        val manga = byteArrayOf(0x80.toByte(), 7, 1, 0x12, 2, 0x78)
+        val store = byteArrayOf(0x40, 1, 0x12, 2, 0x78)
+        val envelope = byteArrayOf(0x0a, 3, 0x80.toByte(), 7, 1, 0x12, 2, 0x78)
+
+        assertEquals(manga.toList(), BackupProtoMigration.migrateManga(manga).toList())
+        assertEquals(store.toList(), BackupProtoMigration.migrateExtensionStore(store).toList())
+        assertEquals(envelope.toList(), BackupProtoMigration.migrateLegacyIsNovel(envelope).toList())
+    }
+
+    @Test
+    fun `whole backup migrates only length delimited manga records in a mixed envelope`() {
+        // Field 1 with fixed32 wire type: its payload resembles a legacy manga flag.
+        val opaque = byteArrayOf(0x0d, 0x80.toByte(), 7, 1, 0)
+        val current = byteArrayOf(0x0a, 4, 0x80.toByte(), 0xf4.toByte(), 3, 0)
+        val legacy = byteArrayOf(0x0a, 3, 0x80.toByte(), 7, 1)
+        val migrated = byteArrayOf(0x0a, 4, 0x80.toByte(), 0xf4.toByte(), 3, 1)
+
+        val result = BackupProtoMigration.migrateLegacyIsNovel(opaque + current + legacy + opaque)
+
+        assertEquals((opaque + current + migrated + opaque).toList(), result.toList())
+    }
+
+    @Test
+    fun `unsupported wire type after a migratable record preserves the entire original backup`() {
+        val legacy = byteArrayOf(0x0a, 3, 0x80.toByte(), 7, 1)
+        val group = byteArrayOf(0x13, 0x14) // Deprecated start and end group for field 2.
+        val original = legacy + group
+
+        assertEquals(original.toList(), BackupProtoMigration.migrateLegacyIsNovel(original).toList())
+    }
+
+    @Test
     fun `legacy isNovel at 112 is remapped to 8000 and decodes`() {
         val legacy = LegacyBackup(
             listOf(

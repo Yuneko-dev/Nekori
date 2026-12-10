@@ -308,7 +308,8 @@ class JsRuntimeBridgeTest {
     @Test
     fun pluginApiCompatibilityIsCheckedByTheRuntime() = runBlocking {
         val runtime = createRuntime()
-        for (version in listOf("undefined", "1", "0", "-1", "2", "1.5", "null", "'1'")) {
+        val supported = listOf("undefined", "1", "2")
+        for (version in supported + listOf("0", "-1", "3", "1.5", "null", "'1'")) {
             val code = """
                 exports.default = {
                   id: 'api.test', name: 'API test', version: '1', site: 'https://example.invalid',
@@ -316,7 +317,7 @@ class JsRuntimeBridgeTest {
                 };
             """.trimIndent()
             val payload = """{"id":"api.test","code":${quote(code)}}"""
-            if (version == "undefined" || version == "1") {
+            if (version in supported) {
                 runtime.call("plugin.load", payload)
             } else {
                 try {

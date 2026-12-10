@@ -77,3 +77,30 @@ test('isChallengeHtml and assertNoChallenge catch Cloudflare and cross-host redi
     err => isPluginError(err) && err.code === PluginError.Captcha && err.status === 403,
   );
 });
+
+test('relative chapter URLs and untitled chapter fragments do not imply a challenge', () => {
+  assert.equal(isChallengeHtml('<article>Chapter one</article>', '/chapter/1', '/chapter/2'), false);
+});
+
+test('plain objects carrying a known code are not PluginError instances', () => {
+  assert.equal(isPluginError({ code: PluginError.RateLimited }), false);
+});
+
+test('checkResponse preserves successful responses and reports errors even without a URL', () => {
+  const ok = { ok: true, status: 204 };
+  assert.equal(checkResponse(ok), ok);
+  for (const [status, options, code] of [
+    [429, { message: 'Back off' }, PluginError.RateLimited],
+    [404, { message: 'Gone', notFoundCode: PluginError.ChapterNotFound }, PluginError.ChapterNotFound],
+  ]) {
+    assert.throws(() => checkResponse({ ok: false, status, url: '' }, options),
+      err => isPluginError(err) && err.code === code && err.message === options.message &&
+        err.status === status && err.url === undefined);
+  }
+});
+
+test('single-label redirect hosts are compared and reported with the final URL', () => {
+  assert.doesNotThrow(() => assertNoChallenge('<p>OK</p>', 'http://reader/a', 'http://reader/b'));
+  assert.throws(() => assertNoChallenge('', 'http://reader/a', 'http://login/b', 'Sign in'),
+    err => isPluginError(err) && err.url === 'http://login/b' && err.message === 'Sign in');
+});

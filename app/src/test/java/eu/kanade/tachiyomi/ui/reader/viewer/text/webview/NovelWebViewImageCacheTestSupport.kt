@@ -11,9 +11,10 @@ internal fun testNovelWebViewImageCache(directory: File, scope: CoroutineScope) 
     }
 
 private class CloseableWebResourceResponse(
-    mimeType: String,
+    private val responseMimeType: String,
     encoding: String,
     private val body: InputStream,
-) : WebResourceResponse(mimeType, encoding, body) {
+) : WebResourceResponse(responseMimeType, encoding, body) {
+    override fun getMimeType(): String = responseMimeType
     override fun getData(): InputStream = body
 }

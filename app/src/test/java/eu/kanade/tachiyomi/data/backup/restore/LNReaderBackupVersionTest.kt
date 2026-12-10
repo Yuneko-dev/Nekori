@@ -78,4 +78,24 @@ class LNReaderBackupVersionTest {
         assertEquals(12_000L, normalizeLnReaderReadDuration(readDurationSeconds = 12L, timeSpentMilliseconds = 999L))
         assertEquals(999L, normalizeLnReaderReadDuration(readDurationSeconds = null, timeSpentMilliseconds = 999L))
     }
+
+    @Test
+    fun `unusable chapter asset URLs do not prevent rewriting the next valid poster`() {
+        val malformed = """<img src="file:///Novels/source/1/2/%zz">"""
+        val incomplete = """<img src="file:///Novels/source/1/2/">"""
+        val poster = """<video poster="file:///novels/source/1/2/images/front cover.jpg">"""
+
+        assertEquals(
+            malformed + incomplete + """<video poster="tsundoku-novel-image://images%2Ffront+cover.jpg">""",
+            rewriteLnReaderChapterAssetUrls(malformed + incomplete + poster),
+        )
+    }
+
+    @Test
+    fun `missing negative and oversized durations cannot create negative history`() {
+        assertEquals(0L, normalizeLnReaderReadDuration(null, null))
+        assertEquals(0L, normalizeLnReaderReadDuration(null, -1L))
+        assertEquals(0L, normalizeLnReaderReadDuration(-1L, 400L))
+        assertEquals(Long.MAX_VALUE / 1_000L * 1_000L, normalizeLnReaderReadDuration(Long.MAX_VALUE, null))
+    }
 }

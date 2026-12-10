@@ -13,6 +13,14 @@ class LibrarySearchSpecTest {
         LibrarySearchSpec.parse(query, useRegex, searchByUrl)
 
     @Test
+    fun `empty description filter does not compile a match-all regex`() {
+        val spec = parse("desc:   ", useRegex = true)
+        assertEquals(LibrarySearchSpec.Field.DESCRIPTION, spec.field)
+        assertEquals("", spec.term)
+        assertNull(spec.termRegex)
+    }
+
+    @Test
     fun `detects field prefixes case-insensitively and strips them`() {
         assertEquals(LibrarySearchSpec.Field.TITLE, parse("title:naruto").field)
         assertEquals("naruto", parse("Title:  naruto ").term)

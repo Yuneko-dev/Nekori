@@ -21,10 +21,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.io.File
 
 class LibraryUpdateJobStartNowTest {
     private lateinit var previousInjekt: InjektScope
@@ -123,6 +125,33 @@ class LibraryUpdateJobStartNowTest {
         )
         assertFalse(libraryRequest.captured.workSpec.input.getBoolean("restrict_to_novel", true))
         verify(exactly = 1) { continuation.enqueue() }
+    }
+
+    @Test
+    fun `500 selected IDs travel inline without a recovery file`() {
+        val requests = captureManualRequests()
+        val ids = LongArray(500) { Long.MAX_VALUE - it }
+
+        assertTrue(LibraryUpdateJob.startNow(context, mangaIds = ids))
+
+        val input = requests.single().workSpec.input
+        assertEquals(ids.toList(), input.getLongArray("manga_ids")?.toList())
+        assertFalse(input.keyValueMap.containsKey("ids_file"))
+    }
+
+    @Test
+    fun `501 selected IDs travel through the cache file in selection order`(@TempDir cacheDir: File) {
+        every { context.cacheDir } returns cacheDir
+        val requests = captureManualRequests()
+        val ids = LongArray(501) { Long.MAX_VALUE - it }
+
+        assertTrue(LibraryUpdateJob.startNow(context, mangaIds = ids))
+
+        val input = requests.single().workSpec.input
+        assertFalse(input.keyValueMap.containsKey("manga_ids"))
+        val file = File(requireNotNull(input.getString("ids_file")))
+        assertEquals(cacheDir.canonicalFile, file.canonicalFile.parentFile)
+        assertEquals(ids.toList(), file.readText().split(',').map(String::toLong))
     }
 
     private fun captureManualRequests(): MutableList<OneTimeWorkRequest> {

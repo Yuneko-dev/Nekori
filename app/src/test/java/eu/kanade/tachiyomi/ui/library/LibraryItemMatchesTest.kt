@@ -1,15 +1,14 @@
 package eu.kanade.tachiyomi.ui.library
 
+import io.mockk.every
+import io.mockk.spyk
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 
-/**
- * Covers field-prefixed matching only. The DEFAULT and SOURCE paths resolve the source name via
- * an Injekt-backed SourceManager and are exercised in instrumented/integration tests instead.
- */
 class LibraryItemMatchesTest {
 
     private fun item(
@@ -44,6 +43,51 @@ class LibraryItemMatchesTest {
 
     private fun spec(query: String, useRegex: Boolean = false, searchByUrl: Boolean = false) =
         LibrarySearchSpec.parse(query, useRegex, searchByUrl)
+
+    // Supply the displayed source name without initializing LibraryItem's process-wide Injekt lookup.
+    private fun searchableItem(genre: List<String>? = null): LibraryItem {
+        val row = spyk(item(title = "Winter Moon", url = "/works/712", genre = genre), recordPrivateCalls = true)
+        every { row getProperty "sourceName" } returns "River Press"
+        return row
+    }
+
+    @Test
+    fun `default search combines positive and negated terms across resident fields`() {
+        val row = searchableItem(listOf("Mystery", "Fantasy"))
+        assertTrue(row.matches(spec(" , ")))
+        assertTrue(row.matches(spec("wint.r, press, fant.*, -horror", useRegex = true)))
+        assertFalse(row.matches(spec("winter, -press")))
+        assertFalse(row.matches(spec("winter, horror")))
+    }
+
+    @Test
+    fun `default URL and tag matches respect independent switches`() {
+        val row = searchableItem(listOf("Mystery"))
+        assertTrue(row.matches(spec("712", searchByUrl = true), searchContent = false))
+        assertFalse(row.matches(spec("712")))
+        assertTrue(row.matches(spec("mystery")))
+        assertFalse(row.matches(spec("mystery", searchByUrl = true), searchContent = false))
+        assertFalse(searchableItem().matches(spec("mystery")))
+    }
+
+    @Test
+    fun `default search accepts whole-query database hits for this item only`() {
+        val row = searchableItem()
+        val query = spec("missing, elsewhere")
+        val own = setOf(row.id)
+        val other = setOf(row.id + 1)
+        val metadataHits = listOf(
+            metaIds(author = own),
+            metaIds(artist = own),
+            metaIds(description = own),
+            LibraryViewModel.MetadataMatchIds(altTitle = own),
+        )
+        for (hits in metadataHits) {
+            assertTrue(row.matches(query, metadataMatchIds = hits))
+        }
+        assertTrue(row.matches(query, chapterMatchIds = own))
+        assertFalse(row.matches(query, other, LibraryViewModel.MetadataMatchIds(other, other, other, other)))
+    }
 
     private fun metaIds(
         author: Set<Long> = emptySet(),
@@ -105,5 +149,43 @@ class LibraryItemMatchesTest {
     fun `id prefix matches numeric id`() {
         assertTrue(item(id = 99L).matches(spec("id:99")))
         assertFalse(item(id = 99L).matches(spec("id:100")))
+    }
+
+    @Test
+    fun `invalid title regex falls back to a case insensitive literal`() {
+        val query = spec("title:[draft", useRegex = true)
+        assertTrue(item(title = "[DRAFT] Winter Moon").matches(query))
+        assertFalse(item(title = "Draft Winter Moon").matches(query))
+    }
+
+    @Test
+    fun `explicit tag search bypasses content preference but requires a stored tag`() {
+        val query = spec("tag:fantasy")
+        assertTrue(item(genre = listOf("Fantasy")).matches(query, searchContent = false))
+        assertFalse(item(title = "Fantasy", genre = null).matches(query))
+    }
+
+    @Test
+    fun `invalid id queries never select a row even if its title matches`() {
+        val row = item(id = 0, title = "unknown")
+        assertFalse(row.matches(spec("id:unknown")))
+        assertFalse(row.matches(spec("id:9223372036854775808")))
+    }
+
+    @Test
+    fun `explicit source search ignores title genre and unrelated database hits`() {
+        val row = searchableItem(listOf("Winter"))
+        assertTrue(row.matches(spec("source:^river.*press$", useRegex = true), searchContent = false))
+        assertFalse(row.matches(spec("source:winter"), chapterMatchIds = setOf(row.id)))
+    }
+
+    @Test
+    fun `grid distinguishes hidden counts from zero and retains large unread totals`() {
+        val hidden = item()
+        val unread = Int.MAX_VALUE.toLong() + 1
+        val visible = hidden.copy(downloadCount = 0, unreadCount = unread, isLocal = true, sourceLanguage = "vi")
+
+        assertEquals(LibraryItem.Badges(-1, -1, false, ""), hidden.badges)
+        assertEquals(LibraryItem.Badges(0, unread, true, "vi"), visible.badges)
     }
 }

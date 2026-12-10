@@ -7,6 +7,21 @@ import org.junit.jupiter.api.Test
 class NovelPageCurlGeometryTest {
 
     @Test
+    fun `right to left curl mirrors the page without reversing its texture`() {
+        val turn = NovelPageCurlTurnDirection.FORWARD
+        val side = NovelPageCurlSide.FULL
+        val ltr = mesh(0.5f, turn, side)
+        val rtl = NovelPageCurlGeometry.createMesh(200f, 100f, 0.5f, NovelPageCurlReadingDirection.RTL, turn, side)
+
+        assertEquals(200f, rtl.spineX, EPSILON)
+        for (column in 0..NovelPageCurlGeometry.MESH_WIDTH) {
+            val opposite = NovelPageCurlGeometry.MESH_WIDTH - column
+            assertEquals(200f - vertexX(ltr, opposite), vertexX(rtl, column), EPSILON)
+            assertEquals(vertexY(ltr, opposite, 0), vertexY(rtl, column, 0), EPSILON)
+        }
+    }
+
+    @Test
     fun `single page uses the screen edge as its fixed spine`() {
         val forward = mesh(0f, NovelPageCurlTurnDirection.FORWARD, NovelPageCurlSide.FULL)
         val previousStart = mesh(0f, NovelPageCurlTurnDirection.BACKWARD, NovelPageCurlSide.FULL)

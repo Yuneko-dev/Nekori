@@ -37,6 +37,31 @@ class TranslationConcurrencyTest {
     }
 
     @Test
+    fun `completed titles can be requested again while unrelated requests stay pending`() {
+        val pending = PendingTitleTranslations()
+        listOf(7L, 8L, 9L).forEach { pending.add(it) }
+
+        pending.complete(listOf(9L, 7L, 7L))
+
+        pending.add(7) shouldBe true
+        pending.add(9) shouldBe true
+        pending.add(8) shouldBe false
+    }
+
+    @Test
+    fun `late completion of already cleared titles leaves a newer batch pending`() {
+        val pending = PendingTitleTranslations()
+        pending.add(7)
+        pending.clear()
+        pending.add(8)
+
+        pending.complete(listOf(7L))
+
+        pending.add(8) shouldBe false
+        pending.add(7) shouldBe true
+    }
+
+    @Test
     fun `never runs more values than the permit count allows`() = runTest {
         val active = AtomicInteger()
         val peak = AtomicInteger()

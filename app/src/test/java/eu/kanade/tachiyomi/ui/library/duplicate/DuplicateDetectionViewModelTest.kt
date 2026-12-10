@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
+import tachiyomi.source.local.LocalNovelSource
 
 class DuplicateDetectionViewModelTest {
 
@@ -65,6 +66,43 @@ class DuplicateDetectionViewModelTest {
         libraryFilterSnapshot = libraryFilterSnapshot,
         mangaDownloadCounts = mangaDownloadCounts,
     )
+
+    @Test
+    fun `downloaded filter includes local entries and remote entries with positive counts`() {
+        val groups = mapOf(
+            "dup" to listOf(
+                entry(1, source = LocalNovelSource.ID),
+                entry(2, source = 42),
+                entry(3, source = 42),
+                entry(4, source = 42),
+            ),
+        )
+        val state = baseState(
+            groups,
+            listingMode = true,
+            applyLibraryFilters = true,
+            mangaDownloadCounts = mapOf(2L to 1, 3L to 0),
+        )
+        fun ids(mode: TriState) = state.copy(
+            libraryFilterSnapshot = DuplicateDetectionViewModel.LibraryFilterSnapshot(filterDownloaded = mode),
+        ).computeFilteredGroups().getValue("dup").map { it.manga.id }
+
+        assertEquals(listOf(1L, 2L), ids(TriState.ENABLED_IS))
+        assertEquals(listOf(3L, 4L), ids(TriState.ENABLED_NOT))
+    }
+
+    @Test
+    fun `novel filter uses stored novel flag even for entries from the same source`() {
+        val novel = entry(1, source = 42).let { it.copy(manga = it.manga.copy(isNovel = true)) }
+        val other = entry(2, source = 42).let { it.copy(manga = it.manga.copy(isNovel = false)) }
+        val state = baseState(mapOf("dup" to listOf(novel, other)), listingMode = true, applyLibraryFilters = true)
+        fun ids(mode: TriState) = state.copy(
+            libraryFilterSnapshot = DuplicateDetectionViewModel.LibraryFilterSnapshot(filterNovel = mode),
+        ).computeFilteredGroups().getValue("dup").map { it.manga.id }
+
+        assertEquals(listOf(1L), ids(TriState.ENABLED_IS))
+        assertEquals(listOf(2L), ids(TriState.ENABLED_NOT))
+    }
 
     // Included/excluded tags, OR vs AND, case sensitivity
 

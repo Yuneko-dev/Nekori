@@ -8,6 +8,26 @@ import org.junit.jupiter.api.Test
 
 class NovelBackgroundSettingsTest {
     @Test
+    fun `restored auto size distinguishes a centered image from a tiled image`() {
+        val centered = NovelBackgroundSettings.decode("""{"size":"auto","position":"right"}""")
+        val tiled = NovelBackgroundSettings.decode("""{"size":"auto","position":"top left","repeat":true}""")
+
+        assertEquals("right", centered.position)
+        assertEquals("center", centered.mode)
+        assertEquals("top left", tiled.position)
+        assertEquals("tile", tiled.mode)
+    }
+
+    @Test
+    fun `restored contain size selects fit while omitted size selects fill`() {
+        val fit = NovelBackgroundSettings.decode("""{"image":"cover.png","size":"contain"}""")
+        val fill = NovelBackgroundSettings.decode("""{"image":"cover.png"}""")
+
+        assertEquals("fit", fit.mode)
+        assertEquals("fill", fill.mode)
+    }
+
+    @Test
     fun `switching display modes clears tile repeat and keeps the image and effects`() {
         val original = NovelBackgroundSettings(image = "photo.png", blur = 4, opacity = 70)
         val tile = original.withMode("tile")

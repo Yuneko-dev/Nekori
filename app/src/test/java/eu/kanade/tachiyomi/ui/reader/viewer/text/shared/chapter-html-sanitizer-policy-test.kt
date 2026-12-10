@@ -51,6 +51,30 @@ class ChapterHtmlSanitizerPolicyTest {
         }
     }
 
+    @Test
+    fun `relative responsive images resolve without splitting inline data or inventing empty candidates`() {
+        val inline = "data:image/png;base64,AAAA"
+        val chapter = "<base href='https://example.org/books/'><img srcset=',, cover.jpg,,, $inline 2x, hd.jpg 3x, '>"
+        val image = org.jsoup.Jsoup.parseBodyFragment(webView(chapter, false)).selectFirst("img")!!
+
+        assertEquals(
+            "https://example.org/books/cover.jpg, $inline 2x, https://example.org/books/hd.jpg 3x",
+            image.attr("srcset"),
+        )
+    }
+
+    @Test
+    fun `srcset tokenization distinguishes HTML whitespace and preserves grouped descriptor commas`() {
+        val candidates = ChapterHtmlBaseAndSafelist.srcsetCandidates(
+            "\tfirst\u00A0cover.jpg\u000C1x,\r\nsecond.jpg fn(a,(b,c)), third.jpg",
+        )
+
+        assertEquals(
+            listOf("first\u00A0cover.jpg" to "1x", "second.jpg" to "fn(a,(b,c))", "third.jpg" to null),
+            candidates,
+        )
+    }
+
     private fun webView(html: String, keepJs: Boolean) = HtmlUtils.sanitizeForRender(
         html,
         RenderTarget.WEB_VIEW,

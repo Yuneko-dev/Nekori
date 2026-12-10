@@ -1,0 +1,53 @@
+package eu.kanade.tachiyomi.data.backup
+
+import eu.kanade.tachiyomi.data.backup.models.backupChapterMapper
+import eu.kanade.tachiyomi.data.backup.models.backupChapterRawMemoMapper
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
+
+class BackupChapterMappingTest {
+
+    @Test
+    fun `both query shapes restore chapter state without normalizing the plugin path`() {
+        val path = "//part/01/#reading"
+        val rawMemo = """{ "note" : "café" }""".encodeToByteArray()
+        val memo = Json.parseToJsonElement(rawMemo.decodeToString()).jsonObject
+        val expected = Chapter.create().copy(
+            url = path,
+            name = "Interlude",
+            scanlator = "Volume A",
+            read = false,
+            bookmark = true,
+            lastPageRead = 17,
+            chapterNumber = 3.25,
+            sourceOrder = 21,
+            dateFetch = 31,
+            dateUpload = 41,
+            lastModifiedAt = 51,
+            version = 61,
+            memo = memo,
+        )
+        val decoded = backupChapterMapper(
+            101, 102, path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, 103, memo,
+        )
+        val raw = backupChapterRawMemoMapper(
+            path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, rawMemo,
+        )
+
+        assertArrayEquals(rawMemo, raw.memo)
+        assertEquals(expected, raw.toChapterImpl())
+        assertEquals(expected, decoded.toChapterImpl())
+    }
+
+    @Test
+    fun `absent raw memo restores as an empty object`() {
+        val backup = backupChapterRawMemoMapper("chapter", "Chapter", null, true, false, 0, 1.0, 0, 0, 0, 0, 0, null)
+
+        assertEquals(JsonObject(emptyMap()), backup.toChapterImpl().memo)
+    }
+}

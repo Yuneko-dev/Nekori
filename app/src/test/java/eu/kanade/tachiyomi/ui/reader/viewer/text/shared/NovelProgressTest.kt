@@ -8,6 +8,14 @@ import org.junit.jupiter.api.Test
 class NovelProgressTest {
 
     @Test
+    fun `only manual arrival at the end while TTS is idle proves completion`() {
+        assertFalse(NovelProgress.hasReadingEndProof(atEnd = false, manualInteraction = true, ttsPlaying = false))
+        assertFalse(NovelProgress.hasReadingEndProof(atEnd = true, manualInteraction = false, ttsPlaying = false))
+        assertFalse(NovelProgress.hasReadingEndProof(atEnd = true, manualInteraction = true, ttsPlaying = true))
+        assertTrue(NovelProgress.hasReadingEndProof(atEnd = true, manualInteraction = true, ttsPlaying = false))
+    }
+
+    @Test
     fun `progressToPercent rounds instead of truncating`() {
         assertEquals(98, NovelProgress.progressToPercent(0.976f))
         assertEquals(100, NovelProgress.progressToPercent(0.999f))

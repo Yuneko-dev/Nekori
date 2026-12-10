@@ -5,6 +5,46 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class NovelReaderProtocolTest {
+    private fun decode(kind: String, fields: String = "") = NovelReaderProtocol.decode(
+        "{\"protocolVersion\":1,\"documentId\":\"current\",\"kind\":\"$kind\"$fields}",
+        "current",
+    )
+
+    @Test
+    fun `commands require both a method and an opaque string correlation id`() {
+        val method = ",\"method\":\"chapter.reveal\""
+        val id = ",\"requestId\":\"00042\""
+        val decoded = requireNotNull(decode("command", method + id))
+        assertEquals("00042", decoded.requestId)
+        assertEquals("chapter.reveal", decoded.method)
+
+        for (kind in listOf("command", "cancel", "result")) {
+            for (badId in listOf("", ",\"requestId\":42", ",\"requestId\":\"  \"")) {
+                assertNull(decode(kind, method + badId), "$kind with '$badId'")
+            }
+        }
+        for (kind in listOf("event", "command")) {
+            for (badMethod in listOf("", ",\"method\":false", ",\"method\":\" \"")) {
+                assertNull(decode(kind, id + badMethod), "$kind with '$badMethod'")
+            }
+        }
+        assertEquals("cancel", decode("cancel", id)?.kind)
+    }
+
+    @Test
+    fun `results preserve arbitrary JSON while commands and events require object payloads`() {
+        val fields = ",\"method\":\"test\",\"requestId\":\"r\""
+        for (value in listOf("false", "null", "[\"one\",\"two\"]", "\"text\"")) {
+            val body = fields + ",\"payload\":$value"
+            assertEquals(value, decode("result", body)?.result?.toString())
+            assertNull(decode("event", body))
+            assertNull(decode("command", body))
+        }
+        val error = decode("result", fields + ",\"error\":{\"message\":\"failed\"}")
+        assertEquals("\"failed\"", error?.error?.get("message")?.toString())
+        assertNull(decode("result", fields + ",\"error\":\"failed\""))
+    }
+
     @Test
     fun `envelopes retain decimal identifiers and reject stale sessions`() {
         val wire = """{"protocolVersion":1,"documentId":"current","kind":"event","method":"progressChanged","payload":
