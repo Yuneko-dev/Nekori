@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -85,6 +86,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import tachiyomi.core.common.util.lang.launchIO
@@ -175,6 +177,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
     /** Background translation of the chapter after the current one. Dies with [viewModelScope]. */
     private val nextChapterPrefetch = ChapterPrefetch(viewModelScope)
+    private val chapterLoadsAhead = InFlightChapterLoads()
 
     private val contentPipeline = ContentPipeline(readerPreferences)
 
@@ -632,7 +635,7 @@ class ReaderViewModel @JvmOverloads constructor(
             published = true
         }
         if (published && newChapters.currChapter.state !is ReaderChapter.State.Error) {
-            prefetchNextChapterTranslation()
+            prefetchNextChapter()
         }
         published
     }
@@ -753,6 +756,8 @@ class ReaderViewModel @JvmOverloads constructor(
 
         return try {
             staleReload?.join()
+            // Its pages may already be loading ahead; a second load would only queue behind it.
+            chapter.chapter.id?.let { chapterLoadsAhead.awaitIfLoading(it) }
             withIOContext {
                 loadChapter(
                     loader = loader,
@@ -824,7 +829,12 @@ class ReaderViewModel @JvmOverloads constructor(
         }
         try {
             withIOContext {
-                loader.loadChapter(chapter)
+                val id = chapter.chapter.id
+                if (id == null) {
+                    loader.loadChapter(chapter)
+                } else {
+                    chapterLoadsAhead.run(id) { loader.loadChapter(chapter) }
+                }
             }
             logcat(LogPriority.INFO) {
                 "ReaderViewModel: prepare finished for chapter ${chapter.chapter.id}/${chapter.chapter.name}, state=${chapter.state}, pages=${chapter.pages?.size ?: 0}"
@@ -1007,43 +1017,76 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Translate the chapter after this one while the current one is still being read.
+     * Prepare the chapter after this one while the current one is still being read: translate it
+     * when translation runs ahead, otherwise load its pages when the reader loads ahead.
      *
-     * The result goes to the translation cache the reader already consults before translating, so
-     * nothing downstream has to know this ran - opening the next chapter simply finds it there.
+     * A translation goes to the translation cache the reader already consults before translating,
+     * and loaded pages stay on the chapter, so opening the next chapter simply finds them there.
      *
-     * This exists for the reader *without* infinite scroll, which had no pre-translation of any kind:
-     * every chapter opened on a cold provider request. With infinite scroll the append path already
-     * translates the next chapter, so this stands down rather than duplicate it.
+     * This is for the reader *without* infinite scroll, which had no read-ahead of any kind: every
+     * chapter opened on a cold request. With infinite scroll the append path already does this, so
+     * it stands down rather than duplicate it.
      */
-    private fun prefetchNextChapterTranslation() {
-        if (isPreview) return
+    private fun prefetchNextChapter() {
         val next = state.value.viewerChapters?.nextChapter
         val nextId = next?.chapter?.id
-        if (next == null || nextId == null ||
-            !translationPreferences.translationEnabled().get() ||
-            !translationPreferences.autoTranslateNextChapter().get() ||
-            // Infinite scroll already translates the next chapter on the way to appending it, and
-            // it appends without moving viewerChapters - so this would target the same chapter and
-            // pay the provider twice for it. There is nothing here for that mode to gain.
-            isInfiniteScrollActive()
-        ) {
+        val mode = nextChapterAhead(
+            isPreview = isPreview,
+            hasNextChapter = next != null && nextId != null,
+            // Infinite scroll already loads and translates the next chapter on the way to
+            // appending it, without moving viewerChapters, so this would fetch it twice.
+            isInfiniteScroll = isInfiniteScrollActive(),
+            translateAhead = translationPreferences.translationEnabled().get() &&
+                translationPreferences.autoTranslateNextChapter().get(),
+            loadAhead = readerPreferences.novelLoadNextChapterAhead.get(),
+            isNovelSource = manga?.let { sourceManager.get(it.source)?.isNovelSource() } == true,
+        )
+        if (next == null || nextId == null) {
             nextChapterPrefetch.cancel()
             return
         }
-        nextChapterPrefetch.start(nextId) { translateChapterAhead(next, nextId) }
+        when (mode) {
+            NextChapterAhead.NONE -> nextChapterPrefetch.cancel()
+            NextChapterAhead.TRANSLATE -> nextChapterPrefetch.start(nextId) { translateChapterAhead(next, nextId) }
+            NextChapterAhead.LOAD -> nextChapterPrefetch.start(nextId) { loadChapterAhead(next) }
+        }
     }
+
+    /**
+     * Loads [chapter]'s pages while the one before it is read, so opening it does not wait for the
+     * source. Without this the normal reader fetched each chapter only when it was opened, and a
+     * source read through a WebView often had to start that WebView again by then.
+     */
+    internal suspend fun loadChapterAhead(chapter: ReaderChapter) {
+        // Let the chapter on screen finish first; its directives are only known once it has.
+        getCurrentChapter()?.pages?.firstOrNull()?.let { current ->
+            withTimeoutOrNull(PREFETCH_TEXT_TIMEOUT_MS) {
+                current.statusFlow.first { isPageSettled(it, !current.text.isNullOrBlank()) }
+            }
+        }
+        if (currentChapterAsksNoPrefetch() ||
+            getCurrentChapter()?.pages?.firstOrNull()?.chapterContent?.isCheckpoint == true
+        ) {
+            return
+        }
+        preloadChapterPages(chapter)
+        val page = chapter.pages?.firstOrNull() ?: return
+        val loader = page.chapter.pageLoader ?: return
+        if (page.text.isNullOrBlank()) {
+            NovelPageLoader.awaitPageText("ReaderViewModel", page, loader, PREFETCH_TEXT_TIMEOUT_MS, viewModelScope)
+        }
+    }
+
+    private fun currentChapterAsksNoPrefetch(): Boolean =
+        // The viewer retains policy after noCache clears the page payload.
+        (state.value.viewer as? NovelWebViewViewer)?.currentDocumentNoPrefetch == true ||
+            getCurrentChapter()?.pages?.firstOrNull()?.chapterContent?.noPrefetch == true
 
     private fun isInfiniteScrollActive(): Boolean =
         (state.value.viewer as? NovelWebViewViewer)?.isInfiniteScrollEnabled() == true
 
     internal suspend fun translateChapterAhead(chapter: ReaderChapter, chapterId: Long) {
-        // The viewer retains policy after noCache clears the page payload.
-        if ((state.value.viewer as? NovelWebViewViewer)?.currentDocumentNoPrefetch == true ||
-            getCurrentChapter()?.pages?.firstOrNull()?.chapterContent?.noPrefetch == true
-        ) {
-            return
-        }
+        if (currentChapterAsksNoPrefetch()) return
         if (hasCachedTranslation(chapterId)) return
 
         preloadChapterPages(chapter)

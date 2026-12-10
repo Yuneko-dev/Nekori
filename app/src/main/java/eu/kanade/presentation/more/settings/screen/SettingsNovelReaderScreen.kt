@@ -812,6 +812,12 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.settings_reader_infinite_scroll_summary),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.novelLoadNextChapterAhead,
+                    title = stringResource(TDMR.strings.pref_novel_load_next_chapter_ahead),
+                    subtitle = stringResource(TDMR.strings.pref_novel_load_next_chapter_ahead_summary),
+                    enabled = !infiniteScrollEnabled,
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelHideChapterSeparator,
                     title = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
                     enabled = infiniteScrollEnabled && !readingLayout.isPaged,
