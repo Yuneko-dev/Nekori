@@ -572,7 +572,7 @@ class EpubWriterTest {
         val xhtml = buildEpub(customCss = null).text("OEBPS/chapter0000.xhtml")
         assertFalse(
             xhtml.contains(EpubWriter.CUSTOM_CSS_PATH),
-            "Chapter must not link tsundoku-style.css when CSS embedding is disabled",
+            "Chapter must not link nekori-style.css when CSS embedding is disabled",
         )
     }
 
@@ -629,11 +629,11 @@ class EpubWriterTest {
         val expectedHref = EpubWriter.CUSTOM_JS_PATH
         assertTrue(
             entries.text("OEBPS/chapter0000.xhtml").contains("""src="$expectedHref""""),
-            "Chapter 0 must reference tsundoku-script.js",
+            "Chapter 0 must reference nekori-script.js",
         )
         assertTrue(
             entries.text("OEBPS/chapter0001.xhtml").contains("""src="$expectedHref""""),
-            "Chapter 1 must reference tsundoku-script.js",
+            "Chapter 1 must reference nekori-script.js",
         )
     }
 
