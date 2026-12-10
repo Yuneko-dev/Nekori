@@ -13,6 +13,7 @@
     "test:coverage": "node --enable-source-maps --import ./tests/register-typescript.mjs --experimental-test-coverage --test-coverage-include=src/**/*.ts --test tests/*.test.mjs",
     "test:chapter": "node --experimental-strip-types --test tests/chapter-content.test.mjs",
     "test:plugin-error": "node --experimental-transform-types --test tests/plugin-error.test.mjs",
+    "test:webview-fetch": "node --experimental-strip-types --test tests/webview-fetch.test.mjs",
     "check": "pnpm run type-check && pnpm run lint && pnpm run format:check"
   },
   "codegenConfig": {

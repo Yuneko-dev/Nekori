@@ -48,6 +48,19 @@ export interface Spec extends TurboModule {
     mutationJson: string,
   ): Promise<void>;
 
+  /**
+   * Loads a page in the shared hidden WebView and resolves with `{ok, url, title, html}` as JSON.
+   * An empty string, a timeout of 0 or less, or a negative settle time means "not given". The
+   * caller checks the URL against the plugin's site first.
+   */
+  fetchViaWebview(
+    url: string,
+    waitForSelector: string,
+    timeoutMs: number,
+    settleMs: number,
+    userAgent: string,
+  ): Promise<string>;
+
   readonly onCommand: CodegenTypes.EventEmitter<JsCommand>;
 }
 
