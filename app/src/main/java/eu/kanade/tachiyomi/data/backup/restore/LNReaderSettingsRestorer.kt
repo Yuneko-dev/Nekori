@@ -34,7 +34,7 @@ import tachiyomi.domain.translation.service.TranslationPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-/** Restores only LNReader settings with a direct Tsundoku equivalent. */
+/** Restores only LNReader settings with a direct Nekori equivalent. */
 class LNReaderSettingsRestorer(
     private val json: Json = Injekt.get(),
     private val uiPreferences: UiPreferences = Injekt.get(),

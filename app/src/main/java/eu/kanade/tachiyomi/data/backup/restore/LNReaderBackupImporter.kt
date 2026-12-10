@@ -64,7 +64,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Imports LNReader backup files (.zip) into Tsundoku.
+ * Imports LNReader backup files (.zip) into Nekori.
  *
  * LNReader backup format:
  * ```
