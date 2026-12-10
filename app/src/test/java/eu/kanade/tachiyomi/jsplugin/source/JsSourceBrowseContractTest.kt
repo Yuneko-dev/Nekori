@@ -575,7 +575,7 @@ class JsSourceBrowseContractTest {
     @Test
     fun `chapter release times preserve offsets and reject invalid dates`() = runBlocking {
         respond = {
-            """{"__tsundokuLayout":"FLAT","totalPages":1,"chapters":[{"path":"iso","name":"A","page":"","releaseTime":"1970-01-01T02:00:01+02:00"},
+            """{"__nekoriLayout":"FLAT","totalPages":1,"chapters":[{"path":"iso","name":"A","page":"","releaseTime":"1970-01-01T02:00:01+02:00"},
                 {"path":"bad","name":"B","page":"","releaseTime":"not a date"},
                 {"path":"relative","name":"C","page":"","releaseTime":"2 weeks ago"}]}"""
         }
@@ -592,7 +592,7 @@ class JsSourceBrowseContractTest {
         val chapterPath = "//chapter//raw/#tail/"
         respond = {
             """
-                {"name":"Fresh","genres":[],"__tsundokuLayout":"FLAT","totalPages":1,
+                {"name":"Fresh","genres":[],"__nekoriLayout":"FLAT","totalPages":1,
                 "chapters":[{"name":"Chapter","path":"$chapterPath","page":""}]}
             """.trimIndent()
         }
@@ -677,7 +677,7 @@ class JsSourceBrowseContractTest {
         val path = " //chapter//#tail/ "
         respond = {
             """
-            {"__tsundokuLayout":"VOLUME","totalPages":1,"chapters":[
+            {"__nekoriLayout":"VOLUME","totalPages":1,"chapters":[
               {"path":"$path","page":"First","name":"A &amp; B","chapterNumber":0.5,"scanlator":["A","B"]},
               {"path":"$path","page":"Second","chapterNumber":"extra"},
               {"path":"end","page":"Second"}
@@ -698,7 +698,7 @@ class JsSourceBrowseContractTest {
     @ValueSource(strings = ["""{"page":"First"}""", """{"path":"missing-page"}""", "[]"])
     fun `invalid chapter rejects the list and identifies the offending index`(invalid: String) = runBlocking {
         respond = {
-            """{"__tsundokuLayout":"FLAT","totalPages":1,"chapters":[{"path":"ok","page":""},$invalid]}"""
+            """{"__nekoriLayout":"FLAT","totalPages":1,"chapters":[{"path":"ok","page":""},$invalid]}"""
         }
 
         val error = assertThrows<IllegalArgumentException> { source.getChapterList(existingNovel()) }

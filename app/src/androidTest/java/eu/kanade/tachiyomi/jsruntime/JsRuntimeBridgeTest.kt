@@ -436,7 +436,7 @@ class JsRuntimeBridgeTest {
             runtime.call("plugin.parseNovel", """{"id":"paged.test","path":"/novel"}"""),
         ).jsonObject
 
-        assertEquals("PAGED", result.getValue("__tsundokuLayout").jsonPrimitive.content)
+        assertEquals("PAGED", result.getValue("__nekoriLayout").jsonPrimitive.content)
         assertEquals("3", result.getValue("totalPages").jsonPrimitive.content)
         val chapter = result.getValue("chapters").jsonArray.single().jsonObject
         assertEquals("1", chapter.getValue("page").jsonPrimitive.content)
@@ -524,7 +524,7 @@ class JsRuntimeBridgeTest {
             runtime.call("plugin.parseNovel", """{"id":"volume.test","path":"/novel"}"""),
         ).jsonObject
 
-        assertEquals("VOLUME", result.getValue("__tsundokuLayout").jsonPrimitive.content)
+        assertEquals("VOLUME", result.getValue("__nekoriLayout").jsonPrimitive.content)
         assertEquals("0", result.getValue("totalPages").jsonPrimitive.content)
         val chapters = result.getValue("chapters").jsonArray
         assertEquals("Volume 1", chapters[0].jsonObject.getValue("page").jsonPrimitive.content)

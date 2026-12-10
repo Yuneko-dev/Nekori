@@ -609,7 +609,7 @@ class JsSource(
     }
 
     /**
-     * Convert Tsundoku FilterList back to JS filter object format for plugin.
+     * Convert the native FilterList back to JS filter object format for plugin.
      * Uses JsonObject builder to avoid kotlinx.serialization issues with Map<String, Any>.
      */
     private fun convertFiltersToJson(filters: FilterList): JsonObject {
@@ -1199,7 +1199,7 @@ class JsSource(
 
         try {
             val obj = json.parseToJsonElement(jsonResult).jsonObject
-            val layout = obj["__tsundokuLayout"]?.jsonPrimitive?.content
+            val layout = obj["__nekoriLayout"]?.jsonPrimitive?.content
                 ?.let(NovelLayout::valueOf)
                 ?: throw IllegalArgumentException("[$pluginId] parseNovel returned no layout")
             val totalPages = obj["totalPages"]?.jsonPrimitive?.content?.toLongOrNull()

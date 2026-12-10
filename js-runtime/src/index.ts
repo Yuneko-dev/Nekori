@@ -39,7 +39,6 @@ import { PluginContentType, PluginContentWarning } from './plugins/types';
 import type { Filters, FilterToValues } from './plugins/types/filterTypes';
 
 declare const global: {
-  __TSUNDOKU_JS_READY__?: boolean;
   crypto: { getRandomValues<T extends Uint8Array>(array: T): T };
 };
 
@@ -294,7 +293,7 @@ registerHandler('plugin.parseNovel', async args => {
     const novel = normalizePluginNovel(id, sourceNovel, paged);
     return {
       ...novel,
-      __tsundokuLayout: paged ? 'PAGED' : hasVolumePage ? 'VOLUME' : 'FLAT',
+      __nekoriLayout: paged ? 'PAGED' : hasVolumePage ? 'VOLUME' : 'FLAT',
     };
   } finally {
     await flushPluginStorage(runtimeKey);
@@ -353,9 +352,8 @@ registerHandler('plugin.parseChapter', async args => {
   }
 });
 
-AppRegistry.registerHeadlessTask('TsundokuJsRuntime', () => async () => {
+AppRegistry.registerHeadlessTask('NekoriJsRuntime', () => async () => {
   startBridge();
-  global.__TSUNDOKU_JS_READY__ = true;
   console.log('[nekori] headless JS runtime started');
   await new Promise<never>(() => {});
 });

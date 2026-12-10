@@ -50,6 +50,7 @@ import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TrailingWidgetBuffer
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsViewModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -282,7 +283,7 @@ private fun DetailsHeader(
 
             val strippedPkgName = extension.pkgName
                 .removePrefix("eu.kanade.tachiyomi.extension.")
-                .removePrefix("app.tsundoku.jsplugin.")
+                .removePrefix(JsPlugin.PKG_PREFIX)
 
             Text(
                 text = strippedPkgName,

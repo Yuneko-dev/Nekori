@@ -16,7 +16,7 @@
     "check": "pnpm run type-check && pnpm run lint && pnpm run format:check"
   },
   "codegenConfig": {
-    "name": "TsundokuJsRuntimeSpec",
+    "name": "NekoriJsRuntimeSpec",
     "type": "modules",
     "jsSrcsDir": "specs",
     "android": {

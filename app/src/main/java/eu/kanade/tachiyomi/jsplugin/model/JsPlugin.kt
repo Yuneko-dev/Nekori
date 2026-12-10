@@ -31,7 +31,7 @@ data class JsPlugin(
     var repositoryUrl: String? = null,
 ) {
     companion object {
-        /** Package name prefix for novel JS plugins - unique to tsundoku fork */
+        /** Package name prefix for novel JS plugins */
         const val PKG_PREFIX = "app.tsundoku.jsplugin."
 
         const val CONTENT_WARNING_SAFE = 1
