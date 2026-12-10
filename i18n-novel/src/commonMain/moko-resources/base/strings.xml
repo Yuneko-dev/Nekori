@@ -1392,6 +1392,21 @@
     <string name="tts_notification_progress">Paragraph %1$d of %2$d</string>
     <string name="tts_stop">Stop</string>
     <string name="novel_tts_background_playback_summary">Continue while the reader stays open; closing it or removing the app from recents stops playback.</string>
+    <!-- TTS sleep timer -->
+    <string name="tts_sleep_timer">Sleep timer</string>
+    <string name="tts_sleep_timer_time">Time</string>
+    <string name="tts_sleep_timer_chapters">Chapters</string>
+    <string name="tts_sleep_timer_hours">Hours</string>
+    <string name="tts_sleep_timer_minutes">Minutes</string>
+    <string name="tts_sleep_timer_chapter_count">Number of chapters</string>
+    <string name="tts_sleep_timer_start">Start timer</string>
+    <string name="tts_sleep_timer_cancel">Cancel timer</string>
+    <string name="tts_sleep_timer_invalid_time">Enter a time between 1 minute and 23 hours 59 minutes.</string>
+    <string name="tts_sleep_timer_invalid_chapters">Enter between 1 and 999 chapters.</string>
+    <string name="tts_sleep_timer_auto_next_needed">More than 1 chapter is read only when Auto-play next chapter is on.</string>
+    <string name="tts_sleep_timer_left_time">Speech pauses in %1$s.</string>
+    <string name="tts_sleep_timer_left_chapters">Speech stops after %1$d more chapter(s), this one included.</string>
+    <string name="tts_sleep_timer_chapters_short">%1$d ch</string>
     <string name="novel_tts_highlight_style">Highlight style</string>
     <string name="novel_tts_highlight_style_background">Background</string>
     <string name="novel_tts_highlight_style_underline">Underline</string>
