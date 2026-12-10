@@ -126,9 +126,9 @@ test('direct playback starts immediately; HLS waits for metadata and disables fr
   const { calls, media, player } = playback();
   await player.playDirect('/clip');
   assert.equal(media[0].src, '/clip');
-  await player.playHls('/stream', { tsundokuCaptureFragments: true });
+  await player.playHls('/stream', { nekoriCaptureFragments: true });
   assert.equal(media[1].src, '/stream');
-  assert.equal(media[1].source.engine.hlsJs.tsundokuCaptureFragments, false);
+  assert.equal(media[1].source.engine.hlsJs.nekoriCaptureFragments, false);
   assert.deepEqual(calls, ['play']);
   media[1].dispatchEvent(new Event('loadedmetadata'));
   assert.deepEqual(calls, ['play', 'play']);

@@ -158,7 +158,7 @@ try {
   await page.waitForFunction(() => window.runtimeReady);
   await page.evaluate(async () => {
     const player = await mediaHarness.setPlayer({});
-    await player.playHls("/stream.m3u8", { maxBufferLength: 17, tsundokuCaptureFragments: true });
+    await player.playHls("/stream.m3u8", { maxBufferLength: 17, nekoriCaptureFragments: true });
   });
   await page.waitForFunction(() => document.querySelector("hlsjs-video")?.currentTime > 0);
   assert.deepEqual(await page.evaluate(() => {
@@ -166,7 +166,7 @@ try {
     const shadow = document.querySelector("video-skin").shadowRoot;
     return {
       version: Hls.version, buffer: media.engine.config.maxBufferLength,
-      capture: media.engine.config.tsundokuCaptureFragments,
+      capture: media.engine.config.nekoriCaptureFragments,
       skip: !!shadow.querySelector(".nekori-skip-intro"),
       forbidden: shadow.querySelectorAll("media-pip-button,media-airplay-button,media-cast-button").length,
       theme: shadow.querySelector("media-container").dataset.theme,

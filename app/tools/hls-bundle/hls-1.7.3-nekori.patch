@@ -13,9 +13,9 @@ index d7e0d3085..df7394718 100644
 +      !keyData &&
 +      (
 +        this.config as HlsConfig & {
-+          tsundokuCaptureFragments?: boolean;
++          nekoriCaptureFragments?: boolean;
 +        }
-+      ).tsundokuCaptureFragments
++      ).nekoriCaptureFragments
 +    ) {
 +      const offset =
 +        this.demuxer instanceof TSDemuxer
@@ -59,12 +59,12 @@ index 96b0e59b8..c21f40bf9 100644
 +      // container is mp3 passed through as raw MPEG with an empty moof, so it gets no combined init
 +      // and the download falls back to the plaintext transport stream.
 +      if (
-+        (this.config as HlsConfig & { tsundokuCaptureFragments?: boolean })
-+          .tsundokuCaptureFragments &&
++        (this.config as HlsConfig & { nekoriCaptureFragments?: boolean })
++          .nekoriCaptureFragments &&
 +        tracks.audio &&
 +        tracks.audio.container !== 'audio/mpeg'
 +      ) {
-+        (tracks.video as any).tsundokuInitSegment = MP4.initSegment([
++        (tracks.video as any).nekoriInitSegment = MP4.initSegment([
 +          videoTrack,
 +          audioTrack,
 +        ]);

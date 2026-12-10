@@ -10,6 +10,6 @@ to its absolute `index.mjs` path. Tests generate temporary media and verify
 HLS/DASH/direct playback, live skin, controls, recovery, and decoded downloads
 (plain HLS, AES-128 and MP3 fallback, with and without workers).
 
-The HLS source patch is in `../hls-bundle/hls-1.7.3-tsundoku.patch`; `build.mjs`
+The HLS source patch is in `../hls-bundle/hls-1.7.3-nekori.patch`; `build.mjs`
 applies the equivalent changes to the npm distribution. Worker event forwarding
 is already fixed upstream. Keep download capture disabled during playback.
