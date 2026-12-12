@@ -831,7 +831,7 @@ class TranslationService(
             throw IllegalStateException("Source ${source.name} is not a novel source")
         }
 
-        val page = Page(0, chapter.url, chapter.url)
+        val page = Page(0, chapter.url, chapter.url).apply { workPath = manga.url }
 
         _progressState.update { it.copy(currentChapterProgress = PROGRESS_FETCH_START) }
 

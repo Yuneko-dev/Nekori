@@ -22,6 +22,7 @@ class LocalNovelPageLoader(
     private val chapter: ReaderChapter,
     private val source: Source,
     private val forceRefresh: Boolean = false,
+    private val workPath: String? = null,
 ) : PageLoader() {
 
     override var isLocal: Boolean = true
@@ -42,10 +43,10 @@ class LocalNovelPageLoader(
 
         return pages.mapIndexed { index, page ->
             ReaderPage(index, page.url, page.imageUrl).also { readerPage ->
-                // If the source already populated page.text (e.g. JsSource.getPageList fetches
-                // and stores the chapter HTML), copy it so loadPage() can skip a redundant fetch.
+                readerPage.workPath = workPath ?: page.workPath
+                // Preserve policy when a source supplied preloaded HTML alongside its page list.
                 if (!page.text.isNullOrBlank()) {
-                    readerPage.text = page.text
+                    readerPage.chapterContent = page.chapterContent
                     readerPage.status = Page.State.Ready
                 }
             }

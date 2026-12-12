@@ -10,7 +10,7 @@ class JsPluginModelTest {
     @Test
     fun `runtime metadata does not invent a repository language`() {
         val plugin = Json.decodeFromString<JsPlugin>(
-            """{"id":"example","name":"Example","site":"https://example.com","version":"1.0.0"}""",
+            """{"id":"example","name":"Example","baseUrl":"https://example.com","version":"1.0.0"}""",
         )
 
         assertEquals("", plugin.lang)
@@ -28,7 +28,7 @@ class JsPluginModelTest {
 
     @Test
     fun `content metadata matches LNReader display rules`() {
-        val plugin = plugin(contentWarning = 2, contentType = "image")
+        val plugin = plugin(contentWarning = 2, defaultContentType = "image")
 
         assertEquals("🖼️ Example", plugin.displayName())
         assertTrue(plugin.hasAdultContentWarning())
@@ -37,34 +37,33 @@ class JsPluginModelTest {
 
     @Test
     fun `mixed and video plugins disable infinite scroll`() {
-        assertFalse(plugin(contentType = "mixed").allowsInfiniteScroll())
-        assertFalse(plugin(contentType = "video").allowsInfiniteScroll())
-        assertTrue(plugin(contentType = "image").allowsInfiniteScroll())
+        assertFalse(plugin(defaultContentType = "mixed").allowsInfiniteScroll())
+        assertFalse(plugin(defaultContentType = "video").allowsInfiniteScroll())
+        assertTrue(plugin(defaultContentType = "image").allowsInfiniteScroll())
         assertTrue(plugin().allowsInfiniteScroll())
     }
 
     @Test
-    fun `only novel and legacy plugins allow paged reading`() {
-        assertTrue(plugin(contentType = "novel").allowsPagedReading())
+    fun `only novel plugins allow paged reading`() {
+        assertTrue(plugin(defaultContentType = "novel").allowsPagedReading())
         assertTrue(plugin().allowsPagedReading())
-        assertTrue(plugin(contentType = "").allowsPagedReading())
         listOf("mixed", "image", "video", "unknown").forEach { type ->
-            assertFalse(plugin(contentType = type).allowsPagedReading(), type)
+            assertFalse(plugin(defaultContentType = type).allowsPagedReading(), type)
         }
     }
 
     private fun plugin(
         contentWarning: Int = 0,
-        contentType: String? = null,
+        defaultContentType: String = "novel",
     ) = JsPlugin(
         id = "example",
         name = "Example",
-        site = "https://example.com",
+        baseUrl = "https://example.com",
         lang = "English",
         version = "1.0.0",
         url = "https://example.com/plugin.js",
-        iconUrl = "https://example.com/icon.png",
+        assets = JsPluginAssets(iconUrl = "https://example.com/icon.png"),
         contentWarning = contentWarning,
-        contentType = contentType,
+        defaultContentType = defaultContentType,
     )
 }

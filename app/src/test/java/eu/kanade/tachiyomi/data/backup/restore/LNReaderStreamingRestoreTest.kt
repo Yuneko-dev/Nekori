@@ -292,6 +292,7 @@ class LNReaderStreamingRestoreTest {
         }
         every { plugins.availablePlugins } returns MutableStateFlow(emptyList())
         every { plugins.installedPlugins } returns MutableStateFlow(emptyList())
+        coEvery { plugins.normalizeBackupPlugins(any()) } returns listOf(plugin)
         coEvery { plugins.installPluginFromBackup(any(), any(), any(), any(), any()) } returns
             BackupPluginInstallResult(plugin, installed = true)
         return LNReaderBackupImporter(

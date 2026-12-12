@@ -60,11 +60,10 @@ class JsSourceMainThreadTest {
                 plugin = JsPlugin(
                     id = "getter-site.source.test",
                     name = "Getter site source test",
-                    site = "",
+                    baseUrl = "",
                     lang = "English",
                     version = "1",
                     url = "https://example.com/plugin.js",
-                    iconUrl = "",
                 ),
                 code = """
                     exports.default = {
@@ -88,7 +87,7 @@ class JsSourceMainThreadTest {
 
         source.getMangaDetails(SManga.create().apply { url = "/book" })
 
-        assertEquals("https://selected.invalid", source.baseUrl)
+        assertEquals("https://selected.invalid/", source.baseUrl)
         assertEquals("https://selected.invalid/novel/book", source.resolveUrl("/book", isNovel = true))
         val forwarding = Injekt.get<NetworkHelper>().domainForwarding
         forwarding.put("https://selected.invalid", "https://forwarded.invalid", global = false)
@@ -106,11 +105,10 @@ class JsSourceMainThreadTest {
                 plugin = JsPlugin(
                     id = "path.source.test",
                     name = "Path source test",
-                    site = "https://example.invalid",
+                    baseUrl = "https://example.invalid",
                     lang = "English",
                     version = "1",
                     url = "https://example.com/plugin.js",
-                    iconUrl = "",
                 ),
                 code = """
                     exports.default = {
@@ -142,11 +140,10 @@ class JsSourceMainThreadTest {
                 plugin = JsPlugin(
                     id = "empty-page.source.test",
                     name = "Empty page source test",
-                    site = "https://example.invalid",
+                    baseUrl = "https://example.invalid",
                     lang = "English",
                     version = "1",
                     url = "https://example.com/plugin.js",
-                    iconUrl = "",
                 ),
                 code = """
                     let pageCalls = 0;
@@ -176,7 +173,7 @@ class JsSourceMainThreadTest {
         val error = runCatching { source.getPage("/book", "2", forceRefresh = false) }.exceptionOrNull()
         val chapters = source.getPage("/book", "2", forceRefresh = false)
 
-        assertTrue(error?.message.orEmpty().contains("parsePage(2) returned no chapters"))
+        assertTrue(error?.message.orEmpty().contains("getChapterPage(2) returned no chapters"))
         assertEquals(listOf("/chapter-1"), chapters.map { it.url })
     }
 
@@ -230,11 +227,10 @@ class JsSourceMainThreadTest {
                 plugin = JsPlugin(
                     id = "main-thread.test",
                     name = "Main thread test",
-                    site = "https://example.com",
+                    baseUrl = "https://example.com",
                     lang = "English",
                     version = "1",
                     url = "https://example.com/plugin.js",
-                    iconUrl = "",
                 ),
                 code = """
                     exports.default = {

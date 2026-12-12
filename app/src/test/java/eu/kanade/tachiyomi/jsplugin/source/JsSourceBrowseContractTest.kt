@@ -5,8 +5,10 @@ import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SManga
 import io.mockk.coEvery
 import io.mockk.every
@@ -26,7 +28,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -41,13 +42,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.Collections
-import java.util.concurrent.TimeoutException
 
 /** Public JsSource operations with only the typed Hermes transport mocked; no alternate fetch owner. */
 class JsSourceBrowseContractTest {
@@ -58,6 +59,7 @@ class JsSourceBrowseContractTest {
     private lateinit var source: JsSource
     private val calls = Collections.synchronizedList(mutableListOf<RpcCall>())
     private var respond: suspend (RpcCall) -> String = { error("Unexpected RPC ${it.method}") }
+    private var loadMetadata = canonicalMetadata()
 
     @BeforeEach
     fun setup() {
@@ -74,46 +76,37 @@ class JsSourceBrowseContractTest {
         coEvery { runtime.call(any(), any()) } coAnswers {
             val call = RpcCall(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject)
             calls += call
-            if (call.method == "plugin.load") "{}" else respond(call)
+            if (call.method == "plugin.load") loadMetadata else respond(call)
         }
-        source = JsSource(
-            InstalledJsPlugin(
-                plugin = JsPlugin(
-                    id = PLUGIN_ID,
-                    name = "Browse contract test",
-                    site = "https://example.invalid",
-                    lang = "English",
-                    version = "1",
-                ),
-                code = "exports.default = {};",
-                installedVersion = "1",
-                repositoryUrl = "https://example.invalid/plugins.json",
-            ),
-        )
+        source = createSource()
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `suggestions retain order and fall back to values for missing labels`(wrapped: Boolean) = runBlocking {
+    @Test
+    fun `canonical suggestions retain order and exact labels and values including empty strings`() = runBlocking {
         val rows = """
             [
-              null, 0, [], {}, {"value":null}, {"value":" "},
-              {"label":"Display","value":" id "}, {"value":"two"},
-              {"label":null,"value":"three"}, {"label":" ","value":"four"}
+              {"label":"Display","value":" id "}, {"label":"","value":""},
+              {"label":" ","value":"four"}
             ]
         """.trimIndent()
-        respond = { if (wrapped) """{"suggestions":$rows}""" else rows }
+        respond = { """{"suggestions":$rows}""" }
 
         val suggestions = source.getFilterSuggestions("author", "ad")
 
         assertEquals(
-            listOf("Display" to " id ", "two" to "two", "three" to "three", "four" to "four"),
+            listOf("Display" to " id ", "" to "", " " to "four"),
             suggestions.map { it.label to it.value },
         )
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["{", "null", "42", "{}", """{"suggestions":{}}""", "[]"])
+    @ValueSource(
+        strings = [
+            "{", "null", "42", "{}", """{"suggestions":{}}""", "[]", """[{"value":"old array"}]""",
+            """{"suggestions":["primitive"]}""", """{"suggestions":[{"value":"missing label"}]}""",
+            """{"suggestions":[{"label":"Number","value":42}]}""",
+        ],
+    )
     fun `malformed or empty suggestion responses yield no choices`(response: String) = runBlocking {
         respond = { response }
         assertTrue(source.getFilterSuggestions("author", "ad").isEmpty())
@@ -125,118 +118,52 @@ class JsSourceBrowseContractTest {
         Injekt = previousInjekt
     }
 
-    @Test
-    fun `named filter definitions preserve plugin keys chip values and autocomplete`() = runBlocking {
-        respond = {
-            """
-            {
-              "author.id":{"type":"Text","label":"Author","value":"Ada","autocomplete":true},
-              "unsupported":{"type":"Date"},
-              "tags":{"type":"MultiText","value":["a,b","",null,{}, "two words"]},
-              "finished":{"type":"Switch","value":true}
-            }
-            """.trimIndent()
-        }
+    @ParameterizedTest
+    @ValueSource(strings = ["popular", "latest", "search", "filters", "default-search"])
+    fun `explicit last page stops without a probe`(kind: String) = runBlocking {
+        respond = { rows("Last", RAW_PATH, hasNextPage = false) }
 
-        val filters = source.getFilterListAsync()
-        assertEquals(listOf("Author", "tags", "finished"), filters.map { it.name })
-        val author = filters[0] as JsSource.JsTextFilter
-        assertEquals("author.id", author.key)
-        assertEquals("Ada", author.state)
-        assertTrue(author.autocomplete)
-        val tags = filters[1] as JsSource.JsMultiTextFilter
-        assertEquals(listOf("a,b", "two words"), tags.state)
-        assertFalse(tags.autocomplete)
-        assertTrue((filters[2] as JsSource.JsSwitchFilter).state)
+        val result = request(kind, 1)
+
+        assertFalse(result.hasNextPage)
+        assertEquals(listOf(RAW_PATH), result.mangas.map { it.url })
+        assertEquals(1, calls.count { it.method != "plugin.load" })
     }
 
     @Test
-    fun `optional filter fields have usable empty defaults`() = runBlocking {
-        respond = {
-            """
-            {
-              "untyped":{},
-              "text":{"type":"Text","autocomplete":false},
-              "chips":{"type":"MultiText","autocomplete":true},
-              "picker":{"type":"Picker"},
-              "checks":{"type":"Checkbox"},
-              "switch":{"type":"Switch"},
-              "invalidSwitch":{"type":"Switch","value":"TRUE"},
-              "tri":{"type":"XCheckbox","options":["one"]},
-              "emptyTri":{"type":"XCheckbox","value":{}},
-              "invalidAutocomplete":{"type":"MultiText","autocomplete":"yes"},
-              "plainText":{"type":"Text"}
-            }
-            """.trimIndent()
-        }
+    fun `chapter calls retain raw work identity and cache separately for each work`() = runBlocking {
+        loadMetadata = canonicalMetadata()
+        respond = { """{"state":"ready","contentType":"novel","html":"<p>Structured &amp;lt; content</p>"}""" }
+        val chapterPath = " //chapter//#tail/ "
+        val first = Page(0, chapterPath).apply { workPath = RAW_PATH }
+        val second = Page(0, chapterPath).apply { workPath = "$RAW_PATH/" }
 
-        val filters = source.getFilterListAsync().associateBy { it.name }
-        assertFalse("untyped" in filters)
-        val text = filters.getValue("text") as JsSource.JsTextFilter
-        assertEquals("", text.state)
-        assertFalse(text.autocomplete)
-        assertFalse((filters.getValue("plainText") as JsSource.JsTextFilter).autocomplete)
-        val chips = filters.getValue("chips") as JsSource.JsMultiTextFilter
-        assertTrue(chips.state.isEmpty())
-        assertTrue(chips.autocomplete)
-        assertFalse((filters.getValue("invalidAutocomplete") as JsSource.JsMultiTextFilter).autocomplete)
-        assertEquals("", (filters.getValue("picker") as JsSource.JsSelectFilter).selectedValue())
-        assertTrue((filters.getValue("checks") as JsSource.JsCheckboxGroup).state.isEmpty())
-        assertFalse((filters.getValue("switch") as JsSource.JsSwitchFilter).state)
-        assertFalse((filters.getValue("invalidSwitch") as JsSource.JsSwitchFilter).state)
-        val tri = filters.getValue("tri") as JsSource.JsTriStateGroup
-        assertEquals(listOf("one"), tri.state.map { it.name })
-        assertTrue(tri.includedValues().isEmpty())
-        assertTrue(tri.excludedValues().isEmpty())
-        assertTrue((filters.getValue("emptyTri") as JsSource.JsTriStateGroup).state.isEmpty())
+        val original = source.fetchChapterContent(first)
+        assertEquals(original, source.fetchChapterContent(first))
+        source.fetchChapterContent(second)
+        assertEquals(2, calls.count { it.method == "plugin.chapter" })
+        assertEquals("<p>Structured &amp;lt; content</p>", original.html)
+        val chapterCalls = calls.filter { it.method == "plugin.chapter" }
+        assertEquals(listOf(RAW_PATH, "$RAW_PATH/"), chapterCalls.map { it.payload["work"]?.jsonPrimitive?.content })
+        assertTrue(chapterCalls.all { it.payload["path"]?.jsonPrimitive?.content == chapterPath })
+
+        source.invalidateChapterText(chapterPath)
+        source.fetchChapterContent(first)
+        source.fetchChapterContent(second)
+        assertEquals(4, calls.count { it.method == "plugin.chapter" })
     }
 
     @Test
-    fun `unknown type names sharing a hash with supported types are ignored`() = runBlocking {
-        val types = listOf("Text", "MultiText", "Picker", "Checkbox", "Switch", "XCheckbox")
-        respond = {
-            buildJsonObject {
-                types.forEach { type ->
-                    val collision = "${type[0] + 1}${type[1] - 31}${type.drop(2)}"
-                    assertEquals(type.hashCode(), collision.hashCode())
-                    put(type, buildJsonObject { put("type", collision) })
-                }
-                put("valid", buildJsonObject { put("type", "Text") })
-            }.toString()
-        }
-
-        assertEquals(listOf("valid"), source.getFilterListAsync().map { it.name })
+    fun `chapter calls reject missing owning work before sending an RPC`() = runBlocking {
+        assertThrows<IllegalArgumentException> { source.fetchChapterContent(Page(0, RAW_PATH)) }
+        assertTrue(calls.isEmpty())
     }
 
     @Test
-    fun `array filters retain original positions and select options by wire value`() = runBlocking {
-        respond = {
-            val options = """["Any",{"label":"Fiction","value":"fic"},{"label":"Drama"},{"value":"hidden"},[]]"""
-            """
-            [
-              null,
-              {"type":"Picker","options":$options,"value":"fic"},
-              {"type":"Checkbox","options":$options,"value":["Drama","fic"]},
-              {"type":"XCheckbox","options":$options,"value":{"include":["fic"],"exclude":["Drama"]}},
-              {"type":"Picker","options":$options,"value":"removed"}
-            ]
-            """.trimIndent()
-        }
-
-        val filters = source.getFilterListAsync()
-        assertEquals(listOf("filter_1", "filter_2", "filter_3", "filter_4"), filters.map { it.name })
-        val picker = filters[0] as JsSource.JsSelectFilter
-        assertEquals("filter_1", picker.key)
-        assertEquals(listOf("Any", "Fiction", "Drama"), picker.values.toList())
-        assertEquals("fic", picker.selectedValue())
-        val checks = filters[1] as JsSource.JsCheckboxGroup
-        assertEquals(listOf("Any", "Fiction", "Drama"), checks.state.map { it.name })
-        assertEquals(listOf("fic", "Drama"), checks.selectedValues())
-        val tri = filters[2] as JsSource.JsTriStateGroup
-        assertEquals(listOf("Any", "Fiction", "Drama"), tri.state.map { it.name })
-        assertEquals(listOf("fic"), tri.includedValues())
-        assertEquals(listOf("Drama"), tri.excludedValues())
-        assertEquals("Any", (filters[3] as JsSource.JsSelectFilter).selectedValue())
+    fun `v3 alternative title arrays keep embedded separators`() = runBlocking {
+        loadMetadata = canonicalMetadata()
+        respond = { """{"title":"Title","alternativeNames":["One, Two","Three / Four","A &amp; B"]}""" }
+        assertEquals(listOf("One, Two", "Three / Four", "A & B"), source.getMangaDetails(existingNovel()).altTitles)
     }
 
     @ParameterizedTest
@@ -280,164 +207,6 @@ class JsSourceBrowseContractTest {
             assertEquals(2, attempts)
         }
 
-    @ParameterizedTest
-    @ValueSource(strings = ["malformed", "all-invalid", "throw", "timeout"])
-    fun `failed probes keep current rows and next open without poisoning requested-page retry`(failure: String) =
-        runBlocking {
-            var pageTwoCalls = 0
-            respond = { call ->
-                if (call.page == 1) {
-                    rows("Current", RAW_PATH, hasNextPage = false)
-                } else {
-                    assertEquals(2, call.page)
-                    if (++pageTwoCalls <= 2) {
-                        when (failure) {
-                            "malformed" -> "{\"novels\":null}"
-                            "all-invalid" -> "{\"novels\":[{}]}"
-                            "timeout" -> throw TimeoutException("private-timeout")
-                            else -> error("private-probe-error")
-                        }
-                    } else {
-                        rows("Recovered", "//page-two/#tail/")
-                    }
-                }
-            }
-
-            val current = source.getPopularManga(1)
-            assertEquals(listOf(RAW_PATH), current.mangas.map { it.url })
-            assertTrue(current.hasNextPage)
-            assertEquals(1, pageTwoCalls)
-
-            assertThrows<JsSourceListingException> { source.getPopularManga(2) }
-            assertEquals(2, pageTwoCalls)
-            assertEquals(listOf("//page-two/#tail/"), source.getPopularManga(2).mangas.map { it.url })
-            assertEquals(3, pageTwoCalls)
-        }
-
-    @Test
-    fun `valid nonempty probes are consumed once with exact handler and runtime payload`() = runBlocking {
-        respond = { call ->
-            when {
-                call.page == 1 -> rows("Current", RAW_PATH, hasNextPage = false)
-                call.method == "plugin.searchNovels" -> rows("Search", "/search")
-                call.payload["showLatestNovels"]?.jsonPrimitive?.booleanOrNull == true -> rows("Latest", "/latest")
-                else -> rows("Popular", "//popular/${call.page}/#tail/")
-            }
-        }
-
-        assertTrue(source.getPopularManga(1).hasNextPage)
-        assertEquals(listOf("/latest"), source.getLatestUpdates(2).mangas.map { it.url })
-        assertEquals(listOf("/search"), source.getSearchManga(2, "O'Brien", FilterList()).mangas.map { it.url })
-        assertEquals(listOf("//popular/3/#tail/"), source.getPopularManga(3).mangas.map { it.url })
-        val before = calls.size
-
-        assertEquals(listOf("//popular/2/#tail/"), source.getPopularManga(2).mangas.map { it.url })
-        assertEquals(before, calls.size)
-        source.getPopularManga(2)
-        assertEquals(before + 1, calls.size)
-        assertTrue(calls.all { it.payload["id"] == JsonPrimitive(PLUGIN_ID) })
-        assertTrue(calls.all { it.payload["key"] == JsonPrimitive(PLUGIN_ID) })
-        assertEquals(
-            setOf("plugin.load", "plugin.popularNovels", "plugin.searchNovels"),
-            calls.map { it.method }.toSet(),
-        )
-        assertTrue(calls.filter { it.method == "plugin.popularNovels" }.all { "filters" !in it.payload })
-    }
-
-    @Test
-    fun `search probes cannot satisfy a different raw query`() = runBlocking {
-        val query = " O'Brien \\ //raw/#query "
-        respond = { call ->
-            rows(call.payload.getValue("query").jsonPrimitive.content, RAW_PATH, hasNextPage = call.page != 1)
-        }
-
-        source.getSearchManga(1, query, FilterList())
-        val before = calls.size
-        assertEquals("Other", source.getSearchManga(2, "Other", FilterList()).mangas.single().title)
-        assertEquals(before + 1, calls.size)
-        assertEquals(query, source.getSearchManga(2, query, FilterList()).mangas.single().title)
-        assertEquals(before + 1, calls.size)
-        val firstSearch = calls.single { it.method == "plugin.searchNovels" && it.page == 1 }
-        assertEquals(query, firstSearch.payload.getValue("query").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `filter probes are not shared with different filter values or omitted defaults`() = runBlocking {
-        respond = { call ->
-            val value = (call.payload["filters"] as? JsonObject)?.get("category")
-                ?.jsonObject?.getValue("value")?.jsonPrimitive?.content ?: "omitted"
-            rows(value, RAW_PATH, hasNextPage = call.page != 1)
-        }
-
-        source.getSearchManga(1, "", filters("one"))
-        val before = calls.size
-        assertEquals("two", source.getSearchManga(2, "", filters("two")).mangas.single().title)
-        assertEquals("omitted", source.getPopularManga(2).mangas.single().title)
-        assertEquals(before + 2, calls.size)
-        assertEquals("one", source.getSearchManga(2, "", filters("one")).mangas.single().title)
-        assertEquals(before + 2, calls.size)
-
-        val filterPayload = calls.first { it.payload["filters"] != null }.payload.getValue("filters").jsonObject
-        assertEquals(
-            buildJsonObject {
-                put("type", "Text")
-                put("value", "one")
-            },
-            filterPayload["category"],
-        )
-    }
-
-    @Test
-    fun `a valid empty probe closes paging and is consumed once`() = runBlocking {
-        respond = { call -> if (call.page == 1) rows("Current", RAW_PATH, hasNextPage = false) else "[]" }
-
-        val current = source.getPopularManga(1)
-        assertEquals(listOf(RAW_PATH), current.mangas.map { it.url })
-        assertFalse(current.hasNextPage)
-        val before = calls.size
-        val empty = source.getPopularManga(2)
-        assertTrue(empty.mangas.isEmpty())
-        assertFalse(empty.hasNextPage)
-        assertEquals(before, calls.size)
-        source.getPopularManga(2)
-        assertEquals(before + 1, calls.size)
-    }
-
-    @Test
-    fun `an expired probe refetches the requested page`() = runBlocking {
-        var pageTwoCalls = 0
-        respond = { call ->
-            if (call.page == 1) {
-                rows("Current", RAW_PATH, hasNextPage = false)
-            } else {
-                rows("Attempt ${++pageTwoCalls}", RAW_PATH)
-            }
-        }
-        source.getPopularManga(1)
-        val cache = browseProbeCache()
-        val entry = cache.entries.single()
-        cache[entry.key] = entry.value.first to 0L
-
-        assertEquals("Attempt 2", source.getPopularManga(2).mangas.single().title)
-        assertEquals(2, pageTwoCalls)
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["request", "probe"])
-    fun `listing and probe cancellation propagate without a listing wrapper`(phase: String) = runBlocking {
-        val cancellation = CancellationException("private-cancellation")
-        respond = { call ->
-            if (phase == "probe" && call.page == 1) {
-                rows("Current", RAW_PATH, hasNextPage = false)
-            } else {
-                throw cancellation
-            }
-        }
-
-        assertEquals(cancellation.message, assertThrows<CancellationException> { source.getPopularManga(1) }.message)
-        assertTrue(browseProbeCache().isEmpty())
-    }
-
     @Test
     fun `cancellation during plugin load is not wrapped as a listing failure`() = runBlocking {
         val cancellation = CancellationException("private-load-cancellation")
@@ -470,38 +239,6 @@ class JsSourceBrowseContractTest {
         }
     }
 
-    @Test
-    fun `a late probe answer after caller cancellation cannot populate the cache`() = runBlocking {
-        withTimeout(5_000) {
-            val started = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            var pageTwoCalls = 0
-            respond = { call ->
-                if (call.page == 1) {
-                    rows("Current", RAW_PATH, hasNextPage = false)
-                } else {
-                    if (++pageTwoCalls == 1) {
-                        started.complete(Unit)
-                        withContext(NonCancellable) { release.await() }
-                    }
-                    rows("Next", RAW_PATH)
-                }
-            }
-
-            val listing = async { source.getPopularManga(1) }
-            try {
-                started.await()
-                listing.cancel()
-            } finally {
-                release.complete(Unit)
-            }
-            assertThrows<CancellationException> { listing.await() }
-            assertTrue(browseProbeCache().isEmpty())
-            source.getPopularManga(2)
-            assertEquals(2, pageTwoCalls)
-        }
-    }
-
     @ParameterizedTest
     @ValueSource(strings = ["null", " ", "[]", "{\"name\":\"Novel\",\"genres\":[]}"])
     fun `detail parser failures do not silently return the existing metadata`(response: String) = runBlocking {
@@ -514,107 +251,14 @@ class JsSourceBrowseContractTest {
     }
 
     @Test
-    fun `chapter release times use the plugin relative units`() = runBlocking {
-        val ages = mapOf(
-            "2 seconds ago" to 2_000L,
-            "1 minute ago" to 60_000L,
-            "2 Hours Ago" to 7_200_000L,
-            "1 day ago" to 86_400_000L,
-            "2 months ago" to 60L * 86_400_000L,
-            "1 year ago" to 365L * 86_400_000L,
-        )
-        respond = {
-            val rows = ages.keys.joinToString { """{"path":"$it","page":"","releaseTime":"$it"}""" }
-            """{"chapters":[$rows]}"""
-        }
-        val before = System.currentTimeMillis()
-        val dates = source.getPage("/novel", "1", false).associate { it.url to it.date_upload }
-        val after = System.currentTimeMillis()
-        ages.forEach { (input, age) ->
-            assertTrue(dates.getValue(input) in (before - age)..(after - age), input)
-        }
-    }
-
-    @Test
-    fun `chapter release times accept English calendar dates and default malformed values to zero`() = runBlocking {
-        respond = {
-            """{"chapters":[
-                {"path":"calendar","page":"","releaseTime":" January 5, 2025 "},
-                {"path":"iso","page":"","releaseTime":"2025-01-05Tbad"},
-                {"path":"blank","page":"","releaseTime":"  "},
-                {"path":"overflow","page":"","releaseTime":"99999999999999999999 days ago"}
-            ]}"""
-        }
-        val dates = source.getPage("/novel", "1", false).associate { it.url to it.date_upload }
-        val midnight = java.time.LocalDate.of(2025, 1, 5).atStartOfDay(java.time.ZoneId.systemDefault())
-        assertEquals(
-            mapOf(
-                "calendar" to midnight.toInstant().toEpochMilli(),
-                "iso" to 0L,
-                "blank" to 0L,
-                "overflow" to 0L,
-            ),
-            dates,
-        )
-    }
-
-    @Test
-    fun `chapter scanlators clean scalar names and omit empty or unsupported metadata`() = runBlocking {
-        respond = {
-            """{"chapters":[
-                {"path":"scalar","page":"","scanlator":"  Team\u0001 A  "},
-                {"path":"blank","page":"","scanlator":" \u0001 "},
-                {"path":"object","page":"","scanlator":{"name":"ignored"}},
-                {"path":"null","page":"","scanlator":null}
-            ]}"""
-        }
-        val names = source.getPage("/novel", "1", false).associate { it.url to it.scanlator }
-        assertEquals(mapOf("scalar" to "Team A", "blank" to null, "object" to null, "null" to null), names)
-    }
-
-    @Test
-    fun `chapter release times preserve offsets and reject invalid dates`() = runBlocking {
-        respond = {
-            """{"__nekoriLayout":"FLAT","totalPages":1,"chapters":[{"path":"iso","name":"A","page":"","releaseTime":"1970-01-01T02:00:01+02:00"},
-                {"path":"bad","name":"B","page":"","releaseTime":"not a date"},
-                {"path":"relative","name":"C","page":"","releaseTime":"2 weeks ago"}]}"""
-        }
-        val before = System.currentTimeMillis()
-        val dates = source.getChapterList(existingNovel()).associate { it.url to it.date_upload }
-        assertEquals(1000L, dates["iso"])
-        assertEquals(0L, dates["bad"])
-        val age = 14L * 86_400_000L
-        assertTrue(dates.getValue("relative") in (before - age)..(System.currentTimeMillis() - age))
-    }
-
-    @Test
-    fun `failed details keep the shared raw parseNovel result until TTL without a second fetch owner`() = runBlocking {
-        val chapterPath = "//chapter//raw/#tail/"
-        respond = {
-            """
-                {"name":"Fresh","genres":[],"__nekoriLayout":"FLAT","totalPages":1,
-                "chapters":[{"name":"Chapter","path":"$chapterPath","page":""}]}
-            """.trimIndent()
-        }
-        val existing = existingNovel()
-
-        repeat(2) { assertThrows<IllegalArgumentException> { source.getMangaDetails(existing) } }
-        assertEquals(listOf(chapterPath), source.getChapterList(existing).map { it.url })
-        val parseCall = calls.single { it.method == "plugin.parseNovel" }
-        assertEquals(RAW_PATH, parseCall.payload.getValue("path").jsonPrimitive.content)
-        assertEquals(PLUGIN_ID, parseCall.payload.getValue("key").jsonPrimitive.content)
-        assertEquals(PLUGIN_ID, parseCall.payload.getValue("id").jsonPrimitive.content)
-    }
-
-    @Test
     fun `details prefer canonical fields and keep the listed novel identity`() = runBlocking {
         respond = {
             """
             {
-              "path":"/other","name":"A &amp; B","author":"C &amp; D","artist":"E &amp; F",
+              "path":"/other","title":"A &amp; B","authors":["C &amp; D"],"artists":["E &amp; F"],
               "summary":"<p>Hello &amp; welcome</p>","desc":"ignored","description":"ignored",
-              "genres":"Arts &amp; Crafts","tags":"ignored","genre":"ignored",
-              "alternativeNames":" A &amp; B, First ; Second / Third | ; Fourth &amp; Fifth ",
+              "genres":["Arts &amp; Crafts"],
+              "alternativeNames":["A &amp; B","First","Second","Third","Fourth &amp; Fifth"],
               "altNames":"ignored","cover":" /covers/new.jpg ","status":"Completed"
             }
             """.trimIndent()
@@ -633,40 +277,90 @@ class JsSourceBrowseContractTest {
         assertTrue(details.initialized)
     }
 
-    @Test
-    fun `legacy detail fields are accepted and missing listing metadata is retained`() = runBlocking {
-        val existing = existingNovel().apply {
-            author = "Listed author"
-            thumbnail_url = "https://example.invalid/listed.jpg"
+    @ParameterizedTest
+    @CsvSource(
+        "https://source.example/base//section,/covers/book.jpg",
+        "https://source.example/base//section,covers/book.jpg",
+        "https://source.example/base//section/,/covers/book.jpg",
+        "https://source.example/base//section/,covers/book.jpg",
+        "https://source.example/base//section///,/covers/book.jpg",
+        "https://source.example/base//section///,covers/book.jpg",
+    )
+    fun `relative browse and details covers join locally without changing raw identities`(
+        rawBaseUrl: String,
+        cover: String,
+    ) = runBlocking {
+        source = createSource(baseUrl = rawBaseUrl)
+        loadMetadata = canonicalMetadata(rawBaseUrl)
+        val chapterPath = " //chapter//cover/#tail/ "
+        respond = { call ->
+            when (call.method) {
+                "plugin.homepageAction" -> rows("Cover", RAW_PATH, hasNextPage = false, cover = cover)
+                "plugin.details" -> buildJsonObject {
+                    put("path", RAW_PATH)
+                    put("title", "Cover details")
+                    put("layout", "flat")
+                    put("cover", cover)
+                    put(
+                        "chapters",
+                        JsonArray(
+                            listOf(
+                                buildJsonObject {
+                                    put("path", chapterPath)
+                                    put("title", "Chapter")
+                                },
+                            ),
+                        ),
+                    )
+                }.toString()
+                "plugin.chapter" -> """{"state":"ready","contentType":"novel","html":"<p>Chapter</p>"}"""
+                else -> error("Unexpected RPC ${call.method}")
+            }
         }
-        respond = { """{"desc":"Short","description":"Long","tags":"Tag","genre":"Genre","altNames":"Alias"}""" }
-        val details = source.getMangaDetails(existing)
-        assertEquals(existing.title, details.title)
-        assertEquals(existing.author, details.author)
-        assertEquals(existing.thumbnail_url, details.thumbnail_url)
-        assertEquals("Short", details.description)
-        assertEquals("Tag", details.genre)
-        assertEquals(listOf("Alias"), details.altTitles)
-        assertEquals(SManga.UNKNOWN, details.status)
 
-        respond = { """{"description":"Long","genre":"Genre","altNames":" "}""" }
-        val legacy = source.getMangaDetails(existingNovel().apply { url = "/legacy" })
-        assertEquals("Long", legacy.description)
-        assertEquals("Genre", legacy.genre)
-        assertTrue(legacy.altTitles.isEmpty())
+        assertEquals(rawBaseUrl, source.baseUrl)
+        val browse = source.getPopularManga(1).mangas.single()
+        val details = source.getMangaDetails(browse)
+        val chapter = source.getChapterList(details).single()
+        val page = Page(0, chapter.url).apply { workPath = details.url }
+        source.fetchChapterContent(page)
+
+        val expectedCover = "https://source.example/base//section/covers/book.jpg"
+        assertEquals(expectedCover, browse.thumbnail_url)
+        assertEquals(expectedCover, details.thumbnail_url)
+        assertEquals(rawBaseUrl, source.baseUrl)
+        assertEquals(rawBaseUrl, source.getCurrentBaseUrl())
+        assertEquals(RAW_PATH, browse.url)
+        assertEquals(RAW_PATH, details.url)
+        assertEquals(chapterPath, chapter.url)
+        assertEquals(RAW_PATH, page.workPath)
+        assertEquals(chapterPath, page.url)
+        val detailsCall = calls.single { it.method == "plugin.details" }
+        assertEquals(JsonPrimitive(RAW_PATH), detailsCall.payload["path"])
+        val chapterCall = calls.single { it.method == "plugin.chapter" }
+        assertEquals(JsonPrimitive(RAW_PATH), chapterCall.payload["work"])
+        assertEquals(JsonPrimitive(chapterPath), chapterCall.payload["path"])
     }
 
     @Test
-    fun `details map plugin publication statuses including both hiatus spellings`() = runBlocking {
+    fun `details map canonical publication statuses without a legacy hiatus alias`() = runBlocking {
         for ((label, expected) in mapOf(
             "Ongoing" to SManga.ONGOING,
             "On Hiatus" to SManga.ON_HIATUS,
-            "OnHiatus" to SManga.ON_HIATUS,
+            "OnHiatus" to SManga.UNKNOWN,
             "Cancelled" to SManga.CANCELLED,
             "Licensed" to SManga.LICENSED,
+            "Publishing Finished" to SManga.PUBLISHING_FINISHED,
+            "STUB" to SManga.UNKNOWN,
+            "Inactive" to SManga.UNKNOWN,
             "Unrecognized" to SManga.UNKNOWN,
         )) {
-            respond = { buildJsonObject { put("status", label) }.toString() }
+            respond = {
+                buildJsonObject {
+                    put("title", "Title")
+                    put("status", label)
+                }.toString()
+            }
             val details = source.getMangaDetails(existingNovel().apply { url = "/status/$label" })
             assertEquals(expected, details.status, label)
         }
@@ -677,10 +371,10 @@ class JsSourceBrowseContractTest {
         val path = " //chapter//#tail/ "
         respond = {
             """
-            {"__nekoriLayout":"VOLUME","totalPages":1,"chapters":[
-              {"path":"$path","page":"First","name":"A &amp; B","chapterNumber":0.5,"scanlator":["A","B"]},
-              {"path":"$path","page":"Second","chapterNumber":"extra"},
-              {"path":"end","page":"Second"}
+            {"layout":"volume","chapters":[
+              {"path":"$path","page":"First","title":"A &amp; B","number":0.5,"scanlators":["A","B"]},
+              {"path":"$path","page":"Second","title":"Chapter 2"},
+              {"path":"end","page":"Second","title":"Chapter 3"}
             ]}
             """.trimIndent()
         }
@@ -695,15 +389,295 @@ class JsSourceBrowseContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["""{"page":"First"}""", """{"path":"missing-page"}""", "[]"])
+    @ValueSource(strings = ["""{"page":"First","title":"No path"}""", """{"path":"missing-title"}""", "[]"])
     fun `invalid chapter rejects the list and identifies the offending index`(invalid: String) = runBlocking {
         respond = {
-            """{"__nekoriLayout":"FLAT","totalPages":1,"chapters":[{"path":"ok","page":""},$invalid]}"""
+            """{"layout":"flat","chapters":[{"path":"ok","title":"Okay"},$invalid]}"""
         }
 
         val error = assertThrows<IllegalArgumentException> { source.getChapterList(existingNovel()) }
         assertEquals("[$PLUGIN_ID] returned an invalid chapter at index 1", error.message)
         assertTrue(source.getNovelStructure(RAW_PATH) == null)
+    }
+
+    @Test
+    fun `schemas flatten groups preserve effective values and refresh`() = runBlocking {
+        var count = 0
+        respond = { call ->
+            when (call.method) {
+                "plugin.filters" ->
+                    """{"definitions":[{"type":"group","label":"Group","children":[
+                  {"key":"category","label":"Label ${++count}","type":"text","defaultValue":"","autocomplete":true},
+                  {"type":"separator"},{"key":"rating","label":"Rating","type":"range","defaultValue":3}
+                ]}],"values":{"category":"Ada","rating":3}}"""
+                "plugin.filterSuggestions" -> """{"suggestions":[]}"""
+                else -> rows("Last", RAW_PATH, false)
+            }
+        }
+        val first = source.getFilterListAsync()
+        assertEquals("Label 1", first.first().name)
+        assertEquals("Ada", (first.first() as JsSource.JsTextFilter).state)
+        assertTrue((first.first() as JsSource.JsTextFilter).autocomplete)
+        assertTrue(first.last() is Filter.Header)
+        assertTrue(first.last().name.contains("range"))
+        assertEquals("Label 2", source.getFilterListAsync().first().name)
+        source.getSearchManga(8, "query", filters("raw / value"))
+        source.getFilterSuggestions("category", "q", filters("pending"))
+        val search = calls.single { it.method == "plugin.search" }
+        assertEquals(8, search.page)
+        assertEquals(JsonPrimitive("raw / value"), search.payload["filters"]?.jsonObject?.get("category"))
+        val suggestions = calls.single { it.method == "plugin.filterSuggestions" }
+        assertEquals(JsonPrimitive("pending"), suggestions.payload["values"]?.jsonObject?.get("category"))
+        assertEquals("English", calls.first().payload["language"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `native filter controls preserve canonical empty values rather than inventing defaults`() = runBlocking {
+        respond = {
+            """{"definitions":[
+              {"key":"pick","label":"Picker","type":"picker","defaultValue":"", "options":[{"label":"","value":""}]},
+              {"key":"multi","label":"Multi","type":"multitext","defaultValue":[]},
+              {"key":"switch","label":"Switch","type":"switch","defaultValue":true},
+              {"key":"check","label":"Check","type":"checkbox","defaultValue":[],"options":[{"label":"Empty","value":""}]}
+            ],"values":{"pick":"","multi":[""," value,word "],"switch":false,"check":[""]}}"""
+        }
+        val filters = source.getFilterListAsync()
+        val picker = filters.filterIsInstance<JsSource.JsSelectFilter>().single()
+        assertEquals(listOf("" to ""), picker.options)
+        assertEquals("", picker.selectedValue())
+        assertEquals(listOf("", " value,word "), filters.filterIsInstance<JsSource.JsMultiTextFilter>().single().state)
+        assertFalse(filters.filterIsInstance<JsSource.JsSwitchFilter>().single().state)
+        assertEquals(listOf(""), filters.filterIsInstance<JsSource.JsCheckboxGroup>().single().selectedValues())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            """{"definitions":[{"key":"a","label":"A","type":"picker","defaultValue":"old","options":["old"]}],"values":{"a":"old"}}""",
+            """{"definitions":[{"key":"a","label":"A","type":"switch","defaultValue":false}],"values":{"a":"false"}}""",
+            """{"definitions":[{"key":"a","label":"A","type":"text","defaultValue":""}],"values":{"a":7}}""",
+        ],
+    )
+    fun `legacy primitive options and coerced filter values do not become native controls`(
+        response: String,
+    ) = runBlocking {
+        respond = { response }
+        assertTrue(source.getFilterListAsync().isEmpty())
+    }
+
+    @Test
+    fun `settings use canonical effective values without raw storage reads`() = runBlocking {
+        var count = 0
+        respond = { call ->
+            assertEquals("plugin.settings", call.method)
+            count++
+            """{"definitions":[{"key":"mirror","label":"Mirror","type":"switch","defaultValue":true},
+              {"key":"session","label":"Session","type":"text","defaultValue":"","persistence":"session"}],
+              "values":{"mirror":false,"session":"current"}}"""
+        }
+        val settings = source.getPluginSettingRows()
+        assertEquals(listOf("mirror", "session"), settings.map { it.key })
+        assertEquals(JsonPrimitive(false), settings.first().definition["value"])
+        assertTrue(settings.last().definition["reason"]!!.jsonPrimitive.content.contains("session"))
+        source.getPluginSettingRows()
+        assertEquals(2, count)
+    }
+
+    @Test
+    fun `base URL metadata keeps exact trailing slashes without source inspection`() = runBlocking {
+        source = createSource(baseUrl = "https://initial.invalid//")
+        assertEquals("https://initial.invalid//", source.baseUrl)
+        loadMetadata = canonicalMetadata("https://loaded.invalid///")
+        assertEquals("https://loaded.invalid///", source.getCurrentBaseUrl())
+    }
+
+    @Test
+    fun `runtime metadata preserves non HTTP base URL and normalized image request fields`() = runBlocking {
+        loadMetadata = canonicalMetadata("legacy-protocol://host//").replace(
+            "\"imageRequestInit\":{}",
+            """"imageRequestInit":{"method":"POST","headers":{"Referer":"opaque // value"},"body":"image=1"}""",
+        )
+        assertEquals("legacy-protocol://host//", source.getCurrentBaseUrl())
+        assertEquals(
+            JsImageRequestInit("POST", mapOf("Referer" to "opaque // value"), "image=1"),
+            source.getImageRequestInit(),
+        )
+    }
+
+    @Test
+    fun `old or incomplete runtime metadata is not accepted as canonical load success`() = runBlocking {
+        for (metadata in listOf(
+            "{}",
+            """{"apiVersion":3,"site":"https://old.invalid"}""",
+            canonicalMetadata().replace("\"apiVersion\":3", "\"apiVersion\":2"),
+        )) {
+            source = createSource()
+            loadMetadata = metadata
+            assertThrows<IllegalArgumentException> { source.getCurrentBaseUrl() }
+        }
+    }
+
+    @Test
+    fun `document storage uses generic host capability and snapshot operations`() = runBlocking {
+        respond = { call ->
+            when (call.method) {
+                "host.capabilities" -> """{"documentStorage":true}"""
+                "host.documentStorageSet" -> "null"
+                else -> error("Unexpected RPC ${call.method}")
+            }
+        }
+        assertTrue(source.usesWebStorage())
+        source.saveWebStorageSnapshot("""{"localStorage":{"token":"local"},"sessionStorage":{"nonce":"session"}}""")
+        withTimeout(5_000) {
+            while (calls.none { it.method == "host.documentStorageSet" }) kotlinx.coroutines.yield()
+        }
+        val snapshot = calls.single { it.method == "host.documentStorageSet" }
+        assertEquals(Json.parseToJsonElement("""{"token":"local"}"""), snapshot.payload["localStorage"])
+        assertEquals(Json.parseToJsonElement("""{"nonce":"session"}"""), snapshot.payload["sessionStorage"])
+        assertTrue(calls.none { it.method.startsWith("plugin.webStorage") })
+    }
+
+    @Test
+    fun `document storage capability requires a Boolean instead of a legacy truthy scalar`() = runBlocking<Unit> {
+        respond = { """{"documentStorage":"true"}""" }
+        assertThrows<IllegalArgumentException> { source.usesWebStorage() }
+    }
+
+    @Test
+    fun `quoted snapshots are not decoded as a second JSON document`() = runBlocking {
+        val quoted = JsonPrimitive("""{"localStorage":{"token":"local"},"sessionStorage":{}}""").toString()
+        source.saveWebStorageSnapshot(quoted)
+        withTimeout(5_000) {
+            applicationScope.coroutineContext[kotlinx.coroutines.Job]!!.children.toList().forEach { it.join() }
+        }
+        assertTrue(calls.none { it.method == "host.documentStorageSet" })
+    }
+
+    @Test
+    fun `quoted chapter JSON is not treated as canonical chapter data`() = runBlocking<Unit> {
+        respond = { JsonPrimitive("""{"state":"ready","contentType":"novel","html":"text"}""").toString() }
+        assertThrows<IllegalArgumentException> {
+            source.fetchChapterContent(Page(0, RAW_PATH).apply { workPath = "/work" })
+        }
+    }
+
+    @Test
+    fun `URL resolution sends canonical work and chapter kinds with untouched paths`() = runBlocking {
+        val forwarding = Injekt.get<NetworkHelper>().domainForwarding
+        every { forwarding.rewrite(any(), fromJsPlugin = true) } answers { firstArg() }
+        respond = { """{"url":"https://resolved.invalid//"}""" }
+        source.resolveUrl(RAW_PATH, isNovel = true)
+        source.resolveUrl(RAW_PATH, isNovel = false)
+        val resolutions = calls.filter { it.method == "plugin.resolveUrl" }
+        assertEquals(listOf("work", "chapter"), resolutions.map { it.payload["kind"]?.jsonPrimitive?.content })
+        assertTrue(resolutions.all { it.payload["path"] == JsonPrimitive(RAW_PATH) && "isNovel" !in it.payload })
+    }
+
+    @Test
+    fun `homepage and search use canonical actions and never probe`() = runBlocking {
+        respond = { rows("Page", RAW_PATH, false) }
+        source.getPopularManga(1)
+        source.getLatestUpdates(2)
+        source.getSearchManga(3, " O'Brien /#query ", FilterList())
+        val homepage = calls.filter { it.method == "plugin.homepageAction" }
+        assertEquals(
+            listOf("popular", "latest"),
+            homepage.map {
+                it.payload.getValue("action").jsonObject.getValue("type").jsonPrimitive.content
+            },
+        )
+        assertTrue(homepage.all { "filters" !in it.payload })
+        assertEquals(
+            " O'Brien /#query ",
+            calls.single {
+                it.method == "plugin.search"
+            }.payload.getValue("query").jsonPrimitive.content,
+        )
+        assertEquals(4, calls.size)
+        assertTrue(
+            calls.all {
+                it.payload["id"] == JsonPrimitive(PLUGIN_ID) &&
+                    it.payload["key"] == JsonPrimitive(PLUGIN_ID)
+            },
+        )
+    }
+
+    @Test
+    fun `checkpoint policy maps canonical message and never caches interactive content`() = runBlocking {
+        respond = { """{"state":"checkpoint","contentType":"mixed","html":"<p>Sign in</p>","message":"Sign in"}""" }
+        val page = Page(0, RAW_PATH).apply { workPath = "/owning-work" }
+        val content = source.fetchChapterContent(page)
+        assertTrue(content.isCheckpoint)
+        assertTrue(content.noCache && content.noPrefetch)
+        assertEquals("Sign in", content.checkpointMessage)
+        assertEquals("mixed", content.type)
+        source.fetchChapterContent(page)
+        assertEquals(2, calls.count { it.method == "plugin.chapter" })
+        assertThrows<IllegalStateException> { source.fetchPageText(page) }
+        Unit
+    }
+
+    @Test
+    fun `canonical chapter HTML is passed through unchanged`() = runBlocking {
+        loadMetadata = canonicalMetadata()
+        source = createSource(apiVersion = 3)
+        respond = { """{"state":"ready","contentType":"novel","html":"<p>&amp;lt;escaped&amp;gt;</p>"}""" }
+        val html = source.fetchChapterContent(Page(0, RAW_PATH).apply { workPath = "/owning-work" }).html
+        assertEquals("<p>&amp;lt;escaped&amp;gt;</p>", html)
+    }
+
+    @Test
+    fun `paged details contain first-page chapters while requested page payload is numeric`() = runBlocking {
+        respond = { call ->
+            if (call.method == "plugin.details") {
+                """{"title":"Paged","layout":"paged","totalPages":3,"chapters":[
+              {"path":"raw/1/","title":"First"}]}"""
+            } else {
+                """{"chapters":[{"path":"raw/3/","title":"Third","releasedAt":"1970-01-01T02:00:01.000+02:00","scanlators":["A","B"]}]}"""
+            }
+        }
+        source.getChapterList(existingNovel())
+        assertEquals(mapOf("raw/1/" to "1"), source.getNovelStructure(RAW_PATH)!!.chapterPages)
+        val chapters = source.getPage(RAW_PATH, "3", false)
+        assertEquals(1000L, chapters.single().date_upload)
+        assertEquals("A, B", chapters.single().scanlator)
+        val page = calls.single { it.method == "plugin.getChapterPage" }
+        assertEquals(JsonPrimitive(3), page.payload["page"])
+        assertEquals(RAW_PATH, page.payload["path"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `canonical release timestamps convert normalized ISO dates to native epoch values`() = runBlocking {
+        respond = {
+            """{"chapters":[
+              {"path":"normalized","title":"Normalized","releasedAt":"2025-01-05T00:00:00.000Z"},
+              {"path":"invalid","title":"Invalid","releasedAt":"not a date"},
+              {"path":"offset","title":"Offset","releasedAt":"1970-01-01T02:00:01.000+02:00"},
+              {"path":"missing","title":"Missing"}]}"""
+        }
+        val dates = source.getPage(RAW_PATH, "1", false).associate { it.url to it.date_upload }
+        assertEquals(java.time.Instant.parse("2025-01-05T00:00:00.000Z").toEpochMilli(), dates["normalized"])
+        assertEquals(0L, dates["invalid"])
+        assertEquals(0L, dates["missing"])
+        assertEquals(1000L, dates["offset"])
+    }
+
+    @Test
+    fun `runtime listing cancellation propagates without a listing wrapper`() = runBlocking {
+        val cancellation = CancellationException("caller cancelled")
+        respond = { throw cancellation }
+        assertEquals(cancellation.message, assertThrows<CancellationException> { source.getPopularManga(1) }.message)
+    }
+
+    @Test
+    fun `chapter pages retain the canonical safe integer range`() = runBlocking {
+        respond = { """{"chapters":[{"path":"chapter","title":"Chapter"}]}""" }
+        source.getPage(RAW_PATH, "2147483648", false)
+        val page = calls.single { it.method == "plugin.getChapterPage" }
+        assertEquals(JsonPrimitive(2_147_483_648L), page.payload["page"])
+        listOf("0", "-1", "1.5", "9007199254740992").forEach { invalid ->
+            assertThrows<IllegalArgumentException> { source.getPage(RAW_PATH, invalid, false) }
+        }
     }
 
     private suspend fun request(kind: String, page: Int): MangasPage = when (kind) {
@@ -722,25 +696,54 @@ class JsSourceBrowseContractTest {
         url = RAW_PATH
     }
 
-    private fun rows(name: String, path: String, hasNextPage: Boolean = true): String = buildJsonObject {
+    private fun canonicalMetadata(baseUrl: String = "https://example.invalid") = buildJsonObject {
+        put("apiVersion", 3)
+        put("id", PLUGIN_ID)
+        put("name", "Browse contract test")
+        put("version", "1")
+        put("lang", "English")
+        put("baseUrl", baseUrl)
+        put("defaultContentType", "novel")
+        put("contentWarning", 0)
+        put("imageRequestInit", JsonObject(emptyMap()))
+    }.toString()
+
+    private fun createSource(apiVersion: Int = 3, baseUrl: String = "https://example.invalid") = JsSource(
+        InstalledJsPlugin(
+            plugin = JsPlugin(
+                id = PLUGIN_ID,
+                name = "Browse contract test",
+                baseUrl = baseUrl,
+                lang = "English",
+                version = "1",
+                apiVersion = apiVersion,
+            ),
+            code = "exports.default = {};",
+            installedVersion = "1",
+            repositoryUrl = "https://example.invalid/plugins.json",
+        ),
+    )
+
+    private fun rows(
+        name: String,
+        path: String,
+        hasNextPage: Boolean = true,
+        cover: String? = null,
+    ): String = buildJsonObject {
         put(
-            "novels",
+            "items",
             JsonArray(
                 listOf(
                     buildJsonObject {
-                        put("name", name)
+                        put("title", name)
                         put("path", path)
+                        cover?.let { put("cover", it) }
                     },
                 ),
             ),
         )
         put("hasNextPage", hasNextPage)
     }.toString()
-
-    @Suppress("UNCHECKED_CAST")
-    private fun browseProbeCache(): MutableMap<String, Pair<String, Long>> =
-        JsSource::class.java.getDeclaredField("browseProbeCache").apply { isAccessible = true }
-            .get(source) as MutableMap<String, Pair<String, Long>>
 
     private data class RpcCall(val method: String, val payload: JsonObject) {
         val page: Int get() = payload.getValue("page").jsonPrimitive.int

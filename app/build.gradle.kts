@@ -177,6 +177,12 @@ react {
     autolinkLibrariesWithApp()
 }
 
+// React Native excludes node_modules from ordinary inputs; track the pinned API package explicitly.
+tasks.matching { it.name.startsWith("createBundle") && it.name.endsWith("JsAndAssets") }.configureEach {
+    inputs.dir(rootProject.layout.projectDirectory.dir("js-runtime/node_modules/@nekori/api/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("js-runtime/node_modules/@nekori/api/package.json"))
+}
+
 if (Config.includeTelemetry) {
     pluginManager.apply {
         apply(libs.plugins.google.services.get().pluginId)

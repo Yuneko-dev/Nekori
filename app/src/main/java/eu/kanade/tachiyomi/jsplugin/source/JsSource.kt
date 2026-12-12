@@ -4,7 +4,8 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.data.coil.isUnavailableCover
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
-import eu.kanade.tachiyomi.jsplugin.resolveJsPluginSite
+import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeMetadata
+import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalRuntimeMetadata
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.CatalogueSource
@@ -34,15 +35,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -50,8 +50,6 @@ import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructure
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.text.SimpleDateFormat
-import java.util.Locale
 import java.util.concurrent.TimeoutException
 
 /**
@@ -68,7 +66,7 @@ class JsSource(
     private val applicationScope: CoroutineScope = Injekt.get()
     private val domainForwarding = Injekt.get<NetworkHelper>().domainForwarding
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json
     private val hermesLoadMutex = kotlinx.coroutines.sync.Mutex()
 
     /**
@@ -85,89 +83,55 @@ class JsSource(
 
     @Volatile private var imageRequestInit = JsImageRequestInit()
 
-    @Volatile private var webStorageUtilized = false
-
     val allowsInfiniteScroll: Boolean
         get() = plugin.allowsInfiniteScroll()
 
     val allowsPagedReading: Boolean
         get() = plugin.allowsPagedReading()
 
-    // parseNovel details and chapter list share one response.
+    // Details and chapter list share one canonical response.
     private val chaptersCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<SChapter>, Long>>()
     private val novelStructures = java.util.concurrent.ConcurrentHashMap<String, NovelStructure>()
 
     // Short so a manual details/chapter-list refresh actually refetches.
     private val cacheTimeout = 60_000L
 
-    // getMangaDetails and getChapterList both map to one plugin.parseNovel; parseChapter serves
+    // getMangaDetails and getChapterList both map to one plugin.details; plugin.chapter serves
     // reader, translation and download paths. Mutex makes concurrent callers share one fetch.
-    private val parseNovelCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
-    private val parseNovelMutex = kotlinx.coroutines.sync.Mutex()
+    private val detailsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val detailsMutex = kotlinx.coroutines.sync.Mutex()
     private val pageCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<SChapter>, Long>>()
-    private val parsePageMutex = kotlinx.coroutines.sync.Mutex()
-    private val chapterTextCache = java.util.concurrent.ConcurrentHashMap<String, Pair<ChapterContent, Long>>()
+    private val chapterPageMutex = kotlinx.coroutines.sync.Mutex()
+    private val chapterTextCache =
+        java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, Pair<ChapterContent, Long>>()
     private val chapterTextMutex = kotlinx.coroutines.sync.Mutex()
 
-    // inferHasNextPage probe result, reused when the user pages forward.
-    private val browseProbeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private data class BrowseCall(val method: String, val payload: JsonObject)
 
-    private data class BrowseCall(
-        val method: String,
-        val payload: JsonObject,
-    ) {
-        val cacheKey: String = "$method\u0000$payload"
-    }
-
-    // Raw JSON of plugin.filters / plugin.pluginSettings. Static per plugin version.
+    // Most recently fetched canonical schema, for the synchronous native filter accessor.
     @Volatile private var filtersJsonCache: String? = null
 
-    @Volatile private var pluginSettingsJsonCache: String? = null
-
     companion object {
-        private const val BROWSE_PROBE_TTL_MS = 60_000L
         private const val PLUGIN_CALL_TIMEOUT_MS = 90_000L
         private const val FILTER_SUGGESTION_TIMEOUT_MS = 5_000L
 
-        /** Parse the LNReader array or the compatible host envelope without treating malformed data as empty. */
+        /** All source formats enter the host through the canonical V3 page contract. */
         internal fun parseBrowseResponse(jsonResult: String): ParsedBrowseResponse {
-            require(jsonResult.isNotBlank() && jsonResult != "null") { "Browse response is empty" }
-
-            val parsed = Json.parseToJsonElement(jsonResult)
-            val (novels, hasNextPage) = when (parsed) {
-                is JsonArray -> parsed to null
-                is JsonObject -> {
-                    val rows = (parsed["novels"] ?: parsed["results"]) as? JsonArray
-                        ?: throw IllegalArgumentException("Browse response has no novel list")
-                    val hasNext = when (val value = parsed["hasNextPage"]) {
-                        null, JsonNull -> null
-                        is JsonPrimitive ->
-                            value.booleanOrNull
-                                ?: value.contentOrNull?.toBooleanStrictOrNull()
-                                ?: throw IllegalArgumentException("Browse response has invalid pagination")
-                        else -> throw IllegalArgumentException("Browse response has invalid pagination")
-                    }
-                    rows to hasNext
-                }
-                else -> throw IllegalArgumentException("Browse response is not a novel list")
+            val parsed = Json.parseToJsonElement(jsonResult) as? JsonObject
+                ?: throw IllegalArgumentException("Browse response is not a page")
+            val items = parsed["items"] as? JsonArray
+                ?: throw IllegalArgumentException("Browse response has no items")
+            val next = (parsed["hasNextPage"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("Browse response has invalid pagination")
+            val rows = items.map { item ->
+                val obj = item as? JsonObject ?: throw IllegalArgumentException("Invalid browse item")
+                val title = obj["title"]?.asStringOrNull()?.takeIf(String::isNotBlank)
+                    ?: throw IllegalArgumentException("Browse title is missing")
+                val path = obj["path"]?.asStringOrNull()?.takeIf(String::isNotBlank)
+                    ?: throw IllegalArgumentException("Browse path is missing")
+                ParsedBrowseNovel(title, path, obj["cover"]?.asStringOrNull())
             }
-
-            val rows = novels.mapNotNull { item ->
-                val obj = item as? JsonObject ?: return@mapNotNull null
-                val name = obj["name"]?.asStringOrNull()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                val path = obj["path"]?.asStringOrNull()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                ParsedBrowseNovel(
-                    name = name,
-                    path = path,
-                    cover = obj["cover"]?.asStringOrNull(),
-                    author = obj["author"]?.asStringOrNull(),
-                )
-            }
-
-            require(novels.isEmpty() || rows.isNotEmpty()) {
-                "Browse response contains no valid novel entries"
-            }
-            return ParsedBrowseResponse(rows, hasNextPage)
+            return ParsedBrowseResponse(rows, next)
         }
 
         private fun JsonElement.asStringOrNull(): String? =
@@ -186,29 +150,10 @@ class JsSource(
             "<(?:p|div|br|span|h[1-6]|ul|ol|li|a|img|table|blockquote|strong|em|b|i|code)\\b",
             RegexOption.IGNORE_CASE,
         )
-        private val DOUBLE_ENCODED_ENTITY_REGEX = Regex(
-            "&amp;([a-zA-Z][a-zA-Z0-9]{1,30}|#[0-9]{1,7}|#x[0-9a-fA-F]{1,6});",
-        )
 
         /** True when [text] contains structural or inline HTML tags. */
         internal fun looksLikeHtml(text: String): Boolean =
             HTML_TAG_REGEX.containsMatchIn(text)
-
-        /**
-         * Normalize raw chapter text extracted from a JS plugin response.
-         *
-         * - Plain text: fully unescape all HTML entities so `&lt;D&gt;` → `<D>`.
-         *   The viewer's `escapeHtml` re-encodes them correctly for display.
-         * - HTML: fix only double-encoded entities (`&amp;lt;` → `&lt;`) without
-         *   destroying HTML structure (full unescape would turn `&lt;tag&gt;` into a
-         *   real `<tag>` element).
-         */
-        internal fun normalizePluginContent(raw: String): String =
-            if (!looksLikeHtml(raw)) {
-                org.jsoup.parser.Parser.unescapeEntities(raw, false)
-            } else {
-                fixDoubleEncodedEntities(raw)
-            }
 
         /** Keep LNReader Markdown intact while converting summaries that are actually HTML. */
         internal fun normalizePluginDescription(raw: String?): String? = raw
@@ -216,12 +161,6 @@ class JsSource(
             ?.let(::stripInvalidChars)
             ?.trim()
             ?.ifBlank { null }
-
-        /** Fixes `&amp;lt;` → `&lt;`, `&amp;nbsp;` → `&nbsp;`, etc. for HTML content. */
-        internal fun fixDoubleEncodedEntities(html: String): String {
-            if (!html.contains("&amp;")) return html
-            return html.replace(DOUBLE_ENCODED_ENTITY_REGEX) { "&${it.groupValues[1]};" }
-        }
 
         private val INVALID_CHARS = Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]")
 
@@ -232,14 +171,13 @@ class JsSource(
 
     internal data class ParsedBrowseResponse(
         val novels: List<ParsedBrowseNovel>,
-        val hasNextPage: Boolean?,
+        val hasNextPage: Boolean,
     )
 
     internal data class ParsedBrowseNovel(
         val name: String,
         val path: String,
         val cover: String?,
-        val author: String?,
     )
 
     private val pluginId: String = plugin.id
@@ -256,7 +194,7 @@ class JsSource(
     ): SMangaUpdate {
         if (fetchChapters && chapters.isEmpty() && novelStructures[manga.url]?.layout == NovelLayout.PAGED) {
             chaptersCache.remove(manga.url)
-            parseNovelCache.remove(manga.url)
+            detailsCache.remove(manga.url)
         }
         return super<CatalogueSource>.getMangaUpdate(
             manga = manga,
@@ -279,7 +217,7 @@ class JsSource(
         val path = mangaUrl
         val cacheKey = "$path\u0000$page"
         val requestedAt = System.currentTimeMillis()
-        parsePageMutex.withLock {
+        chapterPageMutex.withLock {
             val now = System.currentTimeMillis()
             pageCache[cacheKey]?.takeIf { cached ->
                 if (forceRefresh) cached.second >= requestedAt else now - cached.second < cacheTimeout
@@ -290,12 +228,16 @@ class JsSource(
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("path", path)
-                put("page", page)
+                put(
+                    "page",
+                    page.toLongOrNull()?.takeIf { it in 1..9_007_199_254_740_991L }
+                        ?: throw IllegalArgumentException("Chapter page must be a positive safe integer"),
+                )
             }.toString()
             val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.parsePage", payload)
+                hermesRuntime.call("plugin.getChapterPage", payload)
             }
-            val chapters = prepareSourceChapters(parsePageChapters(result, page))
+            val chapters = prepareSourceChapters(readChapterPage(result, page))
             pageCache[cacheKey] = chapters to System.currentTimeMillis()
             trimPageCache()
             chapters
@@ -306,10 +248,10 @@ class JsSource(
     override fun toString(): String = "$name (${lang.uppercase()}) (JS)"
 
     @Volatile
-    var baseUrl: String = resolveJsPluginSite(metadataSite = plugin.site, code = jsCode)
+    var baseUrl: String = plugin.baseUrl
         private set
 
-    val iconUrl: String = plugin.iconUrl
+    val iconUrl: String = plugin.assets.iconUrl
     val version: String = plugin.version
     val customCSS: String get() = installedPlugin.customCSS
     val customJS: String get() = installedPlugin.customJS
@@ -334,7 +276,8 @@ class JsSource(
 
     /** True when this source was built from the same plugin version and code. */
     fun isSamePlugin(other: InstalledJsPlugin): Boolean =
-        installedPlugin.installedVersion == other.installedVersion &&
+        installedPlugin.plugin == other.plugin &&
+            installedPlugin.installedVersion == other.installedVersion &&
             installedPlugin.code == other.code &&
             installedPlugin.customCSS == other.customCSS &&
             installedPlugin.customJS == other.customJS
@@ -362,9 +305,10 @@ class JsSource(
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("code", jsCode)
+                plugin.lang.takeIf(String::isNotEmpty)?.let { put("language", it) }
             }.toString()
             val loadedPlugin = hermesRuntime.call("plugin.load", payload)
-            applyRuntimeMetadata(json.parseToJsonElement(loadedPlugin).jsonObject)
+            applyRuntimeMetadata(decodeCanonicalRuntimeMetadata(loadedPlugin))
             isLoadedInHermes = true
         }
     }
@@ -378,45 +322,49 @@ class JsSource(
 
     suspend fun usesWebStorage(): Boolean {
         ensureLoadedInHermes()
-        return webStorageUtilized
+        val capabilities = hermesRuntime.call(
+            "host.capabilities",
+            buildJsonObject {
+                put("id", pluginId)
+                put("key", runtimeKey)
+            }.toString(),
+        )
+        return json.parseToJsonElement(capabilities).jsonObject["documentStorage"].canonicalBoolean()
     }
 
     fun saveWebStorageSnapshot(snapshotJson: String) {
         applicationScope.launch(Dispatchers.IO) {
             runCatching {
                 ensureLoadedInHermes()
-                val snapshot = json.parseToJsonElement(decodeJsonStringIfQuoted(snapshotJson)).jsonObject
+                val snapshot = json.parseToJsonElement(snapshotJson).jsonObject
                 val payload = buildJsonObject {
                     put("id", pluginId)
                     put("key", runtimeKey)
-                    put("localStorage", snapshot["localStorage"] as? JsonObject ?: JsonObject(emptyMap()))
-                    put("sessionStorage", snapshot["sessionStorage"] as? JsonObject ?: JsonObject(emptyMap()))
+                    for (name in listOf("localStorage", "sessionStorage")) {
+                        val values = snapshot[name] as? JsonObject
+                            ?: throw IllegalArgumentException("Missing document storage snapshot")
+                        values.values.forEach { it.canonicalString() }
+                        put(name, values)
+                    }
                 }.toString()
-                hermesRuntime.call("plugin.webStorageSet", payload)
+                hermesRuntime.call("host.documentStorageSet", payload)
             }.onFailure {
-                logcat(LogPriority.ERROR, it) { "[$pluginId] Could not save WebView storage" }
+                logcat(LogPriority.ERROR) {
+                    "[$pluginId] Could not save WebView storage (${it.javaClass.simpleName})"
+                }
             }
         }
     }
 
-    private fun applyRuntimeMetadata(metadata: JsonObject) {
-        metadata["site"]
-            ?.jsonPrimitive
-            ?.content
-            ?.trim()
-            ?.trimEnd('/')
-            ?.takeIf { it.isNotBlank() }
-            ?.let { baseUrl = it }
-
-        webStorageUtilized = metadata["webStorageUtilized"]?.jsonPrimitive?.booleanOrNull == true
-        val requestInit = metadata["imageRequestInit"] as? JsonObject
-        val headers = (requestInit?.get("headers") as? JsonObject)
-            ?.mapValues { (_, value) -> value.jsonPrimitive.content }
-            .orEmpty()
+    private fun applyRuntimeMetadata(metadata: JsRuntimeMetadata) {
+        require(metadata.apiVersion == 3) { "Unsupported plugin API version" }
+        require(metadata.id == pluginId) { "Plugin metadata identity changed" }
+        baseUrl = metadata.baseUrl
+        val requestInit = metadata.imageRequestInit
         imageRequestInit = JsImageRequestInit(
-            method = requestInit?.get("method")?.jsonPrimitive?.content,
-            headers = headers,
-            body = requestInit?.get("body")?.jsonPrimitive?.content,
+            method = requestInit.method,
+            headers = requestInit.headers,
+            body = requestInit.body,
         )
     }
 
@@ -428,7 +376,7 @@ class JsSource(
                 put("key", runtimeKey)
             },
         )
-        applyRuntimeMetadata(json.parseToJsonElement(metadata).jsonObject)
+        applyRuntimeMetadata(decodeCanonicalRuntimeMetadata(metadata))
     }
 
     suspend fun resolveUrl(path: String, isNovel: Boolean = false): String {
@@ -437,7 +385,7 @@ class JsSource(
             put("id", pluginId)
             put("key", runtimeKey)
             put("path", path)
-            put("isNovel", isNovel)
+            put("kind", if (isNovel) "work" else "chapter")
         }.toString()
         val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
             hermesRuntime.call("plugin.resolveUrl", payload)
@@ -451,18 +399,6 @@ class JsSource(
         return domainForwarding.rewrite(resolvedUrl, fromJsPlugin = true)
     }
 
-    private suspend fun getPluginSetting(key: String): JsonElement? {
-        ensureLoadedInHermes()
-        val payload = buildJsonObject {
-            put("id", pluginId)
-            put("key", runtimeKey)
-            put("storageKey", key)
-        }.toString()
-        return hermesRuntime.call("plugin.storageGet", payload)
-            .takeUnless { it == "null" }
-            ?.let(json::parseToJsonElement)
-    }
-
     private suspend fun setPluginSetting(key: String, value: JsonElement) {
         ensureLoadedInHermes()
         val payload = buildJsonObject {
@@ -471,128 +407,69 @@ class JsSource(
             put("storageKey", key)
             put("value", value)
         }.toString()
-        hermesRuntime.call("plugin.storageSet", payload)
+        hermesRuntime.call("plugin.settingSet", payload)
+        filtersJsonCache = null
+        detailsCache.clear()
+        chaptersCache.clear()
+        novelStructures.clear()
+        pageCache.clear()
+        chapterTextCache.clear()
         refreshRuntimeMetadata()
     }
 
-    /**
-     * Execute a browse method call, consuming a matching inferHasNextPage probe result if one
-     * is pending so paging forward doesn't refetch the page the probe already pulled.
-     */
+    /** Build a canonical homepage action; legacy pagination belongs to the API adapter. */
     private fun popularBrowseCall(
         page: Int,
         showLatestNovels: Boolean,
         filters: JsonObject? = null,
     ) = BrowseCall(
-        method = "plugin.popularNovels",
+        method = "plugin.homepageAction",
         payload = buildJsonObject {
             put("id", pluginId)
             put("key", runtimeKey)
             put("page", page)
-            put("showLatestNovels", showLatestNovels)
+            put("action", buildJsonObject { put("type", if (showLatestNovels) "latest" else "popular") })
             filters?.let { put("filters", it) }
         },
     )
 
-    private fun searchBrowseCall(query: String, page: Int) = BrowseCall(
-        method = "plugin.searchNovels",
+    private fun searchBrowseCall(query: String, page: Int, filters: JsonObject? = null) = BrowseCall(
+        method = "plugin.search",
         payload = buildJsonObject {
             put("id", pluginId)
             put("key", runtimeKey)
             put("query", query)
             put("page", page)
+            filters?.let { put("filters", it) }
         },
     )
-
-    private suspend fun executeBrowseMethod(call: BrowseCall): String {
-        browseProbeCache.remove(call.cacheKey)?.let { (cached, ts) ->
-            if (System.currentTimeMillis() - ts < BROWSE_PROBE_TTL_MS) {
-                return cached
-            }
-        }
-        return callBrowsePlugin(call)
-    }
 
     // CatalogueSource implementation
 
     override suspend fun getPopularManga(page: Int): MangasPage = withContext(Dispatchers.IO) {
         executeListing("popular novels") {
-            val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = false))
-            val parsed = parseMangasPage(currentResult)
-            inferHasNextPage(
-                currentPage = page,
-                current = parsed,
-                callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = false) },
-            )
+            parseMangasPage(parseBrowseResponse(callBrowsePlugin(popularBrowseCall(page, false))))
         }
     }
 
     override suspend fun getLatestUpdates(page: Int): MangasPage = withContext(Dispatchers.IO) {
         executeListing("latest novels") {
-            val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = true))
-            val parsed = parseMangasPage(currentResult)
-            inferHasNextPage(
-                currentPage = page,
-                current = parsed,
-                callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = true) },
-            )
+            parseMangasPage(parseBrowseResponse(callBrowsePlugin(popularBrowseCall(page, true))))
         }
     }
 
-    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = withContext(
-        Dispatchers.IO,
-    ) {
-        executeListing("search novels") {
-            // Determine if non-default filters are present
-            val hasActiveFilters = filters.isNotEmpty() && filters.any { filter ->
-                when (filter) {
-                    is JsSelectFilter -> filter.state != 0
-                    is JsCheckboxGroup -> filter.selectedValues().isNotEmpty()
-                    is JsTriStateGroup -> filter.includedValues().isNotEmpty() || filter.excludedValues().isNotEmpty()
-                    is JsSwitchFilter -> filter.state
-                    is JsTextFilter -> filter.state.isNotBlank()
-                    is Filter.MultiText -> filter.state.isNotEmpty()
-                    is Filter.CheckBox -> filter.state
-                    is Filter.Text -> filter.state.isNotBlank()
-                    else -> false
+    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage =
+        withContext(Dispatchers.IO) {
+            executeListing("search novels") {
+                val values = filters.takeIf { it.isNotEmpty() }?.let(::convertFiltersToJson)
+                val call = if (query.isNotBlank()) {
+                    searchBrowseCall(query, page, values)
+                } else {
+                    popularBrowseCall(page, false, values)
                 }
-            }
-
-            if (query.isNotBlank()) {
-                // Use searchNovels for text search
-                val currentResult = executeBrowseMethod(searchBrowseCall(query, page))
-                val parsed = parseMangasPage(currentResult)
-                inferHasNextPage(
-                    currentPage = page,
-                    current = parsed,
-                    callForPage = { probePage -> searchBrowseCall(query, probePage) },
-                )
-            } else if (hasActiveFilters) {
-                // Use popularNovels with user-modified filters
-                val filterValues = convertFiltersToJson(filters)
-                val currentResult = executeBrowseMethod(
-                    popularBrowseCall(page, showLatestNovels = false, filters = filterValues),
-                )
-                val parsed = parseMangasPage(currentResult)
-                inferHasNextPage(
-                    currentPage = page,
-                    current = parsed,
-                    callForPage = { probePage ->
-                        popularBrowseCall(probePage, showLatestNovels = false, filters = filterValues)
-                    },
-                )
-            } else {
-                // Default to popular with plugin's original filters
-                val currentResult = executeBrowseMethod(popularBrowseCall(page, showLatestNovels = false))
-                val parsed = parseMangasPage(currentResult)
-                inferHasNextPage(
-                    currentPage = page,
-                    current = parsed,
-                    callForPage = { probePage -> popularBrowseCall(probePage, showLatestNovels = false) },
-                )
+                parseMangasPage(parseBrowseResponse(callBrowsePlugin(call)))
             }
         }
-    }
 
     private suspend fun <T> executeListing(operation: String, action: suspend () -> T): T {
         return try {
@@ -609,97 +486,38 @@ class JsSource(
     }
 
     /**
-     * Convert the native FilterList back to JS filter object format for plugin.
+     * Convert native widget state into the canonical flat Values object.
      * Uses JsonObject builder to avoid kotlinx.serialization issues with Map<String, Any>.
      */
-    private fun convertFiltersToJson(filters: FilterList): JsonObject {
-        val filterEntries = mutableMapOf<String, JsonElement>()
-
-        filters.forEach { filter ->
-            when (filter) {
-                is JsSelectFilter -> {
-                    filterEntries[filter.key] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Picker"),
-                            "value" to JsonPrimitive(filter.selectedValue()),
-                        ),
+    private fun convertFiltersToJson(filters: FilterList): JsonObject = JsonObject(
+        buildMap {
+            filters.forEach { filter ->
+                when (filter) {
+                    is JsSelectFilter -> put(filter.key, JsonPrimitive(filter.selectedValue()))
+                    is JsCheckboxGroup -> put(filter.key, JsonArray(filter.selectedValues().map(::JsonPrimitive)))
+                    is JsTriStateGroup -> put(
+                        filter.key,
+                        buildJsonObject {
+                            put("include", JsonArray(filter.includedValues().map(::JsonPrimitive)))
+                            put("exclude", JsonArray(filter.excludedValues().map(::JsonPrimitive)))
+                        },
                     )
-                }
-                is JsCheckboxGroup -> {
-                    filterEntries[filter.key] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Checkbox"),
-                            "value" to JsonArray(filter.selectedValues().map { JsonPrimitive(it) }),
-                        ),
-                    )
-                }
-                is JsTriStateGroup -> {
-                    filterEntries[filter.key] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("XCheckbox"),
-                            "value" to JsonObject(
-                                mapOf(
-                                    "include" to JsonArray(filter.includedValues().map { JsonPrimitive(it) }),
-                                    "exclude" to JsonArray(filter.excludedValues().map { JsonPrimitive(it) }),
-                                ),
-                            ),
-                        ),
-                    )
-                }
-                is JsSwitchFilter -> {
-                    filterEntries[filter.key] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Switch"),
-                            "value" to JsonPrimitive(filter.state),
-                        ),
-                    )
-                }
-                is Filter.CheckBox -> {
-                    filterEntries[filter.name] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Switch"),
-                            "value" to JsonPrimitive(filter.state),
-                        ),
-                    )
-                }
-                is JsTextFilter -> {
-                    filterEntries[filter.key] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Text"),
-                            "value" to JsonPrimitive(filter.state),
-                        ),
-                    )
-                }
-                is Filter.MultiText -> {
-                    filterEntries[filter.key ?: filter.name] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("MultiText"),
-                            "value" to JsonArray(filter.state.map { JsonPrimitive(it) }),
-                        ),
-                    )
-                }
-                is Filter.Text -> {
-                    filterEntries[filter.name] = JsonObject(
-                        mapOf(
-                            "type" to JsonPrimitive("Text"),
-                            "value" to JsonPrimitive(filter.state),
-                        ),
-                    )
-                }
-                else -> {
-                    // Ignore other filter types (headers, separators)
+                    is JsSwitchFilter -> put(filter.key, JsonPrimitive(filter.state))
+                    is JsTextFilter -> put(filter.key, JsonPrimitive(filter.state))
+                    is Filter.MultiText -> put(filter.key ?: filter.name, JsonArray(filter.state.map(::JsonPrimitive)))
+                    is Filter.CheckBox -> put(filter.name, JsonPrimitive(filter.state))
+                    is Filter.Text -> put(filter.name, JsonPrimitive(filter.state))
+                    else -> Unit
                 }
             }
-        }
-
-        return JsonObject(filterEntries)
-    }
+        },
+    )
 
     @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getMangaDetails(manga: SManga): SManga = withContext(Dispatchers.IO) {
         try {
-            // parseNovelCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
-            parseNovelDetails(parseNovelCached(manga.url), manga)
+            // detailsCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
+            readDetails(detailsCached(manga.url), manga)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -721,7 +539,7 @@ class JsSource(
                 return@withContext cached.first
             }
 
-            val result = parseNovelCached(manga.url)
+            val result = detailsCached(manga.url)
             val parsed = parseChapterList(result)
             val chapters = prepareSourceChapters(parsed.chapters)
             novelStructures[manga.url] = parsed.structure
@@ -752,15 +570,14 @@ class JsSource(
 
     suspend fun getFilterListAsync(): FilterList {
         return try {
-            val result = filtersJsonCache
-                ?: callPlugin(
-                    "plugin.filters",
-                    buildJsonObject {
-                        put("id", pluginId)
-                        put("key", runtimeKey)
-                    },
-                )
-                    .also { filtersJsonCache = it }
+            ensureLoadedInHermes()
+            val result = callPlugin(
+                "plugin.filters",
+                buildJsonObject {
+                    put("id", pluginId)
+                    put("key", runtimeKey)
+                },
+            ).also { filtersJsonCache = it }
             parseFiltersFromJson(result)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Error getting filters for JS source $id (${e::class.simpleName})" }
@@ -775,7 +592,11 @@ class JsSource(
      * `getFilterSuggestions(filterKey, query)`. A plugin without the method returns an empty list, so
      * the input stays plain free text.
      */
-    suspend fun getFilterSuggestions(filterKey: String, query: String): List<FilterSuggestion> {
+    suspend fun getFilterSuggestions(
+        filterKey: String,
+        query: String,
+        filters: FilterList = FilterList(),
+    ): List<FilterSuggestion> {
         if (filterKey.isBlank() || query.isBlank()) return emptyList()
         return try {
             ensureLoadedInHermes()
@@ -784,6 +605,7 @@ class JsSource(
                 put("key", runtimeKey)
                 put("filterKey", filterKey)
                 put("query", query)
+                put("values", convertFiltersToJson(filters))
             }.toString()
             val result = withTimeout(FILTER_SUGGESTION_TIMEOUT_MS) {
                 hermesRuntime.call("plugin.filterSuggestions", payload)
@@ -806,42 +628,47 @@ class JsSource(
         }
     }
 
+    internal data class PluginSettingRow(
+        val key: String,
+        val definition: JsonObject,
+    )
+
+    /** The API resolves persisted values and dynamic schemas for every source format. */
+    internal suspend fun getPluginSettingRows(): List<PluginSettingRow> {
+        val result = callPlugin(
+            "plugin.settings",
+            buildJsonObject {
+                put("id", pluginId)
+                put("key", runtimeKey)
+            },
+        )
+        return nativePluginInputs(json.parseToJsonElement(result).jsonObject, settings = true)
+            .map { (key, definition) -> PluginSettingRow(key, definition.jsonObject) }
+    }
+
     suspend fun setupPreferenceScreenAsync(screen: PreferenceScreen) {
         try {
-            val settings = withContext(Dispatchers.IO) {
-                val result = pluginSettingsJsonCache
-                    ?: callPlugin(
-                        "plugin.settings",
-                        buildJsonObject {
-                            put("id", pluginId)
-                            put("key", runtimeKey)
-                        },
-                    )
-                        .also { pluginSettingsJsonCache = it }
-                val settingsJson = decodeJsonStringIfQuoted(result)
-                if (settingsJson.isBlank() || settingsJson == "{}" || settingsJson == "null") {
-                    return@withContext emptyList()
-                }
-
-                json.parseToJsonElement(settingsJson).jsonObject.mapNotNull { (key, value) ->
-                    val setting = value as? JsonObject ?: return@mapNotNull null
-                    Triple(key, setting, getPluginSetting(key))
-                }
-            }
+            val settings = withContext(Dispatchers.IO) { getPluginSettingRows() }
 
             withContext(Dispatchers.Main.immediate) {
-                settings.forEach { (key, settingObj, storedValue) ->
-                    val label = settingObj["label"]?.jsonPrimitive?.content ?: key
-                    val type = settingObj["type"]?.jsonPrimitive?.content ?: "Text"
+                settings.forEach { (key, settingObj) ->
+                    val label = settingObj["label"].canonicalString()
+                    val type = settingObj["type"].canonicalString()
 
                     when (type) {
+                        "Unsupported" -> {
+                            val pref = androidx.preference.Preference(screen.context).apply {
+                                isPersistent = false
+                                this.key = key
+                                title = label
+                                summary = settingObj["reason"]?.jsonPrimitive?.content ?: "TODO: Unsupported setting"
+                                isEnabled = false
+                                isSelectable = false
+                            }
+                            screen.addPreference(pref)
+                        }
                         "Switch" -> {
-                            val defaultValue = settingObj["value"]?.jsonPrimitive?.let {
-                                it.booleanOrNull ?: it.content.toBooleanStrictOrNull()
-                            } ?: false
-                            val checked = storedValue?.jsonPrimitive?.let {
-                                it.booleanOrNull ?: it.content.toBooleanStrictOrNull()
-                            } ?: defaultValue
+                            val defaultValue = settingObj["value"].canonicalBoolean()
                             val pref = androidx.preference.SwitchPreferenceCompat(screen.context).apply {
                                 // Set isPersistent=false BEFORE key to prevent framework auto-load
                                 this.isPersistent = false
@@ -863,11 +690,10 @@ class JsSource(
                             }
                             screen.addPreference(pref)
                             // Set isChecked AFTER addPreference so onSetInitialValue doesn't override it
-                            pref.isChecked = checked
+                            pref.isChecked = defaultValue
                         }
                         "Text" -> {
-                            val defaultValue = settingObj["value"]?.jsonPrimitive?.content ?: ""
-                            val storedText = storedValue?.jsonPrimitive?.content ?: defaultValue
+                            val defaultValue = settingObj["value"].canonicalString()
                             val pref = androidx.preference.EditTextPreference(screen.context).apply {
                                 // Set isPersistent=false BEFORE key to prevent framework auto-load
                                 this.isPersistent = false
@@ -890,27 +716,16 @@ class JsSource(
                             }
                             screen.addPreference(pref)
                             // Set text/summary AFTER addPreference so onSetInitialValue doesn't override
-                            pref.text = storedText
-                            pref.summary = storedText
+                            pref.text = defaultValue
+                            pref.summary = defaultValue
                         }
                         "Select" -> {
-                            val options = settingObj["options"]?.jsonArray
-                                ?.mapNotNull { it as? JsonObject }
-                                ?.mapNotNull { option ->
-                                    val value = option["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                                    val optionLabel = option["label"]?.jsonPrimitive?.content ?: value
-                                    optionLabel to value
-                                }
-                                .orEmpty()
+                            val options = canonicalInputOptions(settingObj["options"])
                             if (options.isEmpty()) return@forEach
 
                             val allowedValues = options.map { it.second }.toSet()
-                            val defaultValue = settingObj["value"]?.jsonPrimitive?.content
-                                ?.takeIf(allowedValues::contains)
-                                ?: options.first().second
-                            val selectedValue = storedValue?.jsonPrimitive?.content
-                                ?.takeIf(allowedValues::contains)
-                                ?: defaultValue
+                            val defaultValue = settingObj["value"].canonicalString()
+                            require(defaultValue in allowedValues) { "Invalid effective picker value" }
                             val pref = androidx.preference.ListPreference(screen.context).apply {
                                 isPersistent = false
                                 this.key = key
@@ -933,28 +748,15 @@ class JsSource(
                                 }
                             }
                             screen.addPreference(pref)
-                            pref.value = selectedValue
+                            pref.value = defaultValue
                         }
                         "CheckboxGroup" -> {
-                            val options = settingObj["options"]?.jsonArray
-                                ?.mapNotNull { it as? JsonObject }
-                                ?.mapNotNull { option ->
-                                    val value = option["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                                    val optionLabel = option["label"]?.jsonPrimitive?.content ?: value
-                                    optionLabel to value
-                                }
-                                .orEmpty()
+                            val options = canonicalInputOptions(settingObj["options"])
                             if (options.isEmpty()) return@forEach
 
                             val allowedValues = options.map { it.second }.toSet()
-                            val defaultValues = (settingObj["value"] as? JsonArray)
-                                ?.mapNotNull { it.jsonPrimitive.content.takeIf(allowedValues::contains) }
-                                ?.toSet()
-                                .orEmpty()
-                            val selectedValues = (storedValue as? JsonArray)
-                                ?.mapNotNull { it.jsonPrimitive.content.takeIf(allowedValues::contains) }
-                                ?.toSet()
-                                ?: defaultValues
+                            val defaultValues = settingObj["value"].canonicalStringList().toSet()
+                            require(defaultValues.all(allowedValues::contains)) { "Invalid effective checkbox values" }
                             val pref = androidx.preference.MultiSelectListPreference(screen.context).apply {
                                 isPersistent = false
                                 this.key = key
@@ -978,7 +780,7 @@ class JsSource(
                                 }
                             }
                             screen.addPreference(pref)
-                            pref.values = selectedValues
+                            pref.values = defaultValues
                         }
                     }
                 }
@@ -988,34 +790,12 @@ class JsSource(
         }
     }
 
-    private fun anyToJsonElement(any: Any?): JsonElement {
-        return when (any) {
-            null -> kotlinx.serialization.json.JsonNull
-            is Boolean -> JsonPrimitive(any)
-            is Number -> JsonPrimitive(any)
-            is String -> JsonPrimitive(any)
-            is List<*> -> JsonArray(any.map { anyToJsonElement(it) })
-            is Map<*, *> -> JsonObject(any.entries.associate { (k, v) -> (k.toString()) to anyToJsonElement(v) })
-            else -> JsonPrimitive(any.toString())
-        }
-    }
-
-    private fun decodeJsonStringIfQuoted(jsonValue: String): String {
-        if (jsonValue.isBlank() || jsonValue == "null") return ""
-        return try {
-            val el = json.parseToJsonElement(jsonValue)
-            if (el is JsonPrimitive && el.isString) el.content else jsonValue
-        } catch (_: Exception) {
-            jsonValue
-        }
-    }
-
-    /** plugin.parseNovel with raw-result caching and in-flight dedup. */
-    private suspend fun parseNovelCached(mangaUrl: String): String {
+    /** plugin.details with raw-result caching and in-flight dedup. */
+    private suspend fun detailsCached(mangaUrl: String): String {
         val path = mangaUrl
-        return parseNovelMutex.withLock {
+        return detailsMutex.withLock {
             val now = System.currentTimeMillis()
-            parseNovelCache[path]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
+            detailsCache[path]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
@@ -1023,10 +803,10 @@ class JsSource(
                 put("path", path)
             }.toString()
             val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.parseNovel", payload)
+                hermesRuntime.call("plugin.details", payload)
             }
-            parseNovelCache[path] = result to now
-            trimRawCache(parseNovelCache)
+            detailsCache[path] = result to now
+            trimRawCache(detailsCache)
             result
         }
     }
@@ -1037,27 +817,32 @@ class JsSource(
      * the eviction.
      */
     suspend fun invalidateChapterText(chapterUrl: String) {
-        chapterTextMutex.withLock { chapterTextCache.remove(chapterUrl) }
+        chapterTextMutex.withLock {
+            chapterTextCache.keys.removeAll { it.second == chapterUrl }
+        }
     }
 
-    /** plugin.parseChapter with raw-result caching and in-flight dedup. */
-    private suspend fun parseChapterCached(chapterUrl: String): ChapterContent {
+    /** plugin.chapter with raw-result caching and in-flight dedup. */
+    private suspend fun fetchChapterCached(chapterUrl: String, workPath: String?): ChapterContent {
         val path = chapterUrl
+        val work = requireNotNull(workPath) { "Chapter content requires its owning work path" }
+        val cacheKey = work to path
         return chapterTextMutex.withLock {
             val now = System.currentTimeMillis()
-            chapterTextCache[path]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
+            chapterTextCache[cacheKey]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("path", path)
+                put("work", work)
             }.toString()
             val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.parseChapter", payload)
+                hermesRuntime.call("plugin.chapter", payload)
             }
-            val content = json.decodeFromString<ChapterContent>(result)
+            val content = parseV3ChapterContent(json.parseToJsonElement(result).jsonObject)
             if (!content.noCache && !content.isCheckpoint) {
-                chapterTextCache[path] = content to now
+                chapterTextCache[cacheKey] = content to now
             }
             trimRawCache(chapterTextCache)
             content
@@ -1065,7 +850,7 @@ class JsSource(
     }
 
     /** Keep raw caches small; chapter HTML payloads can be large. */
-    private fun <T> trimRawCache(cache: java.util.concurrent.ConcurrentHashMap<String, Pair<T, Long>>) {
+    private fun <K, T> trimRawCache(cache: java.util.concurrent.ConcurrentHashMap<K, Pair<T, Long>>) {
         val maxEntries = 8
         if (cache.size <= maxEntries) return
         cache.entries.sortedBy { it.value.second }
@@ -1089,99 +874,53 @@ class JsSource(
     private fun normalizeCoverUrl(raw: String?): String? {
         val trimmed = raw?.trim()
         if (trimmed.isNullOrEmpty() || trimmed == "null") return null
+        // Cover requests may join a relative URL; canonical metadata and source identities stay untouched.
+        val requestBaseUrl = baseUrl.trimEnd('/')
         val resolved = when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            trimmed.startsWith("/") -> baseUrl + trimmed // baseUrl has no trailing slash
-            else -> "$baseUrl/$trimmed"
+            trimmed.startsWith("/") -> requestBaseUrl + trimmed
+            else -> "$requestBaseUrl/$trimmed"
         }
         return resolved.takeUnless(::isUnavailableCover)
     }
 
-    private fun parseMangasPage(jsonResult: String): MangasPage {
-        val parsed = parseBrowseResponse(jsonResult)
+    private fun parseMangasPage(parsed: ParsedBrowseResponse): MangasPage {
         val mangas = parsed.novels.map { novel ->
             SManga.create().apply {
                 title = novel.name.decodeEntities()
                 url = novel.path
                 thumbnail_url = normalizeCoverUrl(novel.cover)
-                author = novel.author?.decodeEntities()
             }
         }
 
-        // Use explicit hasNextPage if provided by plugin; otherwise use heuristic
-        val hasNext = parsed.hasNextPage
-            ?: (mangas.size >= 20)
-        return MangasPage(mangas, hasNext)
+        return MangasPage(mangas, parsed.hasNextPage)
     }
 
-    private suspend fun inferHasNextPage(
-        currentPage: Int,
-        current: MangasPage,
-        callForPage: (Int) -> BrowseCall,
-    ): MangasPage {
-        if (current.hasNextPage || current.mangas.isEmpty()) {
-            return current
-        }
-
-        val probePage = currentPage + 1
-        return try {
-            val probeCall = callForPage(probePage)
-            val nextResult = callBrowsePlugin(probeCall)
-            val nextParsed = parseMangasPage(nextResult)
-            currentCoroutineContext().ensureActive()
-            // Save so paging to probePage serves this result instead of refetching it.
-            // Evict oldest under lock so a concurrent probe's fresh entry isn't wiped.
-            synchronized(browseProbeCache) {
-                while (browseProbeCache.size > 4) {
-                    val oldest = browseProbeCache.minByOrNull { it.value.second }?.key ?: break
-                    browseProbeCache.remove(oldest)
-                }
-                browseProbeCache[probeCall.cacheKey] = nextResult to System.currentTimeMillis()
-            }
-            MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            logcat(LogPriority.WARN) { "Next-page probe failed for JS source $id; paging stays open" }
-            MangasPage(current.mangas, true)
-        }
-    }
-
-    private fun parseNovelDetails(jsonResult: String, existing: SManga): SManga {
+    private fun readDetails(jsonResult: String, existing: SManga): SManga {
         require(jsonResult != "null" && jsonResult.isNotBlank()) { "Plugin returned no novel details" }
 
         try {
             val obj = json.parseToJsonElement(jsonResult).jsonObject
             return SManga.create().apply {
                 url = existing.url
-                title = obj["name"]?.jsonPrimitive?.content?.decodeEntities() ?: existing.title
-                author = obj["author"]?.jsonPrimitive?.content?.decodeEntities() ?: existing.author
-                artist = obj["artist"]?.jsonPrimitive?.content?.decodeEntities()
-                description = normalizePluginDescription(
-                    obj["summary"]?.jsonPrimitive?.content
-                        ?: obj["desc"]?.jsonPrimitive?.content
-                        ?: obj["description"]?.jsonPrimitive?.content,
-                )
-                genre = obj["genres"]?.jsonPrimitive?.content?.decodeEntities()
-                    ?: obj["tags"]?.jsonPrimitive?.content?.decodeEntities()
-                    ?: obj["genre"]?.jsonPrimitive?.content?.decodeEntities()
-                // Parse alternative names if available
-                val altNames = obj["alternativeNames"]?.jsonPrimitive?.content?.decodeEntities()
-                    ?: obj["altNames"]?.jsonPrimitive?.content?.decodeEntities()
-                if (!altNames.isNullOrBlank()) {
-                    altTitles = altNames.split(",", ";", "/", "|")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() && it != title }
-                }
-                thumbnail_url = normalizeCoverUrl(obj["cover"]?.jsonPrimitive?.contentOrNull)
+                title = obj["title"].canonicalString().decodeEntities()
+                author = parseStringList(obj["authors"]) ?: existing.author
+                artist = parseStringList(obj["artists"])
+                description = normalizePluginDescription(obj["summary"]?.canonicalString())
+                genre = parseStringList(obj["genres"])
+                altTitles = obj["alternativeNames"]?.canonicalStringList().orEmpty()
+                    .map { it.decodeEntities().trim() }
+                    .filter { it.isNotBlank() && it != title }
+                thumbnail_url = normalizeCoverUrl(obj["cover"]?.canonicalString())
                     ?: existing.thumbnail_url
-                status = when (obj["status"]?.jsonPrimitive?.content) {
+                status = when (obj["status"]?.canonicalString()) {
                     "Ongoing" -> SManga.ONGOING
                     "Completed" -> SManga.COMPLETED
-                    "On Hiatus", "OnHiatus" -> SManga.ON_HIATUS
+                    "On Hiatus" -> SManga.ON_HIATUS
                     "Cancelled" -> SManga.CANCELLED
                     "Licensed" -> SManga.LICENSED
+                    "Publishing Finished" -> SManga.PUBLISHING_FINISHED
+                    "Unknown", "STUB", "Inactive" -> SManga.UNKNOWN
                     else -> SManga.UNKNOWN
                 }
                 initialized = true
@@ -1194,19 +933,27 @@ class JsSource(
 
     private fun parseChapterList(jsonResult: String): ParsedChapterList {
         if (jsonResult == "null" || jsonResult.isBlank()) {
-            throw IllegalArgumentException("[$pluginId] parseNovel returned no data")
+            throw IllegalArgumentException("[$pluginId] details returned no data")
         }
 
         try {
             val obj = json.parseToJsonElement(jsonResult).jsonObject
-            val layout = obj["__nekoriLayout"]?.jsonPrimitive?.content
-                ?.let(NovelLayout::valueOf)
-                ?: throw IllegalArgumentException("[$pluginId] parseNovel returned no layout")
-            val totalPages = obj["totalPages"]?.jsonPrimitive?.content?.toLongOrNull()
-                ?: throw IllegalArgumentException("[$pluginId] parseNovel returned no totalPages")
+            val layout = when (obj["layout"].canonicalString()) {
+                "flat" -> NovelLayout.FLAT
+                "volume" -> NovelLayout.VOLUME
+                "paged" -> NovelLayout.PAGED
+                else -> throw IllegalArgumentException("[$pluginId] details returned invalid layout")
+            }
+            val totalPages = if (layout == NovelLayout.PAGED) {
+                (obj["totalPages"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                    ?.takeIf { it in 1..9_007_199_254_740_991L }
+                    ?: throw IllegalArgumentException("[$pluginId] details returned invalid totalPages")
+            } else {
+                1L
+            }
             val chaptersArray = obj["chapters"]?.jsonArray
-                ?: throw IllegalArgumentException("[$pluginId] parseNovel returned no chapters")
-            val parsed = parseChapters(chaptersArray)
+                ?: throw IllegalArgumentException("[$pluginId] details returned no chapters")
+            val parsed = parseChapters(chaptersArray, paged = layout == NovelLayout.PAGED)
             return ParsedChapterList(
                 chapters = parsed.chapters,
                 structure = NovelStructure(
@@ -1221,39 +968,38 @@ class JsSource(
         }
     }
 
-    private fun parsePageChapters(jsonResult: String, page: String): List<SChapter> {
+    private fun readChapterPage(jsonResult: String, page: String): List<SChapter> {
         if (jsonResult == "null" || jsonResult.isBlank()) {
-            throw IllegalArgumentException("[$pluginId] parsePage returned no data")
+            throw IllegalArgumentException("[$pluginId] getChapterPage returned no data")
         }
         val chapters = json.parseToJsonElement(jsonResult).jsonObject["chapters"]?.jsonArray
-            ?: throw IllegalArgumentException("[$pluginId] parsePage returned no chapters")
-        if (chapters.isEmpty()) {
-            throw IllegalArgumentException("[$pluginId] parsePage($page) returned no chapters")
-        }
-        return parseChapters(chapters).chapters
+            ?: throw IllegalArgumentException("[$pluginId] getChapterPage returned no chapters")
+        return parseChapters(chapters, requestedPage = page).chapters
     }
 
-    private fun parseChapters(chapters: JsonArray): ParsedChapters {
+    private fun parseChapters(
+        chapters: JsonArray,
+        paged: Boolean = false,
+        requestedPage: String? = null,
+    ): ParsedChapters {
         val chapterPages = linkedMapOf<String, String>()
         val parsed = chapters.mapIndexed { index, item ->
             try {
                 val chapter = item.jsonObject
-                val path = chapter["path"]?.jsonPrimitive?.content
-                    ?: throw IllegalArgumentException("chapter path is missing")
-                val page = chapter["page"]?.jsonPrimitive?.content
-                    ?.let(::stripInvalidChars)
-                    ?: throw IllegalArgumentException("chapter page is missing")
+                val path = chapter["path"].canonicalString()
+                val page = (requestedPage ?: if (paged) "1" else chapter["page"]?.canonicalString().orEmpty())
+                    .let(::stripInvalidChars)
                 chapterPages.putIfAbsent(path, page)
                 SChapter.create().apply {
-                    name = chapter["name"]?.jsonPrimitive?.content?.decodeEntities() ?: "Chapter ${index + 1}"
+                    name = chapter["title"].canonicalString().decodeEntities()
                     url = path
-                    chapter["chapterNumber"]?.jsonPrimitive?.content?.toFloatOrNull()?.let {
+                    (chapter["number"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toFloatOrNull()?.let {
                         chapter_number = it
                     }
-                    date_upload = chapter["releaseTime"]?.jsonPrimitive?.content
+                    date_upload = chapter["releasedAt"]?.canonicalString()
                         ?.let(::parseReleaseTime)
                         ?: 0L
-                    scanlator = parseScanlator(chapter["scanlator"])
+                    scanlator = parseStringList(chapter["scanlators"])
                 }
             } catch (e: Exception) {
                 throw IllegalArgumentException(
@@ -1275,13 +1021,9 @@ class JsSource(
         return chapters.reversed()
     }
 
-    private fun parseScanlator(value: JsonElement?): String? =
-        when (value) {
-            null, JsonNull -> null
-            is JsonPrimitive -> value.content
-            is JsonArray -> value.joinToString(", ") { it.jsonPrimitive.content }
-            else -> null
-        }?.let(::stripInvalidChars)?.trim()?.ifBlank { null }
+    private fun parseStringList(value: JsonElement?): String? = value?.canonicalStringList()
+        ?.joinToString(", ") { it.decodeEntities() }
+        ?.let(::stripInvalidChars)?.trim()?.ifBlank { null }
 
     private data class ParsedChapterList(
         val chapters: List<SChapter>,
@@ -1293,114 +1035,26 @@ class JsSource(
         val chapterPages: Map<String, String>,
     )
 
-    /**
-     * Parse release time string from JS plugins.
-     * Handles ISO format, "YYYY-MM-DD", locale-specific formats like "January 5, 2025",
-     * and relative dates like "3 days ago".
-     */
-    private fun parseReleaseTime(dateStr: String): Long {
-        val trimmed = dateStr.trim()
-        if (trimmed.isEmpty()) return 0L
-
-        // ISO format (contains "T")
-        if (trimmed.contains("T")) {
-            return try {
-                java.time.Instant.parse(trimmed).toEpochMilli()
-            } catch (_: Exception) {
-                0L
-            }
-        }
-
-        // Relative dates: "X hours/days/weeks/months/years ago"
-        val relativeMatch = Regex(
-            """(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago""",
-            RegexOption.IGNORE_CASE,
-        )
-            .find(trimmed)
-        if (relativeMatch != null) {
-            val amount = relativeMatch.groupValues[1].toLongOrNull() ?: return 0L
-            val unit = relativeMatch.groupValues[2].lowercase()
-            val millis = when (unit) {
-                "second" -> amount * 1000L
-                "minute" -> amount * 60_000L
-                "hour" -> amount * 3_600_000L
-                "day" -> amount * 86_400_000L
-                "week" -> amount * 604_800_000L
-                "month" -> amount * 2_592_000_000L // ~30 days
-                "year" -> amount * 31_536_000_000L // ~365 days
-                else -> return 0L
-            }
-            return System.currentTimeMillis() - millis
-        }
-
-        // Try common date formats
-        val formats = listOf(
-            "yyyy-MM-dd",
-            "MMMM dd, yyyy",
-            "MMMM d, yyyy",
-            "MMM dd, yyyy",
-            "MMM d, yyyy",
-            "dd MMMM yyyy",
-            "dd MMM yyyy",
-            "dd/MM/yyyy",
-            "MM/dd/yyyy",
-        )
-        for (format in formats) {
-            try {
-                return SimpleDateFormat(format, Locale.US).parse(trimmed)?.time ?: continue
-            } catch (_: Exception) {
-                // Try next format
-            }
-        }
-
-        return 0L
-    }
+    /** Source adapters normalize release dates before crossing the canonical V3 boundary. */
+    private fun parseReleaseTime(value: String): Long = runCatching {
+        java.time.Instant.parse(value).toEpochMilli()
+    }.getOrDefault(0L)
 
     private fun parseFilterSuggestions(jsonResult: String): List<FilterSuggestion> {
         val element = runCatching { json.parseToJsonElement(jsonResult) }.getOrNull() ?: return emptyList()
-        val suggestions = when (element) {
-            is JsonObject -> element["suggestions"] as? JsonArray
-            is JsonArray -> element
-            else -> null
-        } ?: return emptyList()
-
-        return suggestions.mapNotNull { suggestion ->
-            val obj = suggestion as? JsonObject ?: return@mapNotNull null
-            val value = obj["value"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            val label = obj["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: value
+        val envelope = element as? JsonObject ?: return emptyList()
+        return canonicalInputOptions(envelope["suggestions"]).map { (label, value) ->
             FilterSuggestion(label = label, value = value)
         }
     }
 
     private fun parseFiltersFromJson(jsonResult: String): FilterList {
-        if (jsonResult == "null" || jsonResult.isBlank() || jsonResult == "{}" || jsonResult == "[]") {
-            return FilterList()
-        }
-
         try {
-            val element = json.parseToJsonElement(jsonResult)
+            val element = nativePluginInputs(json.parseToJsonElement(jsonResult).jsonObject)
             val filters = mutableListOf<Filter<*>>()
 
-            when (element) {
-                is JsonObject -> {
-                    // Object format: { "filterKey": { type: ..., label: ..., options: ... } }
-                    element.forEach { (key, value) ->
-                        val filterObj = value as? JsonObject ?: return@forEach
-                        parseFilterObject(key, filterObj, filters)
-                    }
-                }
-                is JsonArray -> {
-                    // Array format: [ { type: ..., label: ..., options: ... }, ... ]
-                    element.forEachIndexed { index, value ->
-                        val filterObj = value as? JsonObject ?: return@forEachIndexed
-                        parseFilterObject("filter_$index", filterObj, filters)
-                    }
-                }
-                else -> {
-                    // Invalid format
-                    return FilterList()
-                }
+            element.forEach { (key, value) ->
+                parseFilterObject(key, value.jsonObject, filters)
             }
 
             return FilterList(filters)
@@ -1482,67 +1136,40 @@ class JsSource(
     ) : Filter.CheckBox(name, defaultValue)
 
     private fun parseFilterObject(key: String, filterObj: JsonObject, filters: MutableList<Filter<*>>) {
-        val type = filterObj["type"]?.jsonPrimitive?.content
-        val label = filterObj["label"]?.jsonPrimitive?.content ?: key
+        val type = filterObj["type"].canonicalString()
+        val label = filterObj["label"].canonicalString()
 
         when (type) {
+            "Unsupported" -> {
+                val reason = filterObj["reason"]?.jsonPrimitive?.content ?: "TODO: Unsupported filter"
+                filters.add(Filter.Header("$label\n$reason"))
+            }
             "Text" -> {
-                val defaultValue = filterObj["value"]?.jsonPrimitive?.content ?: ""
-                val autocomplete = filterObj["autocomplete"]?.jsonPrimitive?.booleanOrNull == true
+                val defaultValue = filterObj["value"].canonicalString()
+                val autocomplete = filterObj["autocomplete"]?.canonicalBoolean() ?: false
                 filters.add(JsTextFilter(label, key, defaultValue, autocomplete))
             }
 
             "MultiText" -> {
-                val defaultValues = filterObj["value"]?.jsonArray?.mapNotNull { value ->
-                    (value as? JsonPrimitive)?.contentOrNull
-                }?.filter { it.isNotBlank() } ?: emptyList()
-                val autocomplete = filterObj["autocomplete"]?.jsonPrimitive?.booleanOrNull == true
+                val defaultValues = filterObj["value"].canonicalStringList()
+                val autocomplete = filterObj["autocomplete"]?.canonicalBoolean() ?: false
                 filters.add(JsMultiTextFilter(label, key, defaultValues, autocomplete))
             }
 
             "Picker" -> {
-                // Parse options as label-value pairs
-                val options = filterObj["options"]?.jsonArray?.mapNotNull { optionEl ->
-                    when (optionEl) {
-                        is JsonPrimitive -> Pair(optionEl.content, optionEl.content)
-                        is JsonObject -> {
-                            val optLabel = optionEl["label"]?.jsonPrimitive?.content ?: ""
-                            val optValue = optionEl["value"]?.jsonPrimitive?.content ?: optLabel
-                            if (optLabel.isNotEmpty()) Pair(optLabel, optValue) else null
-                        }
-                        else -> null
-                    }
-                } ?: emptyList()
-
-                // Get default value and find its index
-                val defaultValue = filterObj["value"]?.jsonPrimitive?.content
-                val defaultIndex = if (defaultValue != null) {
-                    options.indexOfFirst { it.second == defaultValue }.takeIf { it >= 0 } ?: 0
-                } else {
-                    0
-                }
+                val options = canonicalInputOptions(filterObj["options"])
+                val defaultValue = filterObj["value"].canonicalString()
+                val defaultIndex = options.indexOfFirst { it.second == defaultValue }
+                require(defaultIndex >= 0) { "Invalid effective picker value" }
 
                 filters.add(JsSelectFilter(label, key, options, defaultIndex))
             }
 
             "Checkbox" -> {
-                // CheckboxGroup: array of checkboxes
-                val options = filterObj["options"]?.jsonArray?.mapNotNull { optionEl ->
-                    when (optionEl) {
-                        is JsonPrimitive -> JsCheckbox(optionEl.content, optionEl.content)
-                        is JsonObject -> {
-                            val optLabel = optionEl["label"]?.jsonPrimitive?.content ?: ""
-                            val optValue = optionEl["value"]?.jsonPrimitive?.content ?: optLabel
-                            if (optLabel.isNotEmpty()) JsCheckbox(optLabel, optValue) else null
-                        }
-                        else -> null
-                    }
-                } ?: emptyList()
-
-                // Get default selected values
-                val defaultValues = filterObj["value"]?.jsonArray?.mapNotNull {
-                    it.jsonPrimitive.content
-                }?.toSet() ?: emptySet()
+                val options = canonicalInputOptions(filterObj["options"]).map { (label, value) ->
+                    JsCheckbox(label, value)
+                }
+                val defaultValues = filterObj["value"].canonicalStringList().toSet()
 
                 // Set initial state for checkboxes
                 options.forEach { checkbox ->
@@ -1553,34 +1180,18 @@ class JsSource(
             }
 
             "Switch" -> {
-                val defaultValue = filterObj["value"]?.jsonPrimitive?.let {
-                    it.content.toBooleanStrictOrNull() ?: (it.content == "true")
-                } ?: false
+                val defaultValue = filterObj["value"].canonicalBoolean()
                 filters.add(JsSwitchFilter(label, key, defaultValue))
             }
 
             "XCheckbox" -> {
-                // ExcludableCheckboxGroup: TriState checkboxes for include/exclude
-                val options = filterObj["options"]?.jsonArray?.mapNotNull { optionEl ->
-                    when (optionEl) {
-                        is JsonPrimitive -> JsTriState(optionEl.content, optionEl.content)
-                        is JsonObject -> {
-                            val optLabel = optionEl["label"]?.jsonPrimitive?.content ?: ""
-                            val optValue = optionEl["value"]?.jsonPrimitive?.content ?: optLabel
-                            if (optLabel.isNotEmpty()) JsTriState(optLabel, optValue) else null
-                        }
-                        else -> null
-                    }
-                } ?: emptyList()
-
-                // Get default include/exclude values
+                val options = canonicalInputOptions(filterObj["options"]).map { (label, value) ->
+                    JsTriState(label, value)
+                }
                 val defaultValueObj = filterObj["value"]?.jsonObject
-                val includeValues = defaultValueObj?.get("include")?.jsonArray?.mapNotNull {
-                    it.jsonPrimitive.content
-                }?.toSet() ?: emptySet()
-                val excludeValues = defaultValueObj?.get("exclude")?.jsonArray?.mapNotNull {
-                    it.jsonPrimitive.content
-                }?.toSet() ?: emptySet()
+                    ?: throw IllegalArgumentException("Invalid effective exclusion values")
+                val includeValues = defaultValueObj["include"].canonicalStringList().toSet()
+                val excludeValues = defaultValueObj["exclude"].canonicalStringList().toSet()
 
                 // Set initial state using Filter.TriState constants
                 options.forEach { triState ->
@@ -1614,9 +1225,7 @@ class JsSource(
         }
 
         try {
-            parseChapterCached(page.url).let {
-                if (plugin.isNekoriPlugin) it else it.copy(html = normalizePluginContent(it.html))
-            }
+            fetchChapterCached(page.url, page.workPath)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error fetching page text for ${plugin.name}" }
             throw e

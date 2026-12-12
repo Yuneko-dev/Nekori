@@ -1,6 +1,15 @@
 package eu.kanade.tachiyomi.jsplugin
 
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginAssets
+import eu.kanade.tachiyomi.jsruntime.JsRuntime
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -20,18 +29,18 @@ class JsPluginManagerTest {
         val listing = JsPlugin(
             id = "acme",
             name = "Acme Listing Name",
-            site = "https://listing.example",
+            baseUrl = "https://listing.example",
             lang = "English",
             version = "2.0.0",
             url = "https://repo.example/acme.js",
-            iconUrl = "https://repo.example/acme.png",
+            assets = JsPluginAssets(iconUrl = "https://repo.example/acme.png"),
             customJSFile = "abc.custom.js",
             repositoryUrl = "https://repo.example",
         )
         val loaded = JsPlugin(
             id = "acme",
             name = "Acme",
-            site = "https://acme.example",
+            baseUrl = "https://acme.example",
             version = "1.0.0",
         )
 
@@ -40,10 +49,10 @@ class JsPluginManagerTest {
         assertEquals("1.0.0", merged.version)
         assertEquals("Acme", merged.name)
         assertEquals("English", merged.lang)
-        assertEquals("https://acme.example", merged.site)
+        assertEquals("https://acme.example", merged.baseUrl)
         // Not the code's to declare, so the listing keeps these.
         assertEquals("https://repo.example/acme.js", merged.url)
-        assertEquals("https://repo.example/acme.png", merged.iconUrl)
+        assertEquals("https://repo.example/acme.png", merged.assets.iconUrl)
         assertEquals("abc.custom.js", merged.customJSFile)
         assertEquals("https://repo.example", merged.repositoryUrl)
         // A plugin with no listing at all is still fully described by its code.
@@ -74,9 +83,9 @@ class JsPluginManagerTest {
     @Test
     fun `repository duplicates keep the newest numeric version`() {
         val plugins = listOf(
-            JsPlugin(id = "acme", name = "Acme", site = "", version = "1.10"),
-            JsPlugin(id = "other", name = "Other", site = "", version = "1.0"),
-            JsPlugin(id = "acme", name = "Acme", site = "", version = "2.9"),
+            JsPlugin(id = "acme", name = "Acme", baseUrl = "", version = "1.10"),
+            JsPlugin(id = "other", name = "Other", baseUrl = "", version = "1.0"),
+            JsPlugin(id = "acme", name = "Acme", baseUrl = "", version = "2.9"),
         )
 
         val deduplicated = JsPluginManager.deduplicatePlugins(plugins)
@@ -91,6 +100,10 @@ class JsPluginManagerTest {
         assertTrue(JsPluginManager.isNewerVersion("2.0.0-beta", "1.9.9"))
         assertFalse(JsPluginManager.isNewerVersion("1.9.9", "1.10.0"))
         assertFalse(JsPluginManager.isNewerVersion("1.0.0-beta", "1.0.0"))
+        assertTrue(JsPluginManager.isNewerVersion("1.0.1", "1"))
+        assertFalse(JsPluginManager.isNewerVersion("1.0.0", "1"))
+        assertFalse(JsPluginManager.isNewerVersion("1.non-numeric", "1.0"))
+        assertFalse(JsPluginManager.isNewerVersion("1.2147483648", "1.0"))
     }
 
     @Test
@@ -109,54 +122,112 @@ class JsPluginManagerTest {
         assertThrows(IllegalArgumentException::class.java) {
             JsPluginManager.validateRepositoryUrl("ftp://example.com/plugins.json")
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            JsPluginManager.validateRepositoryUrl("https://user:pass@example.com/plugins.json")
+        }
     }
 
     @Test
-    fun `repository manifest validation accepts LNReader fields and rejects invalid shapes`() {
-        val manifest = """
-            [
-              {
-                "id": "example",
-                "name": "Example",
-                "site": "domain",
-                "lang": "English",
-                "version": "1.0.0",
-                "url": "https://example.com/example.js?x=1&y=2",
-                "iconUrl": "https://example.com/icon[1].png",
-                "unknownField": true
-              }
-            ]
-        """.trimIndent()
+    fun `canonical catalog wire retains exact identity and nested download URLs`() {
+        val plugin = JsPluginManager.decodeCanonicalCatalog(CATALOG).single()
+        assertEquals("https://source.example/", plugin.baseUrl)
+        assertEquals("mixed", plugin.defaultContentType)
+        assertEquals("https://repo.example/icon.png", plugin.assets.iconUrl)
+        assertEquals("https://repo.example/player.js", plugin.assets.customJSUrl)
+        assertEquals("‎العربية", plugin.lang)
+        assertEquals(plugin.copy(url = "https://other.example/plugin.js").sourceId(), plugin.sourceId())
+        assertEquals("app.tsundoku.jsplugin.v3.source", plugin.pkgName())
+        listOf(
+            CATALOG.replace("https://repo.example/player.js", "player.js"),
+            CATALOG.replace("v3.source", "../source"),
+            CATALOG.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) { JsPluginManager.decodeCanonicalCatalog(invalid) }
+        }
+    }
 
-        for (invalid in listOf("0", "-1", "1.5", "true", "\"1\"")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                JsPluginManager.decodeRepositoryManifest(
-                    manifest.replace("\"id\":", "\"minApiVersion\": $invalid, \"id\":"),
-                    allowEmpty = false,
-                )
-            }
+    @Test
+    fun `untrusted catalog is passed unchanged to portable normalizer`() = runBlocking {
+        val runtime = mockk<JsRuntime>()
+        val raw = Json.parseToJsonElement("""[{"site":"legacy","minApiVersion":2,"unknown":{"nested":true}}]""")
+        coEvery { runtime.call("pluginCatalog.normalize", any()) } answers {
+            val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
+            assertEquals(raw, payload["entries"])
+            assertEquals(JsonPrimitive(false), payload["allowEmpty"])
+            CATALOG
         }
-        val future = JsPluginManager.decodeRepositoryManifest(
-            manifest.replace("\"id\":", "\"minApiVersion\": 2, \"id\":"),
-            allowEmpty = false,
-        ).single()
-        assertEquals(2, future.minApiVersion) // Compatibility is checked by the JS runtime at install/load.
-        assertEquals("example", JsPluginManager.decodeRepositoryManifest(manifest, allowEmpty = false).single().id)
-        assertEquals(emptyList<JsPlugin>(), JsPluginManager.decodeRepositoryManifest("[]", allowEmpty = true))
+        assertEquals("v3.source", JsPluginManager.normalizeCatalog(runtime, raw, allowEmpty = false).single().id)
+        coVerify(exactly = 1) { runtime.call("pluginCatalog.normalize", any()) }
+    }
+
+    @Test
+    fun `old installed cache routes opaque metadata into API before native decoding`() = runBlocking {
+        val runtime = mockk<JsRuntime>()
+        val raw = Json.parseToJsonElement(
+            """{"id":"historical","site":"raw","contentType":"image","isNekoriPlugin":true}""",
+        )
+        coEvery { runtime.call("pluginCatalog.normalizeMetadata", any()) } answers {
+            assertEquals(raw, Json.parseToJsonElement(secondArg<String>()).jsonObject["metadata"])
+            CACHE
+        }
+        val normalized = JsPluginManager.normalizeMetadataCache(runtime, raw)
+        assertEquals("Source", normalized.metadata.name)
+        assertEquals("https://repo.example/plugin.js", normalized.catalog?.url)
+        assertEquals("raw-host-reference", normalized.host.customJSFile)
         assertThrows(IllegalArgumentException::class.java) {
-            JsPluginManager.decodeRepositoryManifest("[]", allowEmpty = false)
+            JsPluginManager.decodeCanonicalMetadataCache(raw.toString())
+        }
+    }
+
+    @Test
+    fun `canonical cache requires versioned V3 metadata and keeps download URLs separate`() {
+        val cache = JsPluginManager.decodeCanonicalMetadataCache(CACHE)
+        assertEquals(3, cache.metadata.apiVersion)
+        assertEquals("https://source.example/", cache.metadata.baseUrl)
+        assertEquals("https://repo.example/plugin.js", cache.catalog?.url)
+        assertEquals("dist/icon.png", cache.metadata.assets?.icon)
+        assertEquals(
+            "historical site",
+            JsPluginManager.decodeCanonicalMetadataCache(
+                CACHE.replace("https://source.example/", "historical site"),
+            ).metadata.baseUrl,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            JsPluginManager.decodeCanonicalMetadataCache(CACHE.replace("\"schemaVersion\":1", "\"schemaVersion\":2"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            JsPluginManager.decodeRepositoryManifest("{}", allowEmpty = true)
+            JsPluginManager.decodeCanonicalMetadataCache(CACHE.replace("\"apiVersion\":3", "\"apiVersion\":2"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            JsPluginManager.decodeRepositoryManifest(manifest.replace("\"site\": \"domain\",", ""), allowEmpty = true)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            JsPluginManager.decodeRepositoryManifest(
-                manifest.replace("\"id\": \"example\"", "\"id\": \"../example\""),
-                allowEmpty = true,
+            JsPluginManager.decodeCanonicalMetadataCache(
+                CACHE.replace("\"baseUrl\":", "\"site\":\"legacy\",\"baseUrl\":"),
             )
         }
+        listOf(
+            CACHE.replace("https://repo.example/plugin.js", "javascript:alert(1)"),
+            CACHE.replace("https://repo.example/icon.png", "file:///private/icon.png"),
+            CACHE.replace("raw-host-reference", "../foreign.js"),
+            CACHE.replace("\"imageRequestInit\":{}", "\"imageRequestInit\":{\"unknown\":true}"),
+            CACHE.replace("\"imageRequestInit\":{}", "\"imageRequestInit\":{\"headers\":{\"x\":{\"raw\":true}}}"),
+            CACHE.replace("\"icon\":\"dist/icon.png\"", "\"icon\":\"dist/icon.png\",\"iconUrl\":\"legacy\""),
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                JsPluginManager.decodeCanonicalMetadataCache(invalid)
+            }
+        }
+    }
+
+    private companion object {
+        const val CATALOG = """{"schemaVersion":1,"items":[{
+          "apiVersion":3,"id":"v3.source","name":"Source","version":"historical label",
+          "baseUrl":"https://source.example/","lang":"‎العربية","defaultContentType":"mixed","contentWarning":1,
+          "url":"https://repo.example/plugin.js","assets":{"iconUrl":"https://repo.example/icon.png","customJSUrl":"https://repo.example/player.js"}
+        }]}"""
+        const val CACHE = """{"schemaVersion":1,"metadata":{
+          "apiVersion":3,"id":"v3.source","name":"Source","version":"historical label","lang":"English",
+          "baseUrl":"https://source.example/","defaultContentType":"novel","contentWarning":0,
+          "imageRequestInit":{},"assets":{"icon":"dist/icon.png"}
+        },"catalog":{"url":"https://repo.example/plugin.js","assets":{"iconUrl":"https://repo.example/icon.png"}},
+          "host":{"customJSFile":"raw-host-reference"}}"""
     }
 }

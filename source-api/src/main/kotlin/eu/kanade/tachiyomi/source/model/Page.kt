@@ -23,6 +23,10 @@ open class Page(
     @Transient
     var chapterContent: ChapterContent? = null
 
+    /** Opaque parent novel identity for sources whose chapter call also needs its work path. */
+    @Transient
+    var workPath: String? = null
+
     /** Compatibility view for text-only consumers; chapter policy stays on the page. */
     var text: String?
         get() = chapterContent?.html

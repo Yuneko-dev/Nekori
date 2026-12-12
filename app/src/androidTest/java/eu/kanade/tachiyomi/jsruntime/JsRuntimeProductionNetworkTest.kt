@@ -5,6 +5,9 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -62,8 +65,8 @@ class JsRuntimeProductionNetworkTest {
             val result = try {
                 runtime.call("plugin.load", """{"id":"network.test","code":${quote(PLUGIN_SOURCE)}}""")
                 runtime.call(
-                    "plugin.parseChapter",
-                    """{"id":"network.test","path":"/chapter"}""",
+                    "plugin.chapter",
+                    """{"id":"network.test","path":"/chapter","work":"/novel"}""",
                 )
             } finally {
                 networkHelper.domainForwarding.remove("http://original.invalid")
@@ -71,11 +74,14 @@ class JsRuntimeProductionNetworkTest {
 
             val requestHeaders = response.await()
             assertEquals(networkHelper.defaultUserAgentProvider(), requestHeaders["user-agent"])
+            val chapter = Json.parseToJsonElement(result).jsonObject
+            assertEquals("ready", chapter.getValue("state").jsonPrimitive.content)
+            assertEquals("novel", chapter.getValue("contentType").jsonPrimitive.content)
+            assertEquals("false", chapter.getValue("noCache").jsonPrimitive.content)
+            assertEquals("false", chapter.getValue("noPrefetch").jsonPrimitive.content)
             assertEquals(
                 "<p>production-client</p>",
-                kotlinx.serialization.json.Json.decodeFromString<eu.kanade.tachiyomi.source.model.ChapterContent>(
-                    result,
-                ).html,
+                chapter.getValue("html").jsonPrimitive.content,
             )
         }
     }

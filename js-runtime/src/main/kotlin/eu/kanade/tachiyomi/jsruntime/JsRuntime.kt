@@ -62,8 +62,8 @@ class JsRuntime(
     /**
      * Runs [method] in JavaScript with a JSON [payloadJson].
      *
-     * Structured handlers return JSON. Text handlers such as `plugin.parseChapter` return their
-     * string directly so large chapter bodies are not serialized and decoded again.
+     * Plugin operations return canonical structured JSON, including chapter content and its policy.
+     * Non-plugin handlers may also return scalar values supported by the generic bridge.
      *
      * Starts the runtime if needed. Cancelling the calling coroutine removes the pending entry, so a
      * late answer from JavaScript is dropped rather than resuming a dead continuation. A JS-side

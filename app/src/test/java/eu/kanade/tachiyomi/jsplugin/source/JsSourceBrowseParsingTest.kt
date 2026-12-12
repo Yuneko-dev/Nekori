@@ -5,8 +5,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -16,99 +16,49 @@ import java.util.concurrent.TimeoutException
 class JsSourceBrowseParsingTest {
 
     @Test
-    fun `accepts LNReader arrays and host envelopes while retaining raw paths`() {
+    fun `canonical pages retain raw path bytes and require explicit pagination`() {
         val result = JsSource.parseBrowseResponse(
-            """
-                [
-                  {"name":"Novel","path":"//raw/path/#chapter/","cover":"cover.jpg"},
-                  {"name":12,"path":"/bad"},
-                  {"name":"No path"}
-                ]
-            """.trimIndent(),
+            """{"items":[{"title":"Novel","path":" //raw//path/#chapter/ ","cover":"cover.jpg"}],"hasNextPage":false}""",
         )
-
+        assertEquals(listOf(JsSource.ParsedBrowseNovel("Novel", " //raw//path/#chapter/ ", "cover.jpg")), result.novels)
+        assertEquals(false, result.hasNextPage)
         assertEquals(
-            listOf(JsSource.ParsedBrowseNovel("Novel", "//raw/path/#chapter/", "cover.jpg", null)),
-            result.novels,
+            emptyList<JsSource.ParsedBrowseNovel>(),
+            JsSource.parseBrowseResponse("""{"items":[],"hasNextPage":true}""").novels,
         )
-        assertNull(result.hasNextPage)
-
-        val envelope = JsSource.parseBrowseResponse("""{"novels":[],"hasNextPage":false}""")
-        assertEquals(emptyList<JsSource.ParsedBrowseNovel>(), envelope.novels)
-        assertEquals(false, envelope.hasNextPage)
-
-        val legacyEnvelope = JsSource.parseBrowseResponse("""{"results":[],"hasNextPage":"true"}""")
-        assertEquals(true, legacyEnvelope.hasNextPage)
-    }
-
-    @Test
-    fun `valid empty arrays differ from malformed and all-invalid results`() {
-        assertEquals(emptyList<JsSource.ParsedBrowseNovel>(), JsSource.parseBrowseResponse("[]").novels)
-
-        listOf(
-            "null",
-            " ",
-            "{}",
-            "17",
-            "[{}]",
-            "[{\"name\":\"Novel\",\"path\":4}]",
-            "[{\"name\":\" \",\"path\":\"/novel\"}]",
-        ).forEach { malformed ->
-            assertThrows(IllegalArgumentException::class.java) {
-                JsSource.parseBrowseResponse(malformed)
-            }
-        }
     }
 
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "{\"novels\":null}",
-            "{\"novels\":{}}",
-            "{\"results\":17}",
-            "{\"novels\":{\"results\":[]}}",
-            "{\"novels\":[],\"hasNextPage\":[]}",
-            "{\"novels\":[],\"hasNextPage\":1}",
-            "{\"results\":[],\"hasNextPage\":\"not-a-boolean\"}",
-            "[null,17,[],{},true]",
-            "[{\"name\":\"Novel\",\"path\":false}]",
-            "[{\"name\":null,\"path\":\"/novel\"}]",
-            "[{\"name\":\"Novel\",\"path\":\" \"}]",
+            "null", " ", "{}", "17", "[]",
+            "{\"novels\":[],\"hasNextPage\":false}",
+            "{\"items\":[]}",
+            "{\"items\":[],\"hasNextPage\":null}",
+            "{\"items\":[],\"hasNextPage\":\"true\"}",
+            "{\"items\":[],\"hasNextPage\":1}",
+            "{\"items\":[{}],\"hasNextPage\":false}",
+            "{\"items\":[{\"title\":\"Novel\",\"path\":4}],\"hasNextPage\":false}",
+            "{\"items\":[{\"title\":\" \",\"path\":\"/novel\"}],\"hasNextPage\":false}",
+            "{\"items\":[null],\"hasNextPage\":false}",
+            "{\"items\":[{\"title\":\"Novel\",\"path\":\" \"}],\"hasNextPage\":false}",
         ],
     )
-    fun `wrong list pagination and required field shapes are not valid empty pages`(response: String) {
-        assertThrows(IllegalArgumentException::class.java) {
-            JsSource.parseBrowseResponse(response)
-        }
-    }
-
-    @Test
-    fun `optional malformed metadata does not discard valid rows or change their path bytes`() {
-        val response = JsSource.parseBrowseResponse(
-            """
-                {"results":[
-                  null, 17, [], {},
-                  {"name":"Novel","path":" //raw//path/#chapter/ ","cover":{},"author":[]},
-                  {"name":"Other","path":"https://example.invalid//novel/#tail/","cover":null,"author":false}
-                ],"hasNextPage":null}
-            """.trimIndent(),
-        )
-
-        assertEquals(
-            listOf(
-                JsSource.ParsedBrowseNovel("Novel", " //raw//path/#chapter/ ", null, null),
-                JsSource.ParsedBrowseNovel("Other", "https://example.invalid//novel/#tail/", null, null),
-            ),
-            response.novels,
-        )
-        assertNull(response.hasNextPage)
+    fun `legacy and malformed pages are rejected at the native boundary`(response: String) {
+        assertThrows(IllegalArgumentException::class.java) { JsSource.parseBrowseResponse(response) }
     }
 
     @Test
     fun `malformed JSON is not converted to an empty result`() {
         assertThrows(IllegalArgumentException::class.java) {
-            JsSource.parseBrowseResponse("{\"novels\":[{\"name\":\"private-payload\"")
+            JsSource.parseBrowseResponse("{\"items\":[{\"title\":\"private-payload\"")
         }
+    }
+
+    @Test
+    fun `JSON encoded strings are not decoded a second time as plugin pages`() {
+        val quoted = JsonPrimitive("""{"items":[],"hasNextPage":false}""").toString()
+        assertThrows(IllegalArgumentException::class.java) { JsSource.parseBrowseResponse(quoted) }
     }
 
     @Test

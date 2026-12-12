@@ -27,12 +27,4 @@ module.exports = {
     'no-async-promise-executor': 'error',
     'no-unsafe-optional-chaining': 'error',
   },
-  overrides: [
-    {
-      files: ['src/plugins/helpers/fetch.ts'],
-      rules: {
-        'no-bitwise': 'off',
-      },
-    },
-  ],
 };

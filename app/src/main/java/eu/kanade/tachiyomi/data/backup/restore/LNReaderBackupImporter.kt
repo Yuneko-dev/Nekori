@@ -568,7 +568,8 @@ class LNReaderBackupImporter(
                             librarySummary.pluginCount =
                                 readLnReaderMetadataCount(limitedEntryStream(zip, MAX_JSON_BYTES, outerBudget))
                         } else {
-                            pluginMetadata = json.decodeFromString(readEntryText(zip, MAX_JSON_BYTES, outerBudget))
+                            pluginMetadata =
+                                jsPluginManager.normalizeBackupPlugins(readEntryText(zip, MAX_JSON_BYTES, outerBudget))
                         }
                     }
                     name == "Setting.json" -> {
@@ -744,6 +745,8 @@ class LNReaderBackupImporter(
                         customCss = files.customCss,
                         repositoryUrl = exactMetadata.repositoryUrl,
                     )
+                    resolvedMetadata[normalizePluginId(pluginId)] = result.plugin
+                    resolvedMetadata[normalizePluginId(result.plugin.id)] = result.plugin
                     if (result.installed) installedCount++
                 }
             } catch (e: Exception) {

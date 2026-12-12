@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  flushPluginStorage, hydratePluginStorage, removePluginStorageContext,
-  setPluginWebStorage, storageModule,
-} from '../src/plugins/helpers/storage.ts';
+import { pluginStorageBindings } from '../src/plugins/helpers/storage.ts';
+
+const {
+  flush: flushPluginStorage, hydrate: hydratePluginStorage, remove: removePluginStorageContext,
+  setWebStorage: setPluginWebStorage, module: storageModule,
+} = pluginStorageBindings;
 
 test('plugin storage hydrates legacy values and retries writes in order', async (t) => {
   const batches = [];
@@ -30,7 +32,7 @@ test('plugin storage hydrates legacy values and retries writes in order', async 
     if (original) Object.defineProperty(globalThis, 'require', original);
     else delete globalThis.require;
   });
-  const key = 'inspect:storage';
+  const key = 'storage';
   t.after(() => removePluginStorageContext(key));
   await hydratePluginStorage('plugin', key);
   const { storage, localStorage, sessionStorage } = storageModule(key);

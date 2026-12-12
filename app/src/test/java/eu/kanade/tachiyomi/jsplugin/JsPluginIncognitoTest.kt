@@ -25,7 +25,7 @@ class JsPluginIncognitoTest {
     private val plugin = JsPlugin(
         id = "example",
         name = "Example",
-        site = "https://example.com",
+        baseUrl = "https://example.com",
         lang = "English",
         version = "1.0.0",
     )

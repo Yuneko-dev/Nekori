@@ -46,6 +46,7 @@ what the app does, not what this fork added. For the fork's own changes, see
 **Sources**
 
 * LNReader plugins, run by a headless React Native + Hermes runtime, against standard `fetch`.
+* Nekori API 3 plugins through a reusable SDK/runtime package. LNReader and Nekori v1/v2 plugins normalize privately into the same V3 operations and data. Richer native plugin UI, permissions, new setting lifetimes and native cancellation remain TODO.
 * Plugins share the app's user agent and cookie jar, so logins and Cloudflare clearances carry over.
 * Install, update and remove plugins from repositories, with plugin details and install state.
 * Local reading of content, including EPUB, TXT and HTML.
@@ -117,6 +118,34 @@ package with declarations. The public `window.nekori` API replaces the old front
 LNReader source-data contracts and saved CSS/JS snippet bytes remain supported. Legacy offline chapter
 markers are adapted in memory when loaded; downloaded files are left as stored. Gradle generates the
 bundled assets from the TypeScript source.
+
+The plugin SDK/core lives in [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI/tree/main/packages/api).
+`js-runtime/package.json` pins its Git commit and package subdirectory; the lockfile records the
+resolved dependency. From this repository root, install it together with the Android host:
+
+```sh
+pnpm --dir js-runtime install --frozen-lockfile
+```
+
+The allowlisted package preparation builds its ESM/declarations automatically; no sibling checkout
+or separate API build is required. Its optional RN entry requires matching native dependencies;
+the Android host retains its own patches and pinned RN installation. The portable core alone does
+not provide a Windows/Electron host. Source links above show the package repository; use the app
+manifest and lockfile for the exact revision installed by local and CI builds.
+The pinned revision must be available in that repository before a clean remote install can succeed.
+
+The shared runtime normalizes legacy plugins at load and runs one V3 operation pipeline. Android
+maps its canonical results and settings/filter definitions into native models and widgets. The
+host keeps native fetch, cookies, user-agent and storage bindings; pure JavaScript libraries belong
+to the API package. Its public entries are the root runtime, `/plugin` SDK, `/react-native` factories
+and `/react-native/storage`; legacy helper deep imports are not public APIs. The V3-only boundary
+exposes frozen canonical source handles and detached metadata, not raw objects, evaluation, legacy
+RPC aliases or compatibility fields. Runtime metadata is not an authored manifest: legacy identity
+labels and base URLs are preserved without fabricated assets or permissions. Catalog/cache conversion,
+receiver state and initial legacy page groups stay package-private; Android receives canonical
+catalog/cache envelopes with separate download URLs and installed-file references. Existing raw
+paths, settings keys and chapter policies remain supported. This refactor checkpoint still awaits
+final native validation; package and JS host checks do not establish device compatibility.
 
 ## Contributing
 

@@ -19,6 +19,8 @@ import eu.kanade.domain.manga.interactor.MassImport
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeImageRequestInit
+import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeMetadata
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -1101,22 +1103,43 @@ class MassImportFlowTest {
             Injekt.addSingleton<NetworkHelper>(mockk { every { domainForwarding } returns forwarding })
             Injekt.addSingleton<JsRuntime>(runtime)
             Injekt.addSingleton<CoroutineScope>(requireNotNull(sourceScope))
-            val sources = listOf(
-                replaySource("replay-a", "A", "https://a.example.invalid"),
-                replaySource("replay-b", "B", "https://b.example.invalid"),
+            val plugins = listOf(
+                JsPlugin("replay-a", "Replay source A", "https://a.example.invalid", "English", "1"),
+                JsPlugin("replay-b", "Replay source B", "https://b.example.invalid", "English", "1"),
             )
+            val sources = plugins.map(::replaySource)
             assertNotEquals(sources[0].id, sources[1].id)
 
             val failedUrl = records[failedIndex]
             val failedPath = URI(failedUrl).rawPath
             val calls = ConcurrentLinkedQueue<String>()
+            val loads = ConcurrentLinkedQueue<String>()
             val failures = AtomicInteger()
+            val successes = AtomicInteger()
             coEvery { runtime.call(any(), any()) } coAnswers {
                 val method = firstArg<String>()
                 val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
                 when (method) {
-                    "plugin.load" -> "{}"
-                    "plugin.parseNovel" -> {
+                    "plugin.load" -> {
+                        val key = payload.getValue("key").jsonPrimitive.content
+                        val plugin = plugins.single { it.id == key }
+                        assertEquals(plugin.id, payload.getValue("id").jsonPrimitive.content)
+                        loads.add(key)
+                        Json.encodeToString(
+                            JsRuntimeMetadata(
+                                apiVersion = 3,
+                                id = plugin.id,
+                                name = plugin.name,
+                                version = plugin.version,
+                                lang = plugin.lang,
+                                baseUrl = plugin.baseUrl,
+                                defaultContentType = plugin.defaultContentType,
+                                contentWarning = plugin.contentWarning,
+                                imageRequestInit = JsRuntimeImageRequestInit(),
+                            ),
+                        )
+                    }
+                    "plugin.details" -> {
                         val key = requireNotNull(payload["key"]).jsonPrimitive.content
                         val path = requireNotNull(payload["path"]).jsonPrimitive.content
                         calls.add("$key:$path")
@@ -1125,7 +1148,8 @@ class MassImportFlowTest {
                             throw IOException("controlled replay details failure")
                         }
                         check(key == "replay-b") { "Unexpected source call $key:$path" }
-                        """{"name":"Replay novel"}"""
+                        successes.incrementAndGet()
+                        """{"title":"Replay novel","path":"$path","layout":"flat","chapters":[]}"""
                     }
                     else -> error("Unexpected typed RPC: $method")
                 }
@@ -1222,8 +1246,11 @@ class MassImportFlowTest {
                 "existing numeric UI gates must see a bounded positive count",
             )
             assertTrue(finished.erroredUrls.containsAll(oldErrors.map { it.first }), "preserve the saved error preview")
+            assertEquals(plugins.map { it.id }.toSet(), loads.toSet(), "both real sources must load canonical metadata")
+            assertEquals(plugins.size, loads.size, "each source must load exactly once")
             assertEquals(1, failures.get(), "the real JsSource details fetch must have failed for the pending record")
             assertTrue(calls.contains("replay-a:$failedPath"))
+            assertTrue(successes.get() > 0, "the replay-b details success branch must still run")
             for (index in favoriteIndices) {
                 assertFalse(calls.contains("replay-b:${URI(records[index]).rawPath}"), "favorite must skip without RPC")
             }
@@ -1321,12 +1348,12 @@ class MassImportFlowTest {
         return MassImportJob(context, parameters)
     }
 
-    private fun replaySource(id: String, suffix: String, site: String) = JsSource(
+    private fun replaySource(plugin: JsPlugin) = JsSource(
         InstalledJsPlugin(
-            plugin = JsPlugin(id = id, name = "Replay source $suffix", site = site, lang = "English", version = "1"),
+            plugin = plugin,
             code = "exports.default = {};",
             installedVersion = "1",
-            repositoryUrl = "$site/plugins.json",
+            repositoryUrl = "${plugin.baseUrl}/plugins.json",
         ),
     )
 

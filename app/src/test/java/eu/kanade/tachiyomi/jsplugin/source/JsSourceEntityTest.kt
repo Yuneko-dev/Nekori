@@ -21,8 +21,6 @@ class JsSourceEntityTest {
         assertEquals("Hello & welcome\n\nto Tsundoku", JsSource.normalizePluginDescription(input))
     }
 
-    // ── looksLikeHtml ──────────────────────────────────────────────────────
-
     @Test
     fun `looksLikeHtml returns false for plain text`() {
         assertFalse(JsSource.looksLikeHtml("Amanda defeats &lt;D&gt; rank villain"))
@@ -48,105 +46,6 @@ class JsSourceEntityTest {
     fun `looksLikeHtml returns true for heading tags`() {
         assertTrue(JsSource.looksLikeHtml("<h4>Chapter 1</h4><p>Content</p>"))
     }
-
-    // ── fixDoubleEncodedEntities ───────────────────────────────────────────
-
-    @Test
-    fun `fixDoubleEncodedEntities fixes amp-lt and amp-gt`() {
-        val input = "<p>defeats &amp;lt;D&amp;gt; rank villain</p>"
-        val expected = "<p>defeats &lt;D&gt; rank villain</p>"
-        assertEquals(expected, JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities fixes amp-nbsp`() {
-        val input = "<p>Hello&amp;nbsp;World</p>"
-        assertEquals("<p>Hello&nbsp;World</p>", JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities fixes amp-mdash and amp-rsquo`() {
-        val input = "<p>he&amp;rsquo;s a hero&amp;mdash;confirmed</p>"
-        assertEquals("<p>he&rsquo;s a hero&mdash;confirmed</p>", JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities fixes numeric decimal references`() {
-        val input = "<p>star&amp;#9733;bullet</p>"
-        assertEquals("<p>star&#9733;bullet</p>", JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities fixes numeric hex references`() {
-        val input = "<p>star&amp;#x2605;bullet</p>"
-        assertEquals("<p>star&#x2605;bullet</p>", JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities leaves correct single-encoded entities unchanged`() {
-        val input = "<p>defeats &lt;D&gt; rank villain</p>"
-        assertEquals(input, JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities leaves literal amp unchanged`() {
-        // &amp; with no following entity name should stay as-is (it's a literal &)
-        val input = "<p>Tom &amp; Jerry</p>"
-        assertEquals(input, JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    @Test
-    fun `fixDoubleEncodedEntities returns early when no amp present`() {
-        val input = "<p>No entities here</p>"
-        assertEquals(input, JsSource.fixDoubleEncodedEntities(input))
-    }
-
-    // ── normalizePluginContent ────────────────────────────────────────────
-
-    @Test
-    fun `normalizePluginContent plain text decodes lt-D-gt to angle bracket D`() {
-        val input = "Amanda defeats &lt;D&gt; rank villain"
-        assertEquals("Amanda defeats <D> rank villain", JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent plain text decodes all named entities`() {
-        val input = "he&rsquo;s a hero&mdash;well&nbsp;known"
-        assertEquals("he’s a hero—well known", JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent plain text without entities is unchanged`() {
-        val input = "Amanda defeats D rank villain"
-        assertEquals(input, JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent HTML with double-encoded entities fixes them`() {
-        val input = "<p>Amanda defeats &amp;lt;D&amp;gt; rank villain</p>"
-        val expected = "<p>Amanda defeats &lt;D&gt; rank villain</p>"
-        assertEquals(expected, JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent HTML with correct entities is unchanged`() {
-        val input = "<p>Amanda defeats &lt;D&gt; rank villain</p>"
-        assertEquals(input, JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent HTML literal amp Tom and Jerry is unchanged`() {
-        val input = "<p>Tom &amp; Jerry</p>"
-        assertEquals(input, JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent HTML with double-encoded nbsp fixed`() {
-        val input = "<div><p>Chapter&amp;nbsp;1</p></div>"
-        assertEquals("<div><p>Chapter&nbsp;1</p></div>", JsSource.normalizePluginContent(input))
-    }
-
-    // ── looksLikeHtml — inline emphasis tags ──────────────────────────────
 
     @Test
     fun `looksLikeHtml returns true for strong tag`() {
@@ -178,22 +77,6 @@ class JsSourceEntityTest {
         // <D> alone is plain text, but <strong> nearby makes it HTML
         assertTrue(JsSource.looksLikeHtml("<strong>Amanda</strong> defeats <D> rank villain"))
     }
-
-    // ── normalizePluginContent — inline-tag HTML path ─────────────────────
-
-    @Test
-    fun `normalizePluginContent HTML with only inline tags fixes double-encoded entities`() {
-        val input = "<strong>Amanda defeats &amp;lt;D&amp;gt;</strong>"
-        assertEquals("<strong>Amanda defeats &lt;D&gt;</strong>", JsSource.normalizePluginContent(input))
-    }
-
-    @Test
-    fun `normalizePluginContent HTML with only inline tags leaves correct entities unchanged`() {
-        val input = "<em>Amanda defeats &lt;D&gt; rank villain</em>"
-        assertEquals(input, JsSource.normalizePluginContent(input))
-    }
-
-    // ── stripInvalidChars ──────────────────────────────────────────────────
 
     @Test
     fun `stripInvalidChars removes control characters`() {

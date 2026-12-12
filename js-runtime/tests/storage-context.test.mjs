@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  flushPluginStorage, getPluginStorageValue, hydratePluginStorage,
-  removePluginStorageContext, setPluginStorageValue, storageModule,
-} from '../src/plugins/helpers/storage.ts';
+import { pluginStorageBindings } from '../src/plugins/helpers/storage.ts';
+
+const {
+  flush: flushPluginStorage, get: getPluginStorageValue, hydrate: hydratePluginStorage,
+  remove: removePluginStorageContext, set: setPluginStorageValue, module: storageModule,
+} = pluginStorageBindings;
 
 test('inspection and production contexts for the same plugin keep independent pending writes', async (t) => {
   const batches = [];

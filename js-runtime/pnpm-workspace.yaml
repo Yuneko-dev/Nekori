@@ -1,3 +1,6 @@
+onlyBuiltDependencies:
+  - '@nekori/api'
+
 patchedDependencies:
   '@react-native/gradle-plugin@0.87.0': patches/@react-native__gradle-plugin@0.87.0.patch
   react-native-nitro-buffer@0.2.2: patches/react-native-nitro-buffer@0.2.2.patch

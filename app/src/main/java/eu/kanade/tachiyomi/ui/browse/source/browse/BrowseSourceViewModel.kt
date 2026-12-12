@@ -427,7 +427,7 @@ class BrowseSourceViewModel(
 
     /** Autocomplete entries for a JS plugin filter; plain sources have none. */
     suspend fun fetchFilterSuggestions(filterKey: String, query: String): List<FilterSuggestion> =
-        (source as? JsSource)?.getFilterSuggestions(filterKey, query).orEmpty()
+        (source as? JsSource)?.getFilterSuggestions(filterKey, query, state.value.pendingFilters).orEmpty()
 
     /**
      * Open the filter dialog and copy current applied filters to pendingFilters for editing.

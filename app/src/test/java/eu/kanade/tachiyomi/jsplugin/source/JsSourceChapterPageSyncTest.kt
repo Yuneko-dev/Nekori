@@ -1,0 +1,617 @@
+package eu.kanade.tachiyomi.jsplugin.source
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
+import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsruntime.JsRuntime
+import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.model.SChapter
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.Chapters
+import tachiyomi.data.Database
+import tachiyomi.data.DateColumnAdapter
+import tachiyomi.data.History
+import tachiyomi.data.Mangas
+import tachiyomi.data.MemoColumnAdapter
+import tachiyomi.data.StringListColumnAdapter
+import tachiyomi.data.UpdateStrategyColumnAdapter
+import tachiyomi.data.chapter.ChapterRepositoryImpl
+import tachiyomi.data.novel.NovelStructureRepositoryImpl
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.NoChaptersException
+import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.novel.model.NovelLayout
+import tachiyomi.domain.novel.model.NovelSection
+import tachiyomi.domain.novel.model.NovelStructure
+import tachiyomi.domain.novel.model.NovelStructureSnapshot
+import tachiyomi.domain.novel.repository.NovelStructureRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+
+/** Real canonical page parsing and native consumption; the isolation case also uses the real SQL repository. */
+class JsSourceChapterPageSyncTest {
+
+    private lateinit var previousInjekt: InjektScope
+    private lateinit var runtime: JsRuntime
+    private lateinit var applicationScope: CoroutineScope
+    private lateinit var source: JsSource
+    private lateinit var manga: Manga
+    private lateinit var preferences: LibraryPreferences
+    private lateinit var structureRepository: NovelStructureRepository
+    private val calls = Collections.synchronizedList(mutableListOf<RpcCall>())
+    private val reconciliations = mutableListOf<Reconciliation>()
+    private var respond: suspend (RpcCall) -> String = { error("Unexpected RPC ${it.method}") }
+
+    @BeforeEach
+    fun setup() {
+        previousInjekt = Injekt
+        Injekt = InjektScope(DefaultRegistrar())
+        runtime = mockk()
+        applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val network = mockk<NetworkHelper>()
+        every { network.domainForwarding } returns mockk()
+        Injekt.addSingleton(runtime)
+        Injekt.addSingleton(applicationScope)
+        Injekt.addSingleton(network)
+        coEvery { runtime.call(any(), any()) } coAnswers {
+            val call = RpcCall(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject)
+            calls += call
+            if (call.method == "plugin.load") canonicalMetadata() else respond(call)
+        }
+        source = JsSource(
+            InstalledJsPlugin(
+                plugin = JsPlugin(
+                    id = PLUGIN_ID,
+                    name = "Chapter page sync test",
+                    baseUrl = "https://source.example/base//",
+                    lang = "English",
+                    version = "1",
+                    apiVersion = 3,
+                ),
+                code = "exports.default = {};",
+                installedVersion = "1",
+                repositoryUrl = "https://source.example/plugins.json",
+            ),
+        )
+        manga = Manga.create().copy(
+            id = 1L,
+            source = source.id,
+            url = RAW_WORK,
+            title = "Paged novel",
+            isNovel = true,
+        )
+        preferences = LibraryPreferences(InMemoryPreferenceStore())
+        structureRepository = mockk()
+        coEvery { structureRepository.get(manga.id) } returns pagedSnapshot()
+        recordReconciliations()
+    }
+
+    @AfterEach
+    fun teardown() {
+        applicationScope.cancel()
+        Injekt = previousInjekt
+    }
+
+    @Test
+    fun `empty page succeeds is cached and reconciles only the requested page`() = runBlocking {
+        respond = { EMPTY_PAGE }
+        val consumer = consumer()
+
+        repeat(2) {
+            val chapters = source.getPage(RAW_WORK, "2", forceRefresh = false)
+            assertTrue(chapters.isEmpty())
+            consumer.awaitPage(chapters, manga, source, "2")
+        }
+
+        assertEquals(listOf(Reconciliation(manga.id, "2", emptyList())), reconciliations.distinct())
+        assertEquals(2, reconciliations.size)
+        assertPageRequest(pageCalls().single(), RAW_WORK, 2L)
+        coVerify(exactly = 2) { structureRepository.reconcilePage(manga.id, "2", emptyList()) }
+        coVerify(exactly = 0) { structureRepository.replace(any(), any(), any()) }
+        coVerify(exactly = 0) { structureRepository.replaceSnapshot(any(), any()) }
+    }
+
+    @Test
+    fun `empty page removes only its stale SQL rows and preserves neighboring pages`() = runBlocking {
+        SqlFixture.create().use { fixture ->
+            fixture.seedNovel(manga)
+            val other = manga.copy(id = 2L, url = "$RAW_WORK/other")
+            fixture.seedNovel(other)
+            val beforeRows = fixture.rows(manga.id)
+            val beforeStructure = fixture.structure.get(manga.id)!!
+            val beforeOtherRows = fixture.rows(other.id)
+            val beforeOtherStructure = fixture.structure.get(other.id)
+            val staleIds = beforeStructure.chapterIds("2")
+            assertEquals(1, staleIds.size)
+            respond = { EMPTY_PAGE }
+            val consumer = consumer(fixture.structure)
+
+            repeat(2) {
+                consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+
+                val after = fixture.structure.get(manga.id)!!
+                assertEquals(beforeRows.filterNot { it.id in staleIds }, fixture.rows(manga.id))
+                assertEquals(
+                    beforeStructure.copy(
+                        sections = beforeStructure.sections.map { section ->
+                            if (section.name == "2") section.copy(chapterIds = emptyList()) else section
+                        },
+                    ),
+                    after,
+                )
+                assertTrue(after.chapterIds("2").isEmpty())
+                // Success does not add a durable loaded-empty marker or change the conservative revisit policy.
+                assertFalse(after.isSectionLoaded("2"))
+                assertEquals(beforeOtherRows, fixture.rows(other.id))
+                assertEquals(beforeOtherStructure, fixture.structure.get(other.id))
+            }
+            assertPageRequest(pageCalls().single(), RAW_WORK, 2L)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "", " ", "{", "null", "[]", "42", "{}",
+            "\"{\\\"chapters\\\":[]}\"",
+            """{"chapters":null}""",
+            """{"chapters":{}}""",
+            """{"chapters":false}""",
+            """{"chapters":"[]"}""",
+            """{"chapters":[null]}""",
+            """{"chapters":["chapter"]}""",
+            """{"chapters":[[]]}""",
+            """{"chapters":[{}]}""",
+            """{"chapters":[{"path":"no-title"}]}""",
+            """{"chapters":[{"title":"No path"}]}""",
+            """{"chapters":[{"path":7,"title":"Bad path"}]}""",
+            """{"chapters":[{"path":"bad-title","title":false}]}""",
+            """{"chapters":[{"path":"valid","title":"Valid"},{"path":"invalid"}]}""",
+        ],
+    )
+    fun `malformed page is not reconciled or cached and retry succeeds`(response: String) = runBlocking {
+        var attempts = 0
+        respond = { if (++attempts == 1) response else chapterPage() }
+        val consumer = consumer()
+
+        assertThrows<IllegalArgumentException> {
+            consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+        }
+        assertNoReconciliation()
+        assertEquals(1, pageCalls().size)
+
+        val recovered = source.getPage(RAW_WORK, "2", false)
+        consumer.awaitPage(recovered, manga, source, "2")
+        assertEquals(listOf(RAW_CHAPTER), recovered.map { it.url })
+        assertEquals(recovered, source.getPage(RAW_WORK, "2", false))
+        assertEquals(2, attempts)
+        assertEquals(2, pageCalls().size)
+        assertEquals("2", reconciliations.single().page)
+        assertEquals(listOf(RAW_CHAPTER), reconciliations.single().chapters.map { it.url })
+    }
+
+    @Test
+    fun `thrown page failure propagates without caching and retry succeeds`() = runBlocking {
+        val failure = JsRuntimeException(
+            message = "Page request failed",
+            jsStack = "page stack",
+            pluginErrorCode = "HTTP_ERROR",
+            httpStatus = 503,
+            errorUrl = "https://source.example/page/2",
+        )
+        var attempts = 0
+        respond = { if (++attempts == 1) throw failure else EMPTY_PAGE }
+        val consumer = consumer()
+
+        val actual = assertThrows<JsRuntimeException> {
+            consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+        }
+        assertEquals(failure.message, actual.message)
+        assertEquals(failure.jsStack, actual.jsStack)
+        assertEquals(failure.pluginErrorCode, actual.pluginErrorCode)
+        assertEquals(failure.httpStatus, actual.httpStatus)
+        assertEquals(failure.errorUrl, actual.errorUrl)
+        assertNoReconciliation()
+
+        val recovered = source.getPage(RAW_WORK, "2", false)
+        consumer.awaitPage(recovered, manga, source, "2")
+        assertTrue(recovered.isEmpty())
+        assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
+        assertEquals(2, attempts)
+        assertEquals(2, pageCalls().size)
+        assertEquals(Reconciliation(manga.id, "2", emptyList()), reconciliations.single())
+    }
+
+    @Test
+    fun `page cancellation propagates without caching or reconciliation and retry succeeds`() = runBlocking {
+        withTimeout(5_000) {
+            val started = CompletableDeferred<Unit>()
+            respond = {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            val consumer = consumer()
+            val request = async {
+                consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+            }
+            started.await()
+            request.cancel()
+            assertThrows<CancellationException> { request.await() }
+            assertTrue(request.isCancelled)
+            assertNoReconciliation()
+
+            respond = { EMPTY_PAGE }
+            consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+            assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
+            assertEquals(2, pageCalls().size)
+            assertEquals(Reconciliation(manga.id, "2", emptyList()), reconciliations.single())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["get", "reconcile"])
+    fun `empty page consumer propagates repository cancellation`(phase: String) = runBlocking {
+        respond = { EMPTY_PAGE }
+        val cancellation = CancellationException("cancel page $phase")
+        if (phase == "get") {
+            coEvery { structureRepository.get(manga.id) } throws cancellation
+        } else {
+            coEvery { structureRepository.reconcilePage(any(), any(), any()) } throws cancellation
+        }
+        val chapters = source.getPage(RAW_WORK, "2", false)
+        val consumer = consumer()
+
+        val actual = assertThrows<CancellationException> { consumer.awaitPage(chapters, manga, source, "2") }
+        assertEquals(cancellation.message, actual.message)
+        assertTrue(reconciliations.isEmpty())
+        coEvery { structureRepository.get(manga.id) } returns pagedSnapshot()
+        recordReconciliations()
+
+        consumer.awaitPage(source.getPage(RAW_WORK, "2", false), manga, source, "2")
+        assertEquals(Reconciliation(manga.id, "2", emptyList()), reconciliations.single())
+        // The RPC succeeded: repository cancellation does not turn its valid cached result into an RPC failure.
+        assertEquals(1, pageCalls().size)
+    }
+
+    @Test
+    fun `force refresh refetches an older cached empty success`() = runBlocking {
+        respond = { EMPTY_PAGE }
+        assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
+        ageCachedPageTimestamp(RAW_WORK, "2")
+        assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
+        assertEquals(1, pageCalls().size)
+        respond = { chapterPage() }
+
+        val refreshed = source.getPage(RAW_WORK, "2", forceRefresh = true)
+        consumer().awaitPage(refreshed, manga, source, "2")
+
+        assertEquals(listOf(RAW_CHAPTER), refreshed.map { it.url })
+        assertEquals(refreshed, source.getPage(RAW_WORK, "2", false))
+        assertEquals(2, pageCalls().size)
+        assertEquals(listOf(RAW_CHAPTER), reconciliations.single().chapters.map { it.url })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "0", "-1", "1.5", "9007199254740992", "9223372036854775808"])
+    fun `empty response cannot bypass source safe integer validation`(page: String) = runBlocking {
+        respond = { EMPTY_PAGE }
+
+        assertThrows<IllegalArgumentException> { source.getPage(RAW_WORK, page, false) }
+
+        assertTrue(pageCalls().isEmpty())
+        assertNoReconciliation()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "0", "-1", "1.5", "01", "+1", " 1", "1 ", "9223372036854775808"])
+    fun `empty page consumer rejects invalid or noncanonical page numbers`(page: String) = runBlocking {
+        assertThrows<IllegalArgumentException> { consumer().awaitPage(emptyList(), manga, source, page) }
+        assertNoReconciliation()
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `page above total is rejected before reconciliation for empty and nonempty input`(nonempty: Boolean) =
+        runBlocking {
+            val chapters = if (nonempty) {
+                listOf(
+                    SChapter.create().apply {
+                        url = RAW_CHAPTER
+                        name = "Chapter"
+                    },
+                )
+            } else {
+                emptyList()
+            }
+
+            assertThrows<IllegalArgumentException> { consumer().awaitPage(chapters, manga, source, "4") }
+
+            assertNoReconciliation()
+        }
+
+    @ParameterizedTest
+    @ValueSource(longs = [0L, -1L])
+    fun `empty page consumer rejects nonpositive totals`(totalPages: Long) = runBlocking {
+        coEvery { structureRepository.get(manga.id) } returns pagedSnapshot(totalPages)
+
+        assertThrows<IllegalArgumentException> { consumer().awaitPage(emptyList(), manga, source, "1") }
+
+        assertNoReconciliation()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["missing", "flat", "volume"])
+    fun `empty page consumer requires an existing paged structure`(kind: String) = runBlocking {
+        coEvery { structureRepository.get(manga.id) } returns when (kind) {
+            "missing" -> null
+            "flat" -> NovelStructureSnapshot(NovelLayout.FLAT, 0L, emptyList())
+            else -> NovelStructureSnapshot(NovelLayout.VOLUME, 0L, emptyList())
+        }
+
+        assertThrows<IllegalArgumentException> { consumer().awaitPage(emptyList(), manga, source, "1") }
+
+        assertNoReconciliation()
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `nonempty page preserves raw paths ordering and configured reversal`(reversed: Boolean) = runBlocking {
+        val paths = listOf(RAW_CHAPTER, "$RAW_CHAPTER/")
+        respond = { chapterPage(paths) }
+        if (reversed) preferences.reversedChapterSources.set(setOf(source.id.toString()))
+        val chapters = source.getPage(RAW_WORK, "3", false)
+        assertEquals(paths.reversed(), chapters.map { it.url })
+
+        consumer().awaitPage(chapters, manga, source, "3")
+
+        val mapped = reconciliations.single()
+        assertEquals(manga.id, mapped.mangaId)
+        assertEquals("3", mapped.page)
+        assertEquals(if (reversed) paths else paths.reversed(), mapped.chapters.map { it.url })
+        assertEquals(listOf(-2_000_000L, -1_999_999L), mapped.chapters.map { it.sourceOrder })
+        assertEquals(if (reversed) listOf(10.0, 11.0) else listOf(11.0, 10.0), mapped.chapters.map { it.chapterNumber })
+        assertTrue(mapped.chapters.all { it.mangaId == manga.id && it.dateUpload == 1_000L && it.scanlator == "Group" })
+        assertPageRequest(pageCalls().single(), RAW_WORK, 3L)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["flat", "volume"])
+    fun `remote nonpaged empty chapter lists still fail`(kind: String) = runBlocking {
+        val layout = if (kind == "flat") NovelLayout.FLAT else NovelLayout.VOLUME
+
+        assertThrows<NoChaptersException> {
+            consumer().await(
+                emptyList(),
+                manga,
+                source,
+                novelStructureOverride = NovelStructure(layout, 0L, emptyMap()),
+            )
+        }
+
+        assertNoReconciliation()
+        coVerify(exactly = 0) { structureRepository.replace(any(), any(), any()) }
+    }
+
+    private fun consumer(repository: NovelStructureRepository = structureRepository) = SyncChaptersWithSource(
+        downloadManager = mockk(),
+        downloadProvider = mockk(),
+        chapterRepository = mockk(),
+        shouldUpdateDbChapter = mockk(),
+        updateManga = mockk(),
+        updateChapter = mockk(),
+        getChaptersByMangaId = mockk(),
+        getExcludedScanlators = mockk(),
+        libraryPreferences = preferences,
+        translatedChapterRepository = mockk(),
+        novelStructureRepository = repository,
+    )
+
+    private fun recordReconciliations() {
+        coEvery { structureRepository.reconcilePage(any(), any(), any()) } coAnswers {
+            reconciliations += Reconciliation(firstArg(), secondArg(), thirdArg<List<Chapter>>().toList())
+        }
+    }
+
+    private fun assertNoReconciliation() {
+        assertTrue(reconciliations.isEmpty())
+        coVerify(exactly = 0) { structureRepository.reconcilePage(any(), any(), any()) }
+    }
+
+    private fun pageCalls(): List<RpcCall> = calls.filter { it.method == "plugin.getChapterPage" }
+
+    private fun assertPageRequest(call: RpcCall, work: String, page: Long) {
+        assertEquals(setOf("id", "key", "path", "page"), call.payload.keys)
+        assertEquals(JsonPrimitive(PLUGIN_ID), call.payload["id"])
+        assertEquals(JsonPrimitive(PLUGIN_ID), call.payload["key"])
+        assertEquals(JsonPrimitive(work), call.payload["path"])
+        assertEquals(JsonPrimitive(page), call.payload["page"])
+    }
+
+    private fun ageCachedPageTimestamp(work: String, page: String) {
+        // Only stage the Kotlin cache timestamp. Parsing/insertion and every read still use real getPage.
+        val field = JsSource::class.java.getDeclaredField("pageCache").apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val cache = field.get(source) as ConcurrentHashMap<String, Pair<List<SChapter>, Long>>
+        val key = "$work\u0000$page"
+        val cached = cache.getValue(key)
+        cache[key] = cached.first to (System.currentTimeMillis() - 1_000L)
+    }
+
+    private fun canonicalMetadata() = buildJsonObject {
+        put("apiVersion", 3)
+        put("id", PLUGIN_ID)
+        put("name", "Chapter page sync test")
+        put("version", "1")
+        put("lang", "English")
+        put("baseUrl", "https://source.example/base//")
+        put("defaultContentType", "novel")
+        put("contentWarning", 0)
+        put("imageRequestInit", JsonObject(emptyMap()))
+    }.toString()
+
+    private fun chapterPage(paths: List<String> = listOf(RAW_CHAPTER)) = buildJsonObject {
+        put(
+            "chapters",
+            JsonArray(
+                paths.mapIndexed { index, path ->
+                    buildJsonObject {
+                        put("path", path)
+                        put("title", "Chapter ${10 + index}")
+                        put("number", 10 + index)
+                        put("releasedAt", "1970-01-01T00:00:01.000Z")
+                        put("scanlators", JsonArray(listOf(JsonPrimitive("Group"))))
+                    }
+                },
+            ),
+        )
+    }.toString()
+
+    private fun pagedSnapshot(totalPages: Long = 3L) = NovelStructureSnapshot(
+        NovelLayout.PAGED,
+        totalPages,
+        listOf(section("1", 11L), section("2", 22L), section("3", 33L)),
+    )
+
+    private fun section(name: String, vararg ids: Long) = NovelSection(
+        name = name,
+        pageNumber = name.toLong(),
+        path = null,
+        cover = null,
+        chapterIds = ids.toList(),
+    )
+
+    private data class RpcCall(val method: String, val payload: JsonObject)
+
+    private data class Reconciliation(val mangaId: Long, val page: String, val chapters: List<Chapter>)
+
+    private class SqlFixture private constructor(
+        private val driver: JdbcSqliteDriver,
+        database: Database,
+    ) : AutoCloseable {
+        private val chapters = ChapterRepositoryImpl(database)
+        val structure = NovelStructureRepositoryImpl(database)
+
+        suspend fun seedNovel(manga: Manga) {
+            driver.execute(
+                null,
+                """
+                INSERT INTO mangas (
+                    _id, source, url, title, status, favorite, initialized,
+                    viewer, chapter_flags, cover_last_modified, date_added, is_novel, memo
+                ) VALUES (?, ?, ?, ?, 0, 1, 1, 0, 0, 0, 0, 1, X'7b7d')
+                """.trimIndent(),
+                4,
+            ) {
+                bindLong(0, manga.id)
+                bindLong(1, manga.source)
+                bindString(2, manga.url)
+                bindString(3, manga.title)
+            }.await()
+            val inserted = chapters.addAll(
+                (1L..3L).map { page ->
+                    Chapter.create().copy(
+                        mangaId = manga.id,
+                        url = " //stored/${manga.id}//$page#tail/ ",
+                        name = "Stored chapter $page",
+                        sourceOrder = page,
+                        read = page != 2L,
+                        bookmark = page == 1L,
+                        lastPageRead = page * 7,
+                        dateFetch = page * 100,
+                        dateUpload = page * 50,
+                        chapterNumber = page.toDouble(),
+                        memo = buildJsonObject { put("identity", "raw // $page") },
+                    )
+                },
+            )
+            assertEquals(3, inserted.size)
+            structure.replaceSnapshot(
+                manga.id,
+                NovelStructureSnapshot(
+                    NovelLayout.PAGED,
+                    3L,
+                    inserted.mapIndexed { index, chapter ->
+                        NovelSection((index + 1).toString(), index + 1L, null, null, listOf(chapter.id))
+                    },
+                ),
+            )
+        }
+
+        suspend fun rows(mangaId: Long) = chapters.getChapterByMangaId(mangaId, false).sortedBy { it.id }
+
+        override fun close() = driver.close()
+
+        companion object {
+            suspend fun create(): SqlFixture {
+                val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+                try {
+                    Database.Schema.create(driver).await()
+                    driver.execute(null, "PRAGMA foreign_keys = ON", 0).await()
+                    return SqlFixture(
+                        driver,
+                        Database(
+                            driver,
+                            Chapters.Adapter(MemoColumnAdapter),
+                            History.Adapter(DateColumnAdapter),
+                            Mangas.Adapter(
+                                genreAdapter = StringListColumnAdapter,
+                                update_strategyAdapter = UpdateStrategyColumnAdapter,
+                                alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                                memoAdapter = MemoColumnAdapter,
+                            ),
+                        ),
+                    )
+                } catch (error: Throwable) {
+                    driver.close()
+                    throw error
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val PLUGIN_ID = "chapter.page.sync.test"
+        const val RAW_WORK = " //novel//raw/#tail/ "
+        const val RAW_CHAPTER = " //chapter//raw/#tail/ "
+        const val EMPTY_PAGE = """{"chapters":[]}"""
+    }
+}

@@ -31,8 +31,9 @@ Before you start, please note that the ability to use following technologies is 
   `./gradlew testDebugUnitTest verifySqlDelightMigration --continue` before APK builds.
   Failed tests upload reports from all modules. The workflow can also be run manually.
 - `.github/workflows/js-runtime-checks.yml` runs JS runtime type checking, ESLint, Prettier
-  and chapter-content tests independently. Locally, run `pnpm run check` and
-  `pnpm run test:chapter` from `js-runtime/`.
+  and native-binding tests independently. Locally, run `pnpm run check` and
+  `pnpm test` from `js-runtime/`. Pure JavaScript helper and plugin-contract tests belong
+  to the pinned `@nekori/api` package in NekoriAPI, not duplicate app wrappers.
 - `.github/workflows/reader-checks.yml` runs `npm run check` from `app/tools/reader-runtime/`:
   TypeScript checking, ESLint (including whitespace style checks), build and Node tests.
   Chromium acceptance tests are excluded from `npm test` and Ubuntu CI; `npm run browser`

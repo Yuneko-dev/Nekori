@@ -28,24 +28,9 @@ importers:
       '@babel/runtime':
         specifier: 7.29.7
         version: 7.29.7
-      cheerio:
-        specifier: 1.0.0-rc.12
-        version: 1.0.0-rc.12
-      dayjs:
-        specifier: ^1.11.21
-        version: 1.11.21
-      events:
-        specifier: ^3.3.0
-        version: 3.3.0
-      html-entities:
-        specifier: ^2.6.0
-        version: 2.6.0
-      htmlparser2:
-        specifier: ^8.0.2
-        version: 8.0.2
-      protobufjs:
-        specifier: ^8.7.1
-        version: 8.7.1
+      '@nekori/api':
+        specifier: git+https://github.com/Yuneko-dev/NekoriAPI.git#dbd10695ca893a28343284006d00a9ae11f2e9ca&path:/packages/api
+        version: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/dbd10695ca893a28343284006d00a9ae11f2e9ca#path:/packages/api(react-native-nitro-modules@0.37.1(patch_hash=a9e89ccd468778209c4f747ca5fe041cd888cfb8ff85053f5d5ae0bce6e5ea17)(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
       react:
         specifier: 19.2.8
         version: 19.2.8
@@ -64,12 +49,6 @@ importers:
       react-native-quick-crypto:
         specifier: ^1.1.7
         version: 1.1.7(patch_hash=c4228c503b6774aa0e9875a932f33d6d2d866ef6d0088b698a529c64dc1ba624)(react-native-nitro-modules@0.37.1(patch_hash=a9e89ccd468778209c4f747ca5fe041cd888cfb8ff85053f5d5ae0bce6e5ea17)(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native-quick-base64@3.0.1(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
-      readable-stream:
-        specifier: 4.7.0
-        version: 4.7.0
-      urlencode:
-        specifier: ^2.0.0
-        version: 2.0.0
     devDependencies:
       '@babel/plugin-transform-export-namespace-from':
         specifier: 8.0.1
@@ -533,6 +512,15 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/dbd10695ca893a28343284006d00a9ae11f2e9ca#path:/packages/api':
+    resolution: {path: /packages/api, tarball: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/dbd10695ca893a28343284006d00a9ae11f2e9ca}
+    version: 0.1.0
+    peerDependencies:
+      react-native: 0.87.0
+    peerDependenciesMeta:
+      react-native:
+        optional: true
 
   '@nicolo-ribaudo/eslint-scope-5-internals@5.1.1-v1':
     resolution: {integrity: sha512-54/JRvkLIzzDWshCWfuhadfrfZVPiElY8Fcgmg1HroEly/EDSszzhBAsarCux+D/kOslTRquNzuyGSmUSTTHGg==}
@@ -3580,6 +3568,27 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
+
+  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/dbd10695ca893a28343284006d00a9ae11f2e9ca#path:/packages/api(react-native-nitro-modules@0.37.1(patch_hash=a9e89ccd468778209c4f747ca5fe041cd888cfb8ff85053f5d5ae0bce6e5ea17)(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)':
+    dependencies:
+      cheerio: 1.0.0-rc.12
+      dayjs: 1.11.21
+      domhandler: 5.0.3
+      events: 3.3.0
+      html-entities: 2.6.0
+      htmlparser2: 8.0.2
+      protobufjs: 8.7.1
+      react-native-nitro-buffer: 0.2.2(patch_hash=79402387fdcc0c2585a296bad0fc559996d85a862e65f4a945617ac9409059fd)(react-native-nitro-modules@0.37.1(patch_hash=a9e89ccd468778209c4f747ca5fe041cd888cfb8ff85053f5d5ae0bce6e5ea17)(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
+      react-native-quick-base64: 3.0.1(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
+      react-native-quick-crypto: 1.1.7(patch_hash=c4228c503b6774aa0e9875a932f33d6d2d866ef6d0088b698a529c64dc1ba624)(react-native-nitro-modules@0.37.1(patch_hash=a9e89ccd468778209c4f747ca5fe041cd888cfb8ff85053f5d5ae0bce6e5ea17)(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native-quick-base64@3.0.1(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(react-native@0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
+      readable-stream: 4.7.0
+      urlencode: 2.0.0
+    optionalDependencies:
+      react-native: 0.87.0(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@6.0.3))(@react-native/metro-config@0.87.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.8)
+    transitivePeerDependencies:
+      - expo
+      - react
+      - react-native-nitro-modules
 
   '@nicolo-ribaudo/eslint-scope-5-internals@5.1.1-v1':
     dependencies:

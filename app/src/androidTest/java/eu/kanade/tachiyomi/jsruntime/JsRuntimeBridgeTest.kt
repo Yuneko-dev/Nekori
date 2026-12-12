@@ -95,7 +95,7 @@ class JsRuntimeBridgeTest {
         runtime.call("plugin.load", """{"id":"stack.test","code":${quote(code)}}""")
 
         try {
-            runtime.call("plugin.parseNovel", """{"id":"stack.test","path":"/novel"}""")
+            runtime.call("plugin.details", """{"id":"stack.test","path":"/novel"}""")
             fail("Expected plugin error")
         } catch (e: JsRuntimeException) {
             assertEquals("plugin stack exploded", e.message)
@@ -135,7 +135,7 @@ class JsRuntimeBridgeTest {
     }
 
     @Test
-    fun evaluatesLoadedPluginExpressionsByRuntimeKey() = runBlocking {
+    fun canonicalCallsPreservePrivatePluginReceiversByRuntimeKey() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -145,6 +145,7 @@ class JsRuntimeBridgeTest {
               site: 'https://original.invalid',
               filters: { category: { value: 'all' } },
               value: async () => ({ site: 'ok' }),
+              async parseChapter() { return JSON.stringify(await this.value()); },
             };
         """.trimIndent()
 
@@ -154,19 +155,59 @@ class JsRuntimeBridgeTest {
         )
 
         assertEquals(
-            """{"category":{"value":"all"}}""",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"compat.test","key":"compat.test@v1","expression":"plugin.filters"}""",
-            ),
+            "all",
+            Json.parseToJsonElement(
+                runtime.call("plugin.filters", """{"id":"compat.test","key":"compat.test@v1"}"""),
+            ).jsonObject.getValue("values").jsonObject.getValue("category").jsonPrimitive.content,
         )
         assertEquals(
             """{"site":"ok"}""",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"compat.test","key":"compat.test@v1","expression":"plugin.value()"}""",
-            ),
+            fixtureChapter(runtime, "compat.test", "value", "compat.test@v1"),
         )
+    }
+
+    @Test
+    fun deprecatedPluginRpcNamesAreRejected() = runBlocking {
+        val runtime = createRuntime()
+        val code = """
+            exports.default = { id: 'boundary.test', name: 'Boundary', version: '1', site: 'https://example.invalid' };
+        """.trimIndent()
+        val metadata = Json.parseToJsonElement(
+            runtime.call("plugin.load", """{"id":"boundary.test","code":${quote(code)}}"""),
+        ).jsonObject
+        assertEquals(
+            setOf(
+                "apiVersion",
+                "id",
+                "name",
+                "version",
+                "baseUrl",
+                "defaultContentType",
+                "contentWarning",
+                "imageRequestInit",
+            ),
+            metadata.keys,
+        )
+        for (method in listOf(
+            "eval",
+            "popularNovels",
+            "searchNovels",
+            "parseNovel",
+            "parsePage",
+            "parseChapter",
+            "storageGet",
+            "storageSet",
+            "webStorageSet",
+            "filterDefinitions",
+            "settingsDefinitions",
+        )) {
+            try {
+                runtime.call("plugin.$method", """{"id":"boundary.test"}""")
+                fail("Deprecated RPC plugin.$method must reject")
+            } catch (error: JsRuntimeException) {
+                assertTrue(error.message.orEmpty(), error.message.orEmpty().contains(method))
+            }
+        }
     }
 
     @Test
@@ -178,7 +219,10 @@ class JsRuntimeBridgeTest {
               name: 'Browse test',
               version: '1',
               site: 'https://example.invalid',
-              filters: { category: { type: 'Picker', value: 'default' } },
+              filters: { category: {
+                type: 'Picker', value: 'default',
+                options: [{ label: 'Default', value: 'default' }, { label: 'Action', value: 'action' }],
+              } },
               popularNovels: async (page, options) => [{
                 name: `${'$'}{page}:${'$'}{options.showLatestNovels}:${'$'}{options.filters.category.value}`,
                 path: '/popular',
@@ -196,19 +240,19 @@ class JsRuntimeBridgeTest {
             "3:true:action",
             Json.parseToJsonElement(
                 runtime.call(
-                    "plugin.popularNovels",
-                    """{"id":"browse.test","key":"browse.test@v1","page":3,"showLatestNovels":true,"filters":{"category":{"type":"Picker","value":"action"}}}""",
+                    "plugin.homepageAction",
+                    """{"id":"browse.test","key":"browse.test@v1","action":{"type":"latest"},"page":3,"filters":{"category":"action"}}""",
                 ),
-            ).jsonObject["novels"]?.jsonArray?.single()?.jsonObject?.get("name")?.jsonPrimitive?.content,
+            ).jsonObject["items"]?.jsonArray?.single()?.jsonObject?.get("title")?.jsonPrimitive?.content,
         )
         assertEquals(
             "a'b:4",
             Json.parseToJsonElement(
                 runtime.call(
-                    "plugin.searchNovels",
+                    "plugin.search",
                     """{"id":"browse.test","key":"browse.test@v1","query":"a'b","page":4}""",
                 ),
-            ).jsonObject["novels"]?.jsonArray?.single()?.jsonObject?.get("name")?.jsonPrimitive?.content,
+            ).jsonObject["items"]?.jsonArray?.single()?.jsonObject?.get("title")?.jsonPrimitive?.content,
         )
     }
 
@@ -222,7 +266,10 @@ class JsRuntimeBridgeTest {
               version: '1',
               site: 'https://state.invalid',
               webStorageUtilized: true,
-              filters: { category: { type: 'Picker', value: 'default' } },
+              filters: { category: {
+                type: 'Picker', value: 'default',
+                options: [{ label: 'Default', value: 'default' }],
+              } },
               pluginSettings: { enabled: { type: 'Switch', value: true } },
             };
         """.trimIndent()
@@ -236,20 +283,24 @@ class JsRuntimeBridgeTest {
             "https://state.invalid",
             Json.parseToJsonElement(
                 runtime.call("plugin.metadata", """{"id":"state.test","key":"state.test@v1"}"""),
-            ).jsonObject["site"]?.jsonPrimitive?.content,
+            ).jsonObject["baseUrl"]?.jsonPrimitive?.content,
         )
-        assertEquals(
-            "default",
-            Json.parseToJsonElement(
-                runtime.call("plugin.filters", """{"id":"state.test","key":"state.test@v1"}"""),
-            ).jsonObject["category"]?.jsonObject?.get("value")?.jsonPrimitive?.content,
-        )
-        assertEquals(
-            true,
-            Json.parseToJsonElement(
-                runtime.call("plugin.settings", """{"id":"state.test","key":"state.test@v1"}"""),
-            ).jsonObject["enabled"]?.jsonObject?.get("value")?.jsonPrimitive?.content?.toBoolean(),
-        )
+        val filters = Json.parseToJsonElement(
+            runtime.call("plugin.filters", """{"id":"state.test","key":"state.test@v1"}"""),
+        ).jsonObject
+        assertEquals("default", filters.getValue("values").jsonObject.getValue("category").jsonPrimitive.content)
+        val category = filters.getValue("definitions").jsonArray.single().jsonObject
+        assertEquals("category", category.getValue("key").jsonPrimitive.content)
+        assertEquals("picker", category.getValue("type").jsonPrimitive.content)
+        assertEquals("default", category.getValue("defaultValue").jsonPrimitive.content)
+        val settings = Json.parseToJsonElement(
+            runtime.call("plugin.settings", """{"id":"state.test","key":"state.test@v1"}"""),
+        ).jsonObject
+        assertEquals("true", settings.getValue("values").jsonObject.getValue("enabled").jsonPrimitive.content)
+        val enabled = settings.getValue("definitions").jsonArray.single().jsonObject
+        assertEquals("enabled", enabled.getValue("key").jsonPrimitive.content)
+        assertEquals("switch", enabled.getValue("type").jsonPrimitive.content)
+        assertEquals("true", enabled.getValue("defaultValue").jsonPrimitive.content)
     }
 
     @Test
@@ -308,8 +359,8 @@ class JsRuntimeBridgeTest {
     @Test
     fun pluginApiCompatibilityIsCheckedByTheRuntime() = runBlocking {
         val runtime = createRuntime()
-        val supported = listOf("undefined", "1", "2")
-        for (version in supported + listOf("0", "-1", "3", "1.5", "null", "'1'")) {
+        val supported = listOf("undefined", "1", "2", "3")
+        for (version in supported + listOf("0", "-1", "4", "1.5", "null", "'1'")) {
             val code = """
                 exports.default = {
                   id: 'api.test', name: 'API test', version: '1', site: 'https://example.invalid',
@@ -318,7 +369,8 @@ class JsRuntimeBridgeTest {
             """.trimIndent()
             val payload = """{"id":"api.test","code":${quote(code)}}"""
             if (version in supported) {
-                runtime.call("plugin.load", payload)
+                val metadata = Json.parseToJsonElement(runtime.call("plugin.load", payload)).jsonObject
+                assertEquals("3", metadata.getValue("apiVersion").jsonPrimitive.content)
             } else {
                 try {
                     runtime.call("plugin.load", payload)
@@ -346,7 +398,9 @@ class JsRuntimeBridgeTest {
             "plugin.load",
             """{"id":"unknown.test","validateId":false,"code":${quote(code)}}""",
         )
-        assertEquals("actual.test", Json.parseToJsonElement(inspected).jsonObject["id"]?.jsonPrimitive?.content)
+        val metadata = Json.parseToJsonElement(inspected).jsonObject
+        assertEquals("actual.test", metadata.getValue("id").jsonPrimitive.content)
+        assertEquals("3", metadata.getValue("apiVersion").jsonPrimitive.content)
 
         try {
             runtime.call(
@@ -376,11 +430,11 @@ class JsRuntimeBridgeTest {
             """{"id":"dynamic-site.test","code":${quote(code)}}""",
         )
 
-        assertEquals("about:blank", Json.parseToJsonElement(loaded).jsonObject["site"]?.jsonPrimitive?.content)
+        assertEquals("about:blank", Json.parseToJsonElement(loaded).jsonObject["baseUrl"]?.jsonPrimitive?.content)
     }
 
     @Test
-    fun missingParsePageFailsWithTheOptionalMethodContract() = runBlocking {
+    fun missingChapterPageFailsWithTheOptionalMethodContract() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -395,17 +449,17 @@ class JsRuntimeBridgeTest {
 
         try {
             runtime.call(
-                "plugin.parsePage",
-                """{"id":"optional-page.test","path":"/novel","page":"2"}""",
+                "plugin.getChapterPage",
+                """{"id":"optional-page.test","path":"/novel","page":2}""",
             )
-            fail("Expected a plugin without parsePage to reject")
+            fail("Expected a plugin without chapter paging to reject")
         } catch (e: JsRuntimeException) {
-            assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("does not implement parsePage"))
+            assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("does not implement getChapterPage"))
         }
     }
 
     @Test
-    fun parseNovelNormalizesPagedChaptersWithoutCallingParsePage() = runBlocking {
+    fun detailsNormalizeLegacyPagedChaptersWithoutCallingParsePage() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -414,6 +468,7 @@ class JsRuntimeBridgeTest {
               version: '1',
               site: 'https://example.invalid',
               parsePageCalls: 0,
+              parseChapter() { return String(this.parsePageCalls); },
               parseNovel: async () => ({
                 name: 'Novel',
                 path: '/novel',
@@ -433,19 +488,25 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"paged.test","code":${quote(code)}}""")
         val result = Json.parseToJsonElement(
-            runtime.call("plugin.parseNovel", """{"id":"paged.test","path":"/novel"}"""),
+            runtime.call("plugin.details", """{"id":"paged.test","path":"/novel"}"""),
         ).jsonObject
 
-        assertEquals("PAGED", result.getValue("__nekoriLayout").jsonPrimitive.content)
+        assertEquals("paged", result.getValue("layout").jsonPrimitive.content)
         assertEquals("3", result.getValue("totalPages").jsonPrimitive.content)
         val chapter = result.getValue("chapters").jsonArray.single().jsonObject
-        assertEquals("1", chapter.getValue("page").jsonPrimitive.content)
-        assertEquals("Team A, Team B", chapter.getValue("scanlator").jsonPrimitive.content)
-        assertEquals("0", runtime.call("plugin.eval", """{"id":"paged.test","expression":"plugin.parsePageCalls"}"""))
+        assertTrue(
+            "Paged source identity must not become a volume label",
+            "page" !in chapter && "compatibility" !in chapter,
+        )
+        assertEquals(
+            listOf("Team A", "Team B"),
+            chapter.getValue("scanlators").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("0", fixtureChapter(runtime, "paged.test", "/counter"))
     }
 
     @Test
-    fun parsePageForcesEveryChapterOntoTheCanonicalRequestedPage() = runBlocking {
+    fun chapterPageReturnsCanonicalChaptersWithoutSourcePageProperties() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -465,18 +526,21 @@ class JsRuntimeBridgeTest {
         runtime.call("plugin.load", """{"id":"page-result.test","code":${quote(code)}}""")
         val result = Json.parseToJsonElement(
             runtime.call(
-                "plugin.parsePage",
-                """{"id":"page-result.test","path":"/novel","page":"2"}""",
+                "plugin.getChapterPage",
+                """{"id":"page-result.test","path":"/novel","page":2}""",
             ),
         ).jsonObject
 
         result.getValue("chapters").jsonArray.forEach { chapter ->
-            assertEquals("2", chapter.jsonObject.getValue("page").jsonPrimitive.content)
+            assertTrue(
+                "Paged source identity must not become a volume label",
+                "page" !in chapter.jsonObject && "compatibility" !in chapter.jsonObject,
+            )
         }
     }
 
     @Test
-    fun parseNovelRejectsPagedPluginWithoutValidTotalPages() = runBlocking {
+    fun detailsRejectPagedPluginWithoutValidTotalPages() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -491,7 +555,7 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"invalid-paged.test","code":${quote(code)}}""")
         try {
-            runtime.call("plugin.parseNovel", """{"id":"invalid-paged.test","path":"/novel"}""")
+            runtime.call("plugin.details", """{"id":"invalid-paged.test","path":"/novel"}""")
             fail("Expected invalid totalPages to reject")
         } catch (e: JsRuntimeException) {
             assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("invalid totalPages"))
@@ -499,7 +563,7 @@ class JsRuntimeBridgeTest {
     }
 
     @Test
-    fun parseNovelClassifiesVolumeAndNormalizesMissingPage() = runBlocking {
+    fun detailsClassifyVolumeAndNormalizeMissingPage() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -521,18 +585,18 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"volume.test","code":${quote(code)}}""")
         val result = Json.parseToJsonElement(
-            runtime.call("plugin.parseNovel", """{"id":"volume.test","path":"/novel"}"""),
+            runtime.call("plugin.details", """{"id":"volume.test","path":"/novel"}"""),
         ).jsonObject
 
-        assertEquals("VOLUME", result.getValue("__nekoriLayout").jsonPrimitive.content)
-        assertEquals("0", result.getValue("totalPages").jsonPrimitive.content)
+        assertEquals("volume", result.getValue("layout").jsonPrimitive.content)
+        assertTrue("Only paged details declare totalPages", "totalPages" !in result)
         val chapters = result.getValue("chapters").jsonArray
         assertEquals("Volume 1", chapters[0].jsonObject.getValue("page").jsonPrimitive.content)
         assertEquals("Default", chapters[1].jsonObject.getValue("page").jsonPrimitive.content)
     }
 
     @Test
-    fun parseNovelRejectsNonCanonicalPagedChapterNumber() = runBlocking {
+    fun detailsRejectNonCanonicalLegacyPagedChapterNumber() = runBlocking {
         val runtime = createRuntime()
         val code = """
             exports.default = {
@@ -552,7 +616,7 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"invalid-page.test","code":${quote(code)}}""")
         try {
-            runtime.call("plugin.parseNovel", """{"id":"invalid-page.test","path":"/novel"}""")
+            runtime.call("plugin.details", """{"id":"invalid-page.test","path":"/novel"}""")
             fail("Expected non-canonical page to reject")
         } catch (e: JsRuntimeException) {
             assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("positive integer string"))
@@ -569,7 +633,7 @@ class JsRuntimeBridgeTest {
               name: 'Getter site test',
               version: '1',
               get site() { return selectedDomain; },
-              selectDomain: value => { selectedDomain = value; },
+              parseChapter: () => { selectedDomain = 'https://second.invalid'; return selectedDomain; },
               resolveUrl(path, isNovel) {
                 return this.site + (isNovel ? '/novel' : '') + path;
               },
@@ -577,16 +641,13 @@ class JsRuntimeBridgeTest {
         """.trimIndent()
 
         runtime.call("plugin.load", """{"id":"getter-site.test","code":${quote(code)}}""")
-        runtime.call(
-            "plugin.eval",
-            """{"id":"getter-site.test","expression":"plugin.selectDomain('https://second.invalid')"}""",
-        )
+        fixtureChapter(runtime, "getter-site.test", "/select-domain")
 
         assertEquals(
             """{"url":"https://second.invalid/novel/book"}""",
             runtime.call(
                 "plugin.resolveUrl",
-                """{"id":"getter-site.test","path":"/book","isNovel":true}""",
+                """{"id":"getter-site.test","path":"/book","kind":"work"}""",
             ),
         )
     }
@@ -609,7 +670,7 @@ class JsRuntimeBridgeTest {
             """{"url":"https://fallback.invalid//book"}""",
             runtime.call(
                 "plugin.resolveUrl",
-                """{"id":"fallback-site.test","path":"/book","isNovel":true}""",
+                """{"id":"fallback-site.test","path":"/book","kind":"work"}""",
             ),
         )
     }
@@ -633,7 +694,7 @@ class JsRuntimeBridgeTest {
             """{"url":"/book"}""",
             runtime.call(
                 "plugin.resolveUrl",
-                """{"id":"failing-resolver.test","path":"/book","isNovel":true}""",
+                """{"id":"failing-resolver.test","path":"/book","kind":"work"}""",
             ),
         )
     }
@@ -671,6 +732,7 @@ class JsRuntimeBridgeTest {
               name: 'Module compatibility test',
               version: '1',
               site: 'https://example.invalid',
+              parseChapter() { return JSON.stringify(this.probe()); },
               probe: () => {
                 let parsedText = '';
                 const parser = new htmlparser2.Parser({ ontext: text => { parsedText += text; } });
@@ -712,10 +774,7 @@ class JsRuntimeBridgeTest {
         """.trimIndent()
 
         runtime.call("plugin.load", """{"id":"modules.test","code":${quote(code)}}""")
-        val result = runtime.call(
-            "plugin.eval",
-            """{"id":"modules.test","expression":"plugin.probe()"}""",
-        )
+        val result = fixtureChapter(runtime, "modules.test", "probe")
 
         assertTrue(result, result.contains("\"cheerio\":\"real\""))
         assertTrue(result, result.contains("\"htmlparser2\":\"parsed\""))
@@ -742,18 +801,15 @@ class JsRuntimeBridgeTest {
               name: 'User agent test',
               version: '1',
               site: 'https://example.invalid',
-              probe: () => getUserAgent(),
+              parseChapter: () => getUserAgent(),
             };
         """.trimIndent()
 
         runtime.call("plugin.load", """{"id":"user-agent.test","code":${quote(code)}}""")
 
         assertEquals(
-            quote(expected),
-            runtime.call(
-                "plugin.eval",
-                """{"id":"user-agent.test","expression":"plugin.probe()"}""",
-            ),
+            expected,
+            fixtureChapter(runtime, "user-agent.test", "probe"),
         )
     }
 
@@ -770,6 +826,10 @@ class JsRuntimeBridgeTest {
               name: 'Cookie test',
               version: '1',
               site: '$url',
+              async parseChapter(path) {
+                if (path === 'cleanup') { await this.cleanup(); return 'cleaned'; }
+                return JSON.stringify(await this.probe());
+              },
               probe: async () => {
                 const fromResponse = await cookies.setFromResponse(
                   '$url',
@@ -814,10 +874,7 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"$pluginId","code":${quote(code)}}""")
         try {
-            val result = runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","expression":"plugin.probe()"}""",
-            )
+            val result = fixtureChapter(runtime, "$pluginId", "probe")
 
             assertTrue(result, result.contains("\"fromResponse\":true"))
             assertTrue(result, result.contains("\"fromObject\":true"))
@@ -833,10 +890,7 @@ class JsRuntimeBridgeTest {
             assertEquals("objectValue", sharedCookies["objectCookie"])
         } finally {
             runCatching {
-                runtime.call(
-                    "plugin.eval",
-                    """{"id":"$pluginId","expression":"plugin.cleanup()"}""",
-                )
+                fixtureChapter(runtime, "$pluginId", "cleanup")
             }
         }
     }
@@ -850,42 +904,27 @@ class JsRuntimeBridgeTest {
         runtime.call("plugin.load", pluginLoadPayload(pluginId, "first"))
         assertEquals(
             "\"stored\"",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","key":"first","expression":"plugin.write()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "write", "first"),
         )
         assertTrue(
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","key":"first","expression":"plugin.readRaw()"}""",
-            ).contains("\"value\":\"stored\""),
+            fixtureChapter(runtime, "$pluginId", "readRaw", "first").contains("\"value\":\"stored\""),
         )
         assertEquals(
             "null",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","key":"first","expression":"plugin.expired()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "expired", "first"),
         )
         runtime.call("plugin.unload", """{"id":"$pluginId","key":"first"}""")
 
         runtime.call("plugin.load", pluginLoadPayload(pluginId, "reloaded"))
         assertEquals(
             "\"stored\"",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","key":"reloaded","expression":"plugin.read()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "read", "reloaded"),
         )
 
         runtime.call("plugin.load", pluginLoadPayload(secondPluginId, "isolated"))
         assertEquals(
             "null",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$secondPluginId","key":"isolated","expression":"plugin.read()"}""",
-            ),
+            fixtureChapter(runtime, "$secondPluginId", "read", "isolated"),
         )
     }
 
@@ -906,6 +945,7 @@ class JsRuntimeBridgeTest {
                 headers: { Referer: 'https://example.invalid/' },
                 body: 'image=1',
               },
+              parseChapter() { return JSON.stringify(this.read()); },
               read: () => ({
                 local: localStorage.get(),
                 session: sessionStorage.get(),
@@ -914,11 +954,16 @@ class JsRuntimeBridgeTest {
         """.trimIndent()
 
         val loaded = runtime.call("plugin.load", """{"id":"$pluginId","code":${quote(code)}}""")
-        assertTrue(loaded, loaded.contains("\"webStorageUtilized\":true"))
+        assertEquals(
+            "true",
+            Json.parseToJsonElement(
+                runtime.call("host.capabilities", """{"id":"$pluginId"}"""),
+            ).jsonObject.getValue("documentStorage").jsonPrimitive.content,
+        )
         assertTrue(loaded, loaded.contains("\"method\":\"POST\""))
         assertTrue(loaded, loaded.contains("\"Referer\":\"https://example.invalid/\""))
         runtime.call(
-            "plugin.webStorageSet",
+            "host.documentStorageSet",
             """
                 {
                   "id":"$pluginId",
@@ -929,20 +974,14 @@ class JsRuntimeBridgeTest {
         )
         assertEquals(
             """{"local":{"token":"local"},"session":{"nonce":"session"}}""",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","expression":"plugin.read()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "read"),
         )
 
         runtime.call("plugin.unload", """{"id":"$pluginId"}""")
         runtime.call("plugin.load", """{"id":"$pluginId","code":${quote(code)}}""")
         assertEquals(
             """{"local":{"token":"local"},"session":{"nonce":"session"}}""",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","expression":"plugin.read()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "read"),
         )
     }
 
@@ -957,31 +996,26 @@ class JsRuntimeBridgeTest {
               name: 'Settings storage test',
               version: '1',
               site: 'https://example.invalid',
-              readSetting: () => storage.get('enabled'),
+              pluginSettings: { enabled: { type: 'Switch', value: false } },
+              parseChapter: () => JSON.stringify(storage.get('enabled')),
             };
         """.trimIndent()
 
         runtime.call("plugin.load", """{"id":"$pluginId","code":${quote(code)}}""")
         runtime.call(
-            "plugin.storageSet",
+            "plugin.settingSet",
             """{"id":"$pluginId","storageKey":"enabled","value":true}""",
         )
         assertEquals(
             "true",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","expression":"plugin.readSetting()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "readSetting"),
         )
 
         runtime.call("plugin.unload", """{"id":"$pluginId"}""")
         runtime.call("plugin.load", """{"id":"$pluginId","code":${quote(code)}}""")
         assertEquals(
             "true",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"$pluginId","expression":"plugin.readSetting()"}""",
-            ),
+            fixtureChapter(runtime, "$pluginId", "readSetting"),
         )
     }
 
@@ -996,17 +1030,14 @@ class JsRuntimeBridgeTest {
               name: 'Missing module test',
               version: '1',
               site: 'https://example.invalid',
-              probe: () => [webview, missing].every(value => value === undefined),
+              parseChapter: () => JSON.stringify([webview, missing].every(value => value === undefined)),
             };
         """.trimIndent()
 
         runtime.call("plugin.load", """{"id":"missing.test","code":${quote(code)}}""")
         assertEquals(
             "true",
-            runtime.call(
-                "plugin.eval",
-                """{"id":"missing.test","expression":"plugin.probe()"}""",
-            ),
+            fixtureChapter(runtime, "missing.test", "probe"),
         )
     }
 
@@ -1031,13 +1062,64 @@ class JsRuntimeBridgeTest {
 
         runtime.call("plugin.load", """{"id":"plugin-error.test","code":${quote(code)}}""")
         try {
-            runtime.call("plugin.parseChapter", """{"id":"plugin-error.test","path":"/ch/1"}""")
+            runtime.call("plugin.chapter", """{"id":"plugin-error.test","path":"/ch/1","work":"/novel"}""")
             fail("Expected structured PluginError rejection")
         } catch (e: JsRuntimeException) {
             assertEquals("Too many requests (429). Please try again later.", e.pluginErrorCode)
             assertEquals(429, e.httpStatus)
             assertEquals("https://example.invalid/ch/1", e.errorUrl)
         }
+    }
+
+    @Test
+    fun legacyCheckpointUsesCanonicalContentFieldsAndKeepsItsPolicy() = runBlocking {
+        val runtime = createRuntime()
+        val code = """
+            exports.default = {
+              id: 'checkpoint.test', name: 'Checkpoint test', version: '1',
+              site: 'https://example.invalid', isNekoriPlugin: true, minApiVersion: 2,
+              parseChapter: async () => ({
+                state: 'checkpoint', type: 'video', html: '<p>Login required</p>',
+                noCache: false, noPrefetch: false, checkpointMessage: 'Sign in to continue',
+              }),
+            };
+        """.trimIndent()
+        runtime.call("plugin.load", """{"id":"checkpoint.test","code":${quote(code)}}""")
+
+        val chapter = Json.parseToJsonElement(
+            runtime.call("plugin.chapter", """{"id":"checkpoint.test","path":"/chapter","work":"/novel"}"""),
+        ).jsonObject
+
+        assertEquals("checkpoint", chapter.getValue("state").jsonPrimitive.content)
+        assertEquals("video", chapter.getValue("contentType").jsonPrimitive.content)
+        assertEquals("<p>Login required</p>", chapter.getValue("html").jsonPrimitive.content)
+        assertEquals("Sign in to continue", chapter.getValue("message").jsonPrimitive.content)
+        assertEquals("true", chapter.getValue("noCache").jsonPrimitive.content)
+        assertEquals("true", chapter.getValue("noPrefetch").jsonPrimitive.content)
+        assertTrue(
+            "Legacy chapter fields must not escape the adapter",
+            "type" !in chapter && "checkpointMessage" !in chapter,
+        )
+    }
+
+    @Test
+    fun legacyCheckpointWithoutAMessageGetsTheCanonicalFallback() = runBlocking {
+        val runtime = createRuntime()
+        val code = """
+            exports.default = {
+              id: 'checkpoint-fallback.test', name: 'Checkpoint fallback', version: '1',
+              site: 'https://example.invalid', isNekoriPlugin: true,
+              parseChapter: async () => ({ state: 'checkpoint', type: 'novel', html: '<p>Continue</p>' }),
+            };
+        """.trimIndent()
+        runtime.call("plugin.load", """{"id":"checkpoint-fallback.test","code":${quote(code)}}""")
+        val chapter = Json.parseToJsonElement(
+            runtime.call("plugin.chapter", """{"id":"checkpoint-fallback.test","path":"/chapter","work":"/novel"}"""),
+        ).jsonObject
+        assertEquals("Chapter requires interaction", chapter.getValue("message").jsonPrimitive.content)
+        assertEquals("<p>Continue</p>", chapter.getValue("html").jsonPrimitive.content)
+        assertEquals("true", chapter.getValue("noCache").jsonPrimitive.content)
+        assertEquals("true", chapter.getValue("noPrefetch").jsonPrimitive.content)
     }
 
     @Test
@@ -1065,6 +1147,14 @@ class JsRuntimeBridgeTest {
         assertEquals("""{"result":7}""", runtime.call("sum", """{"a":7,"b":0}"""))
     }
 
+    private suspend fun fixtureChapter(runtime: JsRuntime, id: String, path: String, key: String = id): String =
+        Json.parseToJsonElement(
+            runtime.call(
+                "plugin.chapter",
+                """{"id":${quote(id)},"key":${quote(key)},"path":${quote(path)},"work":"/fixture"}""",
+            ),
+        ).jsonObject.getValue("html").jsonPrimitive.content
+
     private fun quote(value: String): String = buildString(value.length + 32) {
         append('"')
         value.forEach { character ->
@@ -1088,6 +1178,7 @@ class JsRuntimeBridgeTest {
               name: 'Storage test',
               version: '1',
               site: 'https://example.invalid',
+              parseChapter(path) { return JSON.stringify(this[path]()); },
               write: () => { storage.set('value', 'stored'); return storage.get('value'); },
               read: () => storage.get('value'),
               readRaw: () => storage.get('value', true),

@@ -298,13 +298,13 @@ class SyncChaptersWithSource(
         source: Source,
         page: String,
     ) {
-        if (rawSourceChapters.isEmpty()) throw NoChaptersException()
         val pageNumber = page.toLongOrNull()
             ?.takeIf { page == it.toString() && it >= 1 }
             ?: throw IllegalArgumentException("Invalid novel page: $page")
         val novelStructure = novelStructureRepository.get(manga.id)
             ?.takeIf { it.layout == NovelLayout.PAGED }
             ?: throw IllegalArgumentException("Novel ${manga.id} is not paged")
+        require(pageNumber in 1..novelStructure.totalPages) { "Invalid novel page: $page" }
         val nowMillis = Clock.System.now().toEpochMilliseconds()
         val orderedChapters = if (source.id.toString() in libraryPreferences.reversedChapterSources.get()) {
             rawSourceChapters.reversed()

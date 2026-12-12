@@ -558,6 +558,10 @@ class Downloader(
 
             download.status = Download.State.DOWNLOADING
 
+            // Queue restoration and reindexing can recreate pages without transient source context.
+            val workPath = getManga.await(download.mangaId)?.url
+            pageList.forEach { it.workPath = workPath }
+
             // Start downloading images/text, consider we can have downloaded images already
             val isNovel = download.source.isNovelSource()
             // The chapter is only known to be a video chapter after its HTML is in hand, so the first

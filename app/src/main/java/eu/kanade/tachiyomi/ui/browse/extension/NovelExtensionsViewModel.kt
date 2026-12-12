@@ -183,7 +183,7 @@ internal fun JsPlugin.toExtension(installed: InstalledJsPlugin?, iconUrl: String
                 id = sourceId(),
                 lang = langCode,
                 name = name,
-                baseUrl = site,
+                baseUrl = baseUrl,
             ),
         ),
         iconUrl = iconUrl,
