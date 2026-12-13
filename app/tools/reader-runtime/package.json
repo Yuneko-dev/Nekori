@@ -14,7 +14,7 @@
     "browser": "node ../reader-background-test.mjs"
   },
   "dependencies": {
-    "@nekori/reader": "file:.reader/5ace328fca79b005c72c2d93125c41db6c55df26.tgz"
+    "@nekori/reader": "file:.reader/90dde314ed55d6aedda8e89fd9dfad62802b3cf0.tgz"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
