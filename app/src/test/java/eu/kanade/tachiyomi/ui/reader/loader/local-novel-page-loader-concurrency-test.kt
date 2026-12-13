@@ -3,6 +3,7 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.Page
@@ -32,6 +33,39 @@ class LocalNovelPageLoaderConcurrencyTest {
     private val chapter = ReaderChapter(Chapter.create().copy(id = 1, name = "c", url = "/c"))
 
     @Test
+    fun `reader pages keep the owning work path without requiring a chapter list refresh`() = runBlocking {
+        val path = " //novel//raw/#tail/ "
+        val source = mockk<CatalogueSource> {
+            coEvery { getPageList(any()) } returns listOf(Page(0, "/c"))
+        }
+        val pages = LocalNovelPageLoader(chapter, source, workPath = path).getPages()
+        assertEquals(path, pages.single().workPath)
+        assertEquals("/c", pages.single().url)
+    }
+
+    @Test
+    fun `preloaded reader pages retain the complete chapter policy without refetching`() = runBlocking {
+        val content = ChapterContent(
+            state = "checkpoint",
+            type = "video",
+            html = "<p>Sign in</p>",
+            noCache = true,
+            noPrefetch = true,
+            checkpointMessage = "Sign in",
+        )
+        val source = mockk<CatalogueSource> {
+            coEvery { getPageList(any()) } returns listOf(Page(0, "/c").apply { chapterContent = content })
+        }
+        val loader = LocalNovelPageLoader(chapter, source, workPath = " //work//# ")
+        val page = loader.getPages().single()
+        loader.loadPage(page)
+        assertSame(content, page.chapterContent)
+        assertEquals(" //work//# ", page.workPath)
+        assertEquals(Page.State.Ready, page.status)
+        coVerify(exactly = 0) { source.fetchChapterContent(any()) }
+    }
+
+    @Test
     fun `concurrent force refresh callers share one invalidation and structured payload`() = runBlocking {
         withTimeout(5_000) {
             val entered = CompletableDeferred<Unit>()
@@ -54,6 +88,10 @@ class LocalNovelPageLoaderConcurrencyTest {
                     payload
                 }
             }
+            val documentContext = mockk<JsSource.DocumentContext>()
+            every { documentContext.source } returns source
+            coEvery { source.captureDocumentContext() } returns documentContext
+            every { source.isCurrent(documentContext) } returns true
             val loader = LocalNovelPageLoader(chapter, source, forceRefresh = true)
             val page = spyk(ReaderPage(0, "/c"))
             every { page.status } answers {

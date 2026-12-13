@@ -290,7 +290,7 @@ class MainActivity : BaseActivity() {
                     val updates = jsPluginManager.findAvailableUpdates()
                     if (updates.isNotEmpty()) {
                         ExtensionUpdateNotifier(applicationContext)
-                            .promptUpdates(updates.map { it.plugin.displayName() })
+                            .promptUpdates(updates.map { it.plugin.name })
                     }
                 } catch (e: CancellationException) {
                     throw e

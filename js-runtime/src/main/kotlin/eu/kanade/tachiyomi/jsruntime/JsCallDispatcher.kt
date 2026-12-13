@@ -80,7 +80,12 @@ class JsRuntimeException(
  */
 internal object JsCallDispatcher {
 
-    private val pending = ConcurrentHashMap<String, CancellableContinuation<String>>()
+    private data class PendingCall(
+        val continuation: CancellableContinuation<String>,
+        val state: JsInvocationState,
+    )
+
+    private val pending = ConcurrentHashMap<String, PendingCall>()
     private val nextId = AtomicLong()
 
     @Volatile
@@ -129,53 +134,61 @@ internal object JsCallDispatcher {
         }
     }
 
-    suspend fun call(method: String, payloadJson: String): String =
+    suspend fun call(method: String, payloadJson: String, sessionId: String? = null): String =
         suspendCancellableCoroutine { continuation ->
-            val id = nextId.incrementAndGet().toString()
-            pending[id] = continuation
-
-            continuation.invokeOnCancellation {
-                // Drop the entry first: a late resolve for a cancelled id must not resume anything,
-                // and leaving it behind would leak one continuation per timed-out call for the
-                // lifetime of the process.
-                pending.remove(id)
-            }
-
+            val id = nextId.updateAndGet {
+                check(it < Long.MAX_VALUE) { "JavaScript request id space exhausted" }
+                it + 1
+            }.toString()
             val target = module
-            if (target == null) {
-                pending.remove(id)
-                continuation.resumeWithException(
-                    IllegalStateException("NativeHostApi is not registered; cannot dispatch \"$method\""),
-                )
-                return@suspendCancellableCoroutine
-            }
-
-            target.emitCommand(
-                Arguments.createMap().apply {
-                    putString("id", id)
-                    putString("method", method)
-                    putString("args", payloadJson)
+            val state = JsInvocationState(
+                emit = { cancel ->
+                    checkNotNull(target) { "NativeHostApi is not registered" }.emitCommand(
+                        Arguments.createMap().apply {
+                            putString("kind", if (cancel) "cancel" else "invoke")
+                            putString("id", id)
+                            if (!cancel) {
+                                putString("method", method)
+                                putString("args", payloadJson)
+                                sessionId?.let { putString("sessionId", it) }
+                            }
+                        },
+                    )
                 },
+                onCancelFailure = { logcat { "Could not deliver JavaScript cancellation" } },
             )
+            val record = PendingCall(continuation, state)
+            pending[id] = record
+            continuation.invokeOnCancellation {
+                pending.remove(id, record)
+                state.cancel() // Non-suspending; never acquires a plugin/settings/writer lock.
+            }
+            try {
+                state.send { continuation.isActive }
+            } catch (error: Exception) {
+                if (pending.remove(id, record)) continuation.resumeWithException(error)
+            }
         }
 
     fun resolve(id: String, payload: String) {
         // A missing id means the call was cancelled or already completed — including a duplicate
         // resolve from JS. Dropping it is correct; resuming twice would crash the coroutine machinery
         // and crashing on a benign race would be worse than the race.
-        val continuation = pending.remove(id) ?: run {
+        val record = pending.remove(id) ?: run {
             logcat { "Dropping resolve for unknown call id $id" }
             return
         }
-        continuation.resume(payload)
+        record.state.complete()
+        record.continuation.resume(payload)
     }
 
     fun reject(id: String, message: String, stack: String) {
-        val continuation = pending.remove(id) ?: run {
+        val record = pending.remove(id) ?: run {
             logcat { "Dropping reject for unknown call id $id" }
             return
         }
-        continuation.resumeWithException(JsRuntimeException.fromRejection(message, stack))
+        record.state.complete()
+        record.continuation.resumeWithException(JsRuntimeException.fromRejection(message, stack))
     }
 
     /** Visible for tests: no call may outlive its answer. */

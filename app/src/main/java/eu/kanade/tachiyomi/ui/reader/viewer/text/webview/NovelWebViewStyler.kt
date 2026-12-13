@@ -7,7 +7,6 @@ import androidx.core.graphics.Insets
 import androidx.core.net.toUri
 import eu.kanade.presentation.reader.settings.CodeSnippet
 import eu.kanade.presentation.reader.settings.safeTitle
-import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -22,8 +21,6 @@ import logcat.logcat
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 internal class NovelWebViewStyler(
     private val context: Context,
@@ -35,6 +32,19 @@ internal class NovelWebViewStyler(
     private val background = NovelWebViewBackground(context, preferences)
     private var cachedCssSnippets: Pair<String, List<CodeSnippet>>? = null
     private var cachedJsSnippets: Pair<String, List<CodeSnippet>>? = null
+    private var sourceScriptsAllowed = true
+    private var sourceCss = ""
+    private var sourceJavaScript = ""
+
+    fun bindSourceDocument(
+        context: JsSource.DocumentContext?,
+        scriptsAllowed: Boolean = true,
+        offlineSource: JsSource? = null,
+    ) {
+        sourceScriptsAllowed = scriptsAllowed
+        sourceCss = context?.customCSS ?: offlineSource?.takeIf { it.isActive }?.customCSS.orEmpty()
+        sourceJavaScript = context?.customJS ?: offlineSource?.takeIf { it.isActive }?.customJS.orEmpty()
+    }
 
     private fun decodedSnippets(isJavaScript: Boolean): List<CodeSnippet> {
         val raw = if (isJavaScript) {
@@ -96,7 +106,7 @@ internal class NovelWebViewStyler(
         // token sheet is assembled separately; replacing this style keeps runtime controls in sync.
         val themeTokensCss = ThemeUtils.getThemeTokens(context, preferences, theme).cssVariables
         val customCss = preferences.novelCustomCss.get()
-        val pluginCustomCss = currentJsSource()?.customCSS.orEmpty()
+        val pluginCustomCss = sourceCss
             .takeIf { preferences.novelPluginUseCustomCss.get() }.orEmpty()
         val useOriginalFonts = preferences.novelUseOriginalFonts.get() || fontFamily.isBlank()
         val enabledSnippetsCss = try {
@@ -156,18 +166,15 @@ internal class NovelWebViewStyler(
     }
 
     fun initialPluginJavaScript(): String =
-        if (preferences.novelPluginUseCustomJs.get()) currentJsSource()?.customJS.orEmpty() else ""
+        if (sourceScriptsAllowed && preferences.novelPluginUseCustomJs.get()) {
+            sourceJavaScript
+        } else {
+            ""
+        }
 
     private fun currentTarget(): ReplacementTarget? {
         val activity = context as? ReaderActivity ?: return null
         return activity.viewModel.manga?.let { ReplacementTarget(it.source, it.url) }
-    }
-
-    private fun currentJsSource(): JsSource? {
-        val readerActivity = context as? ReaderActivity ?: return null
-        (readerActivity.viewModel.getSource() as? JsSource)?.let { return it }
-        val sourceId = readerActivity.viewModel.manga?.source ?: return null
-        return Injekt.get<JsPluginManager>().getSource(sourceId) as? JsSource
     }
 
     private fun resolveFontFace(fontFamily: String, useOriginalFonts: Boolean): Pair<String, String> {

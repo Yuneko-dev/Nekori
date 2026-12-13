@@ -208,13 +208,19 @@ class DownloadManager(
      * @param chapter the downloaded chapter.
      * @return the list of pages from the chapter.
      */
-    fun buildPageList(source: Source, manga: Manga, chapter: Chapter): List<Page> {
-        val chapterDir = provider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, manga.title, source)
-        logcat {
-            "buildPageList: chapterDir=$chapterDir, exists=${chapterDir?.exists()}, isDir=${chapterDir?.isDirectory}"
-        }
-
-        val allFiles = chapterDir?.listFiles().orEmpty()
+    fun buildPageList(
+        source: Source,
+        manga: Manga,
+        chapter: Chapter,
+        chapterFiles: List<UniFile>? = null,
+    ): List<Page> {
+        val allFiles = chapterFiles ?: provider.findChapterDir(
+            chapter.name,
+            chapter.scanlator,
+            chapter.url,
+            manga.title,
+            source,
+        )?.listFiles()?.toList().orEmpty()
         logcat { "buildPageList: found ${allFiles.size} files in directory" }
         allFiles.forEach { file ->
             logcat { "  - file: ${file.name}, isFile=${file.isFile}, isHtml=${file.name.isHtmlContentFileName()}" }
@@ -491,91 +497,6 @@ class DownloadManager(
         } else {
             logcat(LogPriority.ERROR) { "Failed to rename manga download folder: ${oldFolder.name}" }
         }
-    }
-
-    /**
-     * Moves a manga's downloads from one source folder to another (e.g. on migration). SAF renameTo
-     * only renames within the same parent, so this copies the tree then deletes the original. Denies
-     * the move if the destination already holds downloads.
-     *
-     * @param invalidateCache rebuild the download index after the move. Pass false when moving many
-     * manga in a row and invalidate once at the end: each rebuild restarts the full SAF scan.
-     * @return true if the move succeeded or there was nothing to move.
-     */
-    suspend fun moveMangaToNewSource(
-        manga: Manga,
-        oldSource: Source,
-        newSource: Source,
-        invalidateCache: Boolean = true,
-    ): Boolean {
-        if (oldSource.id == newSource.id) return true
-        val oldFolder = provider.findMangaDir(manga.title, oldSource) ?: return true
-
-        val existingNew = provider.findMangaDir(manga.title, newSource)
-        if (existingNew != null && !existingNew.listFiles().isNullOrEmpty()) {
-            logcat(LogPriority.WARN) { "Downloads already exist for ${manga.title} under new source; not moving" }
-            return false
-        }
-
-        downloader.removeFromQueue(manga)
-        val destFolder = provider.getMangaDir(manga.title, newSource).getOrElse {
-            logcat(LogPriority.ERROR, it) { "Failed to create destination download folder for ${manga.title}" }
-            return false
-        }
-        if (!copyContentsRecursive(oldFolder, destFolder)) {
-            // Keep the source (it still holds every chapter) but drop the half-copied destination,
-            // otherwise the non-empty-destination guard above would block every future retry.
-            logcat(LogPriority.ERROR) { "Copy incomplete moving downloads for ${manga.title}; reverting" }
-            deleteRecursive(destFolder)
-            if (invalidateCache) cache.invalidateCache()
-            return false
-        }
-        deleteRecursive(oldFolder)
-        if (invalidateCache) cache.invalidateCache()
-        return true
-    }
-
-    /**
-     * Whether [source] holds a non-empty download folder for [mangaTitle]. Enumerates the source
-     * directory, so prefer [getDownloadCounts] where the cache can answer.
-     */
-    fun hasDownloadedChapters(mangaTitle: String, source: Source): Boolean {
-        val dir = provider.findMangaDir(mangaTitle, source) ?: return false
-        return !dir.listFiles().isNullOrEmpty()
-    }
-
-    // Returns true only if every child copied; a false result must prevent deleting the source.
-    private fun copyContentsRecursive(src: UniFile, dest: UniFile): Boolean {
-        var ok = true
-        src.listFiles()?.forEach { child ->
-            val name = child.name
-            if (name == null) {
-                ok = false
-                return@forEach
-            }
-            if (child.isDirectory) {
-                val destChild = dest.findFile(name)?.takeIf { it.isDirectory } ?: dest.createDirectory(name)
-                if (destChild == null || !copyContentsRecursive(child, destChild)) ok = false
-            } else {
-                val out = dest.createFile(name)
-                if (out == null) {
-                    ok = false
-                } else {
-                    try {
-                        child.openInputStream().use { input -> out.openOutputStream().use { input.copyTo(it) } }
-                    } catch (e: IOException) {
-                        logcat(LogPriority.ERROR) { "Failed to copy download '$name': ${e.message}" }
-                        ok = false
-                    }
-                }
-            }
-        }
-        return ok
-    }
-
-    private fun deleteRecursive(file: UniFile) {
-        if (file.isDirectory) file.listFiles()?.forEach { deleteRecursive(it) }
-        file.delete()
     }
 
     /**

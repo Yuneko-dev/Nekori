@@ -10,9 +10,13 @@ import eu.kanade.domain.source.interactor.SetSourcePinGroups
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourcePin
 import eu.kanade.presentation.browse.SourceUiModel
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import logcat.LogPriority
@@ -33,6 +37,7 @@ class NovelSourcesViewModel(
     private val setSourcePinGroups: SetSourcePinGroups = Injekt.get(),
     private val getSourcePinGroups: GetSourcePinGroups = Injekt.get(),
     private val deleteSourcePinGroup: DeleteSourcePinGroup = Injekt.get(),
+    private val jsPluginManager: JsPluginManager = Injekt.get(),
 ) : StateViewModel<NovelSourcesViewModel.State>(State()) {
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
@@ -40,16 +45,26 @@ class NovelSourcesViewModel(
 
     init {
         viewModelScope.launchIO {
+            val plugins = jsPluginManager.installedPlugins.map { installed ->
+                installed.associate {
+                    val plugin = it.plugin
+                    plugin.sourceId() to SourceUiModel.Plugin(
+                        contentType = plugin.defaultContentType,
+                        iconUrl = jsPluginManager.getIconUrl(plugin),
+                    )
+                }
+            }.distinctUntilChanged()
             getEnabledNovelSources.subscribe()
+                .combine(plugins) { sources, metadata -> sources to metadata }
                 .catch {
                     logcat(LogPriority.ERROR, it)
                     _events.send(Event.FailedFetchingSources)
                 }
-                .collectLatest(::collectLatestSources)
+                .collectLatest { (sources, metadata) -> collectLatestSources(sources, metadata) }
         }
     }
 
-    private fun collectLatestSources(sources: List<Source>) {
+    private fun collectLatestSources(sources: List<Source>, plugins: Map<Long, SourceUiModel.Plugin>) {
         logcat(LogPriority.INFO) {
             "NovelSourcesViewModel: collectLatestSources() - received ${sources.size} sources"
         }
@@ -77,17 +92,18 @@ class NovelSourcesViewModel(
                 }
             }
 
+            fun Source.toItem(group: String = "") = SourceUiModel.Item(
+                source = this,
+                sectionKey = group,
+                hasDefaultPreset = manageFilterPresets.getDefaultPresetState(id) != null,
+                plugin = plugins[id].takeIf { isJsSource },
+            )
+
             val groupNames = sources.flatMap { it.pinnedGroups }.distinct().sorted()
             val groupSections = groupNames.flatMap { group ->
                 listOf<SourceUiModel>(SourceUiModel.Header(group, isGroup = true)) +
                     sources.filter { !it.isUsedLast && group in it.pinnedGroups }
-                        .map {
-                            SourceUiModel.Item(
-                                source = it,
-                                sectionKey = group,
-                                hasDefaultPreset = manageFilterPresets.getDefaultPresetState(it.id) != null,
-                            )
-                        }
+                        .map { it.toItem(group) }
             }
 
             val items = buildList {
@@ -99,14 +115,7 @@ class NovelSourcesViewModel(
                         groupsInserted = true
                     }
                     add(SourceUiModel.Header(key))
-                    value.forEach { source ->
-                        add(
-                            SourceUiModel.Item(
-                                source = source,
-                                hasDefaultPreset = manageFilterPresets.getDefaultPresetState(source.id) != null,
-                            ),
-                        )
-                    }
+                    value.forEach { add(it.toItem()) }
                 }
                 if (!groupsInserted) addAll(groupSections)
             }

@@ -1,0 +1,115 @@
+{
+  "description": "Compiled rules/targets copied from NekoriAPI packages/api/tests/fixtures/host-permissions.json; native does not parse pattern source text.",
+  "valid": [
+    {
+      "id": "exact-host-path-ignored",
+      "rule": { "scheme": "https", "host": "example.org", "subdomains": false, "port": null },
+      "allow": ["https://example.org/", "https://example.org/public?a=b#fragment", "https://example.org:8443/"],
+      "deny": ["http://example.org/", "https://sub.example.org/", "https://example.org.evil/", "https://notexample.org/"]
+    },
+    {
+      "id": "apex-inclusive-subdomains",
+      "rule": { "scheme": "*", "host": "example.org", "subdomains": true, "port": null },
+      "allow": ["http://example.org/", "https://a.b.example.org:8443/elsewhere", "https://EXAMPLE.org../"],
+      "deny": ["https://notexample.org/", "https://example.org.evil/", "ftp://example.org/", "wss://example.org/"]
+    },
+    {
+      "id": "all-https-hosts-explicit-wildcard-port",
+      "rule": { "scheme": "https", "host": "*", "subdomains": false, "port": null },
+      "allow": ["https://localhost:1234/", "https://127.0.0.1/", "https://[::1]:8443/"],
+      "deny": ["http://example.org/", "file:///private", "https://user:secret@example.org/"]
+    },
+    {
+      "id": "all-supported-urls",
+      "rule": { "scheme": "*", "host": "*", "subdomains": false, "port": null },
+      "allow": ["http://localhost/", "https://example.org:65535/", "http://[::1]/"],
+      "deny": ["file:///private", "data:text/plain,secret", "javascript:void(0)", "blob:https://example.org/id", "ftp://example.org/", "https://", "not a URL"]
+    },
+    {
+      "id": "exact-default-port",
+      "rule": { "scheme": "https", "host": "example.org", "subdomains": false, "port": "443" },
+      "allow": ["https://example.org/", "https://example.org:443/", "https://example.org:0443/"],
+      "deny": ["https://example.org:8443/", "http://example.org:443/"]
+    },
+    {
+      "id": "exact-nondefault-port",
+      "rule": { "scheme": "http", "host": "localhost", "subdomains": false, "port": "8080" },
+      "allow": ["http://localhost:8080/other"],
+      "deny": ["http://localhost/", "http://localhost:8081/", "https://localhost:8080/"]
+    },
+    {
+      "id": "chromium-literal-port-token",
+      "rule": { "scheme": "http", "host": "example.org", "subdomains": false, "port": "080" },
+      "allow": [],
+      "deny": ["http://example.org/", "http://example.org:80/", "http://example.org:080/"]
+    },
+    {
+      "id": "wildcard-scheme-wildcard-port",
+      "rule": { "scheme": "*", "host": "example.org", "subdomains": false, "port": null },
+      "allow": ["http://example.org:9000/a", "https://example.org/b"],
+      "deny": ["ws://example.org/", "https://sub.example.org/"]
+    },
+    {
+      "id": "unicode-idna-host",
+      "rule": { "scheme": "https", "host": "xn--bcher-kva.example", "subdomains": true, "port": null },
+      "allow": ["https://bücher.example/", "https://xn--bcher-kva.example/", "https://sub.BÜCHER.example./"],
+      "deny": ["https://bucher.example/", "https://bücher.example.evil/", "https://notbücher.example/"]
+    },
+    {
+      "id": "encoded-host",
+      "rule": { "scheme": "https", "host": "example.org", "subdomains": false, "port": null },
+      "allow": ["https://example.org/"],
+      "deny": ["https://other.org/"]
+    },
+    {
+      "id": "ipv4-exact",
+      "rule": { "scheme": "http", "host": "127.0.0.1", "subdomains": false, "port": null },
+      "allow": ["http://127.0.0.1:1234/", "http://127.1/", "http://0x7f000001/"],
+      "deny": ["http://127.0.0.2/", "http://127.0.0.1.example/"]
+    },
+    {
+      "id": "ipv4-wildcard-does-not-suffix-match",
+      "rule": { "scheme": "http", "host": "0.0.0.1", "subdomains": false, "port": null },
+      "allow": ["http://0.0.0.1/"],
+      "deny": ["http://127.0.0.1/", "http://1.0.0.1/"]
+    },
+    {
+      "id": "ipv6-exact-port",
+      "rule": { "scheme": "http", "host": "[::1]", "subdomains": false, "port": "8080" },
+      "allow": ["http://[::1]:8080/", "http://[0:0:0:0:0:0:0:1]:8080/"],
+      "deny": ["http://[::1]/", "http://[::2]:8080/", "https://[::1]:8080/"]
+    },
+    {
+      "id": "zero-port",
+      "rule": { "scheme": "http", "host": "example.org", "subdomains": false, "port": "0" },
+      "allow": ["http://example.org:0/"],
+      "deny": ["http://example.org/", "http://example.org:1/"]
+    }
+  ],
+  "fallback": [
+    {
+      "id": "exact-effective-default-port",
+      "rules": [{ "scheme": "https", "host": "example.org", "subdomains": false, "port": "443" }],
+      "allow": ["https://example.org/elsewhere", "https://example.org:443/"],
+      "deny": ["https://example.org:8443/", "http://example.org/", "https://sub.example.org/"]
+    },
+    {
+      "id": "effective-mirror-port",
+      "rules": [{ "scheme": "http", "host": "mirror.example.org", "subdomains": false, "port": "8080" }],
+      "allow": ["http://mirror.example.org:8080/"],
+      "deny": ["http://mirror.example.org/", "http://example.org:8080/"]
+    },
+    {
+      "id": "historical-non-http-no-implicit-grant",
+      "rules": [],
+      "allow": [],
+      "deny": ["https://raw/", "http://example.org/"]
+    },
+    {
+      "id": "invalid-base-no-implicit-grant",
+      "rules": [],
+      "allow": [],
+      "deny": ["https://example.org/"]
+    }
+  ]
+}

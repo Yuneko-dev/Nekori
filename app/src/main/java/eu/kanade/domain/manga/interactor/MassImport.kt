@@ -581,5 +581,6 @@ private fun eu.kanade.tachiyomi.source.model.SManga.toDomainManga(sourceId: Long
         initialized = initialized,
         source = sourceId,
         isNovel = isNovel,
+        memo = memo,
     )
 }

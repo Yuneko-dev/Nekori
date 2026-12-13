@@ -1,9 +1,11 @@
-Características:
-* Lee a tu manera con modos de visualización personalizables, incluido el tradicional de derecha a izquierda, de izquierda a derecha y modo cascada para webtoons.
-* Organiza tu colección en categorías personalizadas, consulta las insignias de no leídos y recibe actualizaciones automáticas cuando salgan nuevos capítulos.
-* Sincroniza tu progreso de lectura automáticamente con servicios populares como MyAnimeList, AniList, Kitsu, MangaBaka y muchos más.
-* Descarga capítulos para leer sin conexión y haz copias de seguridad de toda tu biblioteca y ajustes fácilmente para migrar de dispositivo o mantenerlo todo a salvo.
-* Disfruta de una interfaz Material You con personalización completa del tema, incluido un modo True Dark estricto.
-* Y mucho más...
+Nekori es un lector de novelas para Android. Abre tus archivos EPUB, TXT y HTML o añade fuentes en línea con complementos de JavaScript de LNReader y Nekori.
 
-El desarrollador de esta aplicación no tiene ninguna afiliación con los proveedores de contenido disponibles, y esta aplicación no aloja ningún contenido.
+* Desplázate por los capítulos, pasa las páginas o lee texto vertical de derecha a izquierda.
+* Ajusta el tipo de letra, los márgenes y el fondo, o escucha la lectura en voz alta.
+* Descarga capítulos para leer sin conexión y busca texto en los capítulos locales y descargados.
+* Organiza tus libros por categorías, programa actualizaciones de la biblioteca y consulta tus estadísticas de lectura.
+* Traduce capítulos o genera resúmenes con el proveedor que configures.
+* Haz copias de seguridad de la biblioteca y los ajustes que elijas, importa copias de LNReader o sincroniza tu progreso mediante WebDAV.
+
+Requiere Android 8.0 o posterior y Android System WebView 138.0.7204.181 o posterior.
+Nekori no aloja libros. Sus desarrolladores no están afiliados a proveedores de contenido externos.

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import logcat.logcat
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 import java.util.Date
 
 object DateColumnAdapter : ColumnAdapter<Date, Long> {
@@ -90,6 +91,11 @@ object UpdateStrategyColumnAdapter : ColumnAdapter<UpdateStrategy, Long> {
         UpdateStrategy.entries.getOrElse(databaseValue.toInt()) { UpdateStrategy.ALWAYS_UPDATE }
 
     override fun encode(value: UpdateStrategy): Long = value.ordinal.toLong()
+}
+
+object ChapterThumbnailColumnAdapter : ColumnAdapter<ChapterThumbnail, String> {
+    override fun decode(databaseValue: String): ChapterThumbnail = Json.decodeFromString(databaseValue)
+    override fun encode(value: ChapterThumbnail): String = Json.encodeToString(ChapterThumbnail.serializer(), value)
 }
 
 object MemoColumnAdapter : ColumnAdapter<JsonObject, ByteArray> {

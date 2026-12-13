@@ -254,6 +254,7 @@ class SyncManager(
                 _,
                 _,
                 memo,
+                _, // Reserved banner column.
             ->
             MangaMapper.mapManga(
                 id, source, url, artist, author, description, genre, title, alternative_titles, status,
@@ -300,6 +301,7 @@ class SyncManager(
                 _,
                 _,
                 memo,
+                _, // Reserved banner column.
             ->
             MangaMapper.mapManga(
                 id, source, url, artist, author, description, genre, title, alternative_titles, status,

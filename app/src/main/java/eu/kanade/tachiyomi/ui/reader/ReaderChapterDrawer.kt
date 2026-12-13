@@ -14,6 +14,7 @@ data class ReaderChapterDrawerItem(
     val read: Boolean,
     val sectionName: String? = null,
     val chapterNumber: Double = Double.NaN,
+    val releaseLabel: String? = null,
 )
 
 @Immutable

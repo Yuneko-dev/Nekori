@@ -20,6 +20,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ## [Unreleased]
 
 ### Added
+- Show optional chapter thumbnails beside chapter titles, with a per-entry display setting and source-provided aspect ratios. Keep thumbnail changes through chapter refresh and backups.
+- Support Nekori API 3 plugins alongside LNReader and Nekori v1/v2 plugins. Add native homepage actions, search filters, plugin settings and request cancellation. Plugins can use Android WebView through `@nekori/webview` and the LNReader `fetchViaWebview` adapter. Showing an interactive WebView requires Nekori in the foreground.
+- Keep other sources and downloaded chapters usable when a source fails. Allow retrying failed filter loads or requests, show progress while filters and settings load, and make long checkbox groups collapsible and searchable.
+- Show repository details, applicable 18+ warnings and confirmed orphaned status in Extensions. Label non-novel content types in Extensions and Sources, and ask before uninstalling a plugin.
+- Reader themes expose `--nekori-reader-background` and `--nekori-reader-text` with matching JavaScript color keys; existing theme snippets remain compatible.
 - Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
 - Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips.
@@ -32,6 +37,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Credit Tsundoku and Mihon in the About screen.
 
 ### Changed
+- Keep optional `hostPermissions` controls off for compatibility with existing plugins. Advanced settings shows a read-only, disabled switch describing the limited API/origin checks and their incomplete network coverage.
+- Move the shared plugin SDK, runtime and legacy adapters to `@nekori/api` in NekoriAPI. Android uses the API 3 contract for all plugins while preserving older plugins' paths, settings keys, chapter groups and reading policies.
+- Package the Android WebView reader from the pinned `@nekori/reader` distribution shared with the Electron developer client.
 - Increase the scrolling speed of app bar subtitles.
 - Add scrolling to the next unread chapter in the displayed list, with an Appearance setting to place chapter-list scroll actions in the overflow menu; toolbar icons are the default.
 - Show a localized chapter-number fallback for blank chapter names across chapter lists, updates, search, reader labels, and downloads; invalid numbers keep the generic chapter label.
@@ -47,6 +55,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep download-index invalidation and disk writes ordered, retain the last usable index when enumeration reports a failure, bound automatic scan retries, and add downloaded novels without unnecessary full-tree rescans.
 - Keep submitted Library searches paired with their own metadata and chapter matches, avoid waiting for chapter-name results on explicit non-chapter searches, and avoid repeated category rows from duplicate memberships.
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
+
+### Removed
+- Remove Quick Migrate, including direct source swaps, the Manga/Novel target picker and its background jobs. Standard source migration with Copy/Migrate remains available.
 
 ### Fixed
 - Keep missing app-owned reader URLs from falling through to network requests or browser navigation.

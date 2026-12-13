@@ -130,15 +130,10 @@ object Notifications {
     const val ID_DB_MAINTENANCE_COMPLETE = -902
 
     /**
-     * Notification channel and ids used by quick migrate.
+     * Notification channel and ids used by bulk source migration.
      */
     const val CHANNEL_MIGRATION = "migration_channel"
-    const val ID_QUICK_MIGRATE_PROGRESS = -1001
-    const val ID_QUICK_MIGRATE_COMPLETE = -1002
 
-    /**
-     * Notification ids used by bulk source migration (shares CHANNEL_MIGRATION with quick migrate).
-     */
     const val ID_MIGRATION_PROGRESS = -1003
     const val ID_MIGRATION_COMPLETE = -1004
 
@@ -265,7 +260,6 @@ object Notifications {
                     setShowBadge(false)
                 },
                 buildNotificationChannel(CHANNEL_MIGRATION, IMPORTANCE_LOW) {
-                    // Shared by both bulk migrate (MigrationJob) and quick migrate (QuickMigrateJob).
                     setName(context.stringResource(MR.strings.label_migration))
                     setShowBadge(false)
                 },

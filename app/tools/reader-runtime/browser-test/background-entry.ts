@@ -1,6 +1,4 @@
-import { READER_PROTOCOL_VERSION } from '../src/protocol/envelope.ts';
-import { createReader } from '../src/runtime/create-reader.ts';
-import { createRuntimeHost } from '../src/runtime/host.ts';
+import { READER_PROTOCOL_VERSION, createReader, createRuntimeHost } from '@nekori/reader';
 
 void (async () => {
   const config = JSON.parse(document.querySelector('#nekori-reader-config')!.textContent!);

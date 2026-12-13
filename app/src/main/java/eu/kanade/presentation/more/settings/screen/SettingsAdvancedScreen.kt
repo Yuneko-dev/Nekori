@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -680,6 +681,13 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(TDMR.strings.domain_forwarding_title),
                     subtitle = stringResource(TDMR.strings.domain_forwarding_summary),
                     onClick = { navigator.push(DomainForwardingScreen) },
+                ),
+                // TODO(hostPermissions): make this writable only when the optional checks are ready.
+                // No persisted value yet: restores/imports must not enable this unfinished feature.
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(TDMR.strings.pref_plugin_host_permissions),
+                    subtitle = stringResource(TDMR.strings.pref_plugin_host_permissions_summary),
+                    widget = { Switch(checked = false, onCheckedChange = null, enabled = false) },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_clear_cookies),

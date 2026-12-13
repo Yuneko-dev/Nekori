@@ -1,13 +1,14 @@
-# cheerio-bundle
+# Cheerio bundle (legacy QuickJS tool)
 
-Bundles the real [cheerio](https://github.com/cheeriojs/cheerio) library into a single IIFE for
-the QuickJS-based JS novel plugin runtime. Used by the experimental "Use native cheerio for JS
-plugins" toggle in **Settings → Advanced → Extensions**.
+This tool targeted the retired QuickJS plugin host. Current Android plugins use the
+[React Native/Hermes host](../../../js-runtime/src/plugins/pluginHost.ts) and `@nekori/api`.
+Neither plugin setup nor the [WebView reader build](../reader-runtime/README.md) uses this tool.
 
-The output is committed at `app/src/main/assets/js/vendor/cheerio.bundle.js`. Rebuild only when
-bumping the cheerio version.
+## Historical build
 
-## Rebuild
+For reproduction only, use a disposable checkout. [build.mjs](build.mjs) writes directly to
+`app/src/main/assets/js/vendor/cheerio.bundle.js`. This asset is not tracked; generating it in a
+working Android checkout would add an unused file to the app's asset tree.
 
 ```sh
 cd app/tools/cheerio-bundle
@@ -15,9 +16,7 @@ npm install
 npm run build
 ```
 
-`build.mjs` produces a browser-target (htmlparser2 backend), minified IIFE that sets
-`globalThis.__realCheerio = { load }`. A small banner shims `process`/`global` since QuickJS has no
-Node globals.
-
-Each QuickJS runtime re-evals the bundle (about 330 KB) because JS heaps are not shared.
-In my testing the perf is not noticeable, but it might be on older phones.
+[entry.js](entry.js) wraps Cheerio's `load(html, options, true)` as `globalThis.__realCheerio.load`.
+esbuild emits a minified browser IIFE targeting ES2020 with `process` and `global` shims.
+The [manifest](package.json) uses version ranges and the tool ignores its npm lockfile, so a new
+install may resolve different versions from the historical build.

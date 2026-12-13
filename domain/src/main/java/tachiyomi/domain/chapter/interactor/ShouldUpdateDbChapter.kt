@@ -10,6 +10,7 @@ class ShouldUpdateDbChapter {
             dbChapter.dateUpload != sourceChapter.dateUpload ||
             dbChapter.chapterNumber != sourceChapter.chapterNumber ||
             dbChapter.sourceOrder != sourceChapter.sourceOrder ||
-            dbChapter.memo != sourceChapter.memo
+            dbChapter.memo != sourceChapter.memo ||
+            dbChapter.thumbnail != sourceChapter.thumbnail
     }
 }

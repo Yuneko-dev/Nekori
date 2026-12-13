@@ -1,9 +1,11 @@
-Các tính năng:
-* Đọc truyện theo phong cách của bạn với khả năng hiển thị tùy biến như chế độ lướt phải, lướt trái và chế độ dọc cho webtoon.
-* Quản lý thư viện của bạn với các đầu mục tự tùy biến, truyện được hiển thị với huy hiệu riêng biệt và nhận cập nhật tự động khi truyện có chương mới.
-* Tự động đồng bộ tiến trình đọc của bạn với các dịch vụ bên thứ ba phổ biến như MyAnimeList, AniList, Kitsu, MangaBaka và nhiều hơn thế.
-* Tải về các chương truyện để đọc ngoại tuyến, dễ dàng trong việc sao lưu toàn bộ thư viện và cài đặt của bạn để lưu trữ hoặc chuyển sang thiết bị khác.
-* Tận hưởng trải nghiệm sử dụng với giao diện Material You cùng khả năng tùy biến chủ đề đa dạng, bao gồm chế độ True Dark mạnh.
-* Và còn nhiều tính năng hơn thế nữa đang chờ bạn khám phá...
+Nekori là ứng dụng đọc tiểu thuyết trên Android. Bạn có thể mở tệp EPUB, TXT và HTML trên thiết bị hoặc thêm nguồn truyện trực tuyến bằng plugin JavaScript của LNReader và Nekori.
 
-Nhà phát triển của ứng dụng này không liên quan đến bất kỳ bên cung cấp dữ liệu / nội dung có sẵn nào, và ứng dụng này không có sẵn bất kỳ nội dung nào.
+* Cuộn liên tục, lật từng trang hoặc đọc chữ dọc theo thứ tự cột từ phải sang trái.
+* Tùy chỉnh phông chữ, lề và hình nền hoặc nghe truyện bằng tính năng chuyển văn bản thành giọng nói.
+* Tải chương về để đọc ngoại tuyến và tìm kiếm nội dung trong các chương có sẵn trên thiết bị.
+* Sắp xếp truyện theo danh mục, lên lịch cập nhật thư viện và xem thống kê đọc truyện.
+* Dịch chương hoặc tạo bản tóm tắt bằng dịch vụ do bạn thiết lập.
+* Sao lưu thư viện và các cài đặt đã chọn, nhập bản sao lưu từ LNReader hoặc đồng bộ tiến độ đọc qua WebDAV.
+
+Yêu cầu Android 8.0 trở lên và Android System WebView 138.0.7204.181 trở lên.
+Nekori không lưu trữ truyện trên máy chủ. Nhà phát triển ứng dụng không có liên kết với các bên cung cấp nội dung.

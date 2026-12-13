@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,10 +32,8 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
 import mihon.feature.migration.config.MigrationConfigScreen
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
-import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -88,31 +84,10 @@ data class MigrateMangaScreen(
                     actionModeCounter = state.selection.size,
                     onCancelActionMode = { viewModel.clearSelection() },
                     actionModeActions = {
-                        var showMenu by androidx.compose.runtime.remember {
-                            androidx.compose.runtime.mutableStateOf(false)
-                        }
                         IconButton(onClick = { viewModel.selectAll() }) {
                             Icon(
                                 imageVector = Icons.Outlined.SelectAll,
                                 contentDescription = stringResource(MR.strings.action_select_all),
-                            )
-                        }
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(MR.strings.label_more),
-                            )
-                        }
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                        ) {
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(text = stringResource(TDMR.strings.action_quick_migrate)) },
-                                onClick = {
-                                    showMenu = false
-                                    viewModel.showQuickMigrateDialog()
-                                },
                             )
                         }
                     },
@@ -155,57 +130,11 @@ data class MigrateMangaScreen(
             )
         }
 
-        when (val dialog = state.dialog) {
-            is MigrateMangaViewModel.Dialog.QuickMigrateSourcePicker -> {
-                QuickMigrateSourcePickerDialog(
-                    defaultIsNovel = viewModel.isSourceNovel,
-                    getSources = { viewModel.getAvailableSources(it) },
-                    onSourceSelected = { viewModel.checkQuickMigrate(it) },
-                    onDismissRequest = { viewModel.dismissDialog() },
-                )
-            }
-            is MigrateMangaViewModel.Dialog.QuickMigrateConfirm -> {
-                QuickMigrateConfirmDialog(
-                    sourceName = dialog.sourceName,
-                    targetSourceName = dialog.targetSourceName,
-                    totalCount = dialog.totalCount,
-                    skipCount = dialog.skipCount,
-                    onConfirm = { categoryName, removeSkipped ->
-                        viewModel.executeQuickMigrate(dialog.targetSourceId, categoryName, removeSkipped)
-                    },
-                    onDismissRequest = { viewModel.dismissDialog() },
-                )
-            }
-            is MigrateMangaViewModel.Dialog.QuickMigrateProgress -> {
-                QuickMigrateProgressDialog(
-                    progress = dialog.progress,
-                    onCancel = { viewModel.cancelQuickMigrate() },
-                )
-            }
-            null -> {}
-        }
-
         LaunchedEffect(Unit) {
             viewModel.events.collectLatest { event ->
                 when (event) {
                     MigrationMangaEvent.FailedFetchingFavorites -> {
                         context.toast(MR.strings.internal_error)
-                    }
-                    MigrationMangaEvent.QuickMigrateAlreadyRunning -> {
-                        context.toast(TDMR.strings.quick_migrate_already_running)
-                    }
-                    is MigrationMangaEvent.QuickMigrateComplete -> {
-                        context.toast(
-                            if (event.removedCount > 0) {
-                                context.stringResource(
-                                    TDMR.strings.quick_migrate_complete_removed,
-                                    event.count,
-                                    event.removedCount,
-                                )
-                            } else {
-                                context.stringResource(TDMR.strings.quick_migrate_complete, event.count)
-                            },
-                        )
                     }
                 }
             }

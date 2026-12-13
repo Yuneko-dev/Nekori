@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.jsruntime
 
+import android.app.Application
 import android.content.Context
 import okhttp3.OkHttpClient
 
@@ -62,20 +63,21 @@ class JsRuntime(
     /**
      * Runs [method] in JavaScript with a JSON [payloadJson].
      *
-     * Structured handlers return JSON. Text handlers such as `plugin.parseChapter` return their
-     * string directly so large chapter bodies are not serialized and decoded again.
+     * Plugin operations return canonical structured JSON, including chapter content and its policy.
+     * Non-plugin handlers may also return scalar values supported by the generic bridge.
      *
-     * Starts the runtime if needed. Cancelling the calling coroutine removes the pending entry, so a
-     * late answer from JavaScript is dropped rather than resuming a dead continuation. A JS-side
+     * Starts the runtime if needed. Cancellation removes the waiter and signals only this invocation's
+     * managed JS capabilities. Late answers are dropped; this is not authored-code/native writer drain. A JS-side
      * throw arrives as [JsRuntimeException] carrying its message; an unregistered method name is a
      * JS-side throw, not a silent null.
      *
      * Send one command per user-visible operation. The bridge is not free, and the design assumes JS
      * does the whole job — fetch, parse, normalize — and answers once.
      */
-    suspend fun call(method: String, payloadJson: String = ""): String {
+    suspend fun call(method: String, payloadJson: String = "", sessionId: String? = null): String {
+        require(sessionId == null || sessionId.isNotBlank()) { "Invalid plugin session token" }
         start()
-        return JsCallDispatcher.call(method, payloadJson)
+        return JsCallDispatcher.call(method, payloadJson, sessionId)
     }
 
     /**
@@ -86,7 +88,11 @@ class JsRuntime(
      */
     fun pendingCallCount(): Int = JsCallDispatcher.pendingCount()
 
-    private companion object {
-        const val READY_TIMEOUT_MILLIS = 15_000L
+    companion object {
+        private const val READY_TIMEOUT_MILLIS = 15_000L
+
+        fun initializeWebViewHost(application: Application) {
+            PluginWebViewActivities.install(application)
+        }
     }
 }

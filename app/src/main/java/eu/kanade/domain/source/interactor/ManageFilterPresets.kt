@@ -22,9 +22,20 @@ class ManageFilterPresets(
         filters: FilterList,
         setAsDefault: Boolean = false,
         searchQuery: String? = null,
+    ): Result<Unit> = runCatching { serializeFilters(filters) }.fold(
+        onSuccess = { savePresetState(sourceId, name, it, setAsDefault, searchQuery) },
+        onFailure = { Result.failure(it) },
+    )
+
+    /** Canonical JS forms keep their own versioned snapshot in the same existing preference String. */
+    fun savePresetState(
+        sourceId: Long,
+        name: String,
+        filterState: String,
+        setAsDefault: Boolean = false,
+        searchQuery: String? = null,
     ): Result<Unit> {
         return runCatching {
-            val filterState = serializeFilters(filters)
             val currentPresets = preferences.filterPresets(sourceId).get()
 
             val newPreset = FilterPreset(

@@ -4,8 +4,9 @@ import android.content.Context
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.awaitInitialized
+import eu.kanade.tachiyomi.source.awaitUiReady
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -36,6 +37,7 @@ class ChapterLoader(
     private val source: Source,
     private val jsPluginManager: JsPluginManager = Injekt.get(),
     private val sourceManager: tachiyomi.domain.source.service.SourceManager = Injekt.get(),
+    private val bindPlugin: suspend (JsSource) -> JsSource = { error("Missing reader plugin workflow") },
 ) {
 
     /**
@@ -99,56 +101,35 @@ class ChapterLoader(
             manga.source,
             skipCache = true,
         )
-        return when {
-            isDownloaded -> DownloadPageLoader(
-                chapter,
-                manga,
-                source,
-                downloadManager,
-                downloadProvider,
-            )
-            source is LocalNovelSource -> LocalNovelPageLoader(chapter, source, forceFromSource)
-            // Online novel sources return a no-fetch page list whose
-            // URL their own fetchPageText consumes, so HttpPageLoader loads them (manga too).
-            source is HttpSource -> HttpPageLoader(chapter, source)
-            // Non-HttpSource novels (JS plugins, etc.). Exclude StubSource: a stub carries the
-            // persisted isNovelSource flag but no fetchPageText impl, so it must fall through to
-            // the resolution branch below (e.g. after process death before sourceManager inits).
-            source.isNovelSource && source !is StubSource -> LocalNovelPageLoader(chapter, source, forceFromSource)
-            source is StubSource -> {
-                // Wait for sourceManager to finish combining all sources (KT ext + JS plugins)
-                sourceManager.awaitInitialized()
-                val resolvedSource = sourceManager.get(source.id)
-                if (resolvedSource != null && resolvedSource !is StubSource) {
-                    logcat { "ChapterLoader: StubSource ${source.id} resolved → ${resolvedSource.name}" }
-                    return when {
-                        resolvedSource is HttpSource -> HttpPageLoader(chapter, resolvedSource)
-                        resolvedSource.isNovelSource -> LocalNovelPageLoader(chapter, resolvedSource, forceFromSource)
-                        else -> error(context.stringResource(MR.strings.loader_not_implemented_error))
-                    }
-                }
+        if (isDownloaded) {
+            val local = if (source is StubSource) sourceManager.get(source.id) ?: source else source
+            return DownloadPageLoader(chapter, manga, local, downloadManager, downloadProvider)
+        }
 
-                // Fallback: try JS plugins directly
-                val jsSource = jsPluginManager.getSource(source.id)
-                    ?: run {
-                        withTimeoutOrNull(5000L) {
-                            jsPluginManager.jsSources.first { sources ->
-                                sources.any { it.id == source.id }
-                            }
-                        }
-                        jsPluginManager.getSource(source.id)
-                    }
-                if (jsSource != null && jsSource.isNovelSource) {
-                    logcat { "ChapterLoader: StubSource ${source.id} resolved via JsPluginManager → ${jsSource.name}" }
-                    LocalNovelPageLoader(chapter, jsSource, forceFromSource)
-                } else if (jsSource is HttpSource) {
-                    logcat { "ChapterLoader: StubSource ${source.id} resolved via JsPluginManager → ${jsSource.name}" }
-                    HttpPageLoader(chapter, jsSource)
-                } else {
-                    error(context.stringResource(MR.strings.source_not_installed, source.getNameForMangaInfo()))
-                }
-            }
+        // Both direct and late-resolved JS sources need the same workflow, including forced reloads.
+        val resolved = if (source is StubSource) resolveStub(source) else source
+        val live = if (resolved is JsSource) bindPlugin(resolved) else resolved
+        return when {
+            live is HttpSource -> HttpPageLoader(chapter, live)
+            live is LocalNovelSource || live.isNovelSource -> LocalNovelPageLoader(
+                chapter,
+                live,
+                forceFromSource,
+                manga.url,
+            )
             else -> error(context.stringResource(MR.strings.loader_not_implemented_error))
         }
+    }
+
+    private suspend fun resolveStub(stub: StubSource): Source {
+        sourceManager.get(stub.id)?.takeUnless { it is StubSource }?.let { return it }
+        sourceManager.awaitUiReady()
+        sourceManager.get(stub.id)?.takeUnless { it is StubSource }?.let { return it }
+        return jsPluginManager.getSource(stub.id)
+            ?: withTimeoutOrNull(5_000L) {
+                jsPluginManager.jsSources.first { sources -> sources.any { it.id == stub.id } }
+                    .first { it.id == stub.id }
+            }
+            ?: error(context.stringResource(MR.strings.source_not_installed, stub.getNameForMangaInfo()))
     }
 }

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pref_plugin_host_permissions">Control plugin APIs using hostPermissions</string>
+    <string name="pref_plugin_host_permissions_summary">Off and unavailable for now, preserving previous plugin behavior. When available, this option will check some APIs and behaviors against hostPermissions; it will not control all network activity.</string>
     <!-- Common actions (In MR)
     ext_update: Update
     ext_uninstall: Uninstall
@@ -668,12 +670,6 @@
     <string name="db_maintenance_already_running">Database maintenance is already running</string>
     <string name="db_maintenance_started">Database maintenance started &#8212; check notifications for progress</string>
 
-    <string name="quick_migrate_remove_skipped">Remove skipped entries</string>
-    <string name="quick_migrate_remove_skipped_summary">Their downloads, translations and quotes move to the copy that stays</string>
-    <string name="quick_migrate_complete_removed">Quick migrated %1$d entries, removed %2$d</string>
-    <string name="quick_migrate_already_running">A quick migrate is already running</string>
-    <string name="quick_migrate_notification_result">Migrated %1$d/%2$d, removed %3$d</string>
-    <string name="quick_migrate_notification_failed">Quick migrate failed</string>
     <string name="migrate_notification_result">Migrated %1$d/%2$d entries</string>
     <string name="migrate_notification_failed">Migration failed</string>
 
@@ -809,6 +805,13 @@
 
     <!-- Sensitive content privacy -->
     <string name="sensitive_content">Sensitive content</string>
+    <string name="plugin_type_image">Image</string>
+    <string name="plugin_type_video">Video</string>
+    <string name="plugin_type_mixed">Mixed media</string>
+    <string name="plugin_uninstall_failed">Could not uninstall the plugin. Try again.</string>
+    <string name="plugin_filters_changed">This source changed its filters. Review them or clear the filters to continue.</string>
+    <string name="plugin_setting_save_failed">Could not save the setting. Try again.</string>
+    <string name="plugin_setting_refresh_failed">The setting was saved, but the list could not be refreshed.</string>
     <string name="sensitive_content_mixed">Mixed sources</string>
     <string name="sensitive_content_nsfw">NSFW sources</string>
     <string name="sensitive_block_reading_progress">Block saving reading progress</string>
@@ -930,7 +933,6 @@
     <string name="action_clear_category">Clear category…</string>
     <string name="action_collapse">Collapse</string>
     <string name="action_expand">Expand</string>
-    <string name="action_quick_migrate">Quick</string>
     <string name="batch_updating_entries">Updating %d entries…</string>
     <string name="download_incomplete_error">Download incomplete: %1$d of %2$d pages failed</string>
     <string name="duplicate_blank_exclude">Exclude</string>
@@ -1057,10 +1059,6 @@
     <string name="pref_translation_testing">Testing…</string>
     <string name="pref_translation_translate_tags">Translate tags</string>
     <string name="pref_translation_translate_tags_desc">Translate genre tags and merge with original tags</string>
-    <string name="quick_migrate_complete">Quick migrated %1$d entries</string>
-    <string name="quick_migrate_confirm_message">Update source to \"%1$s\" for %2$d entries?</string>
-    <string name="quick_migrate_select_source">Select target source</string>
-    <string name="quick_migrate_skip_message">%1$d entries will be skipped (already exist in target)</string>
     <string name="translation_all_downloaded_already_translated">All downloaded chapters are already translated</string>
     <string name="translation_selected_already_translated">Selected chapters are already translated</string>
 
@@ -1176,7 +1174,7 @@
     <string name="settings_tracking_sync_reading_list_ranobedb">Keep reading list status in sync with RanobeDB</string>
     <string name="settings_tracking_source_defined_group">Source-defined trackers</string>
     <string name="settings_tracking_run_source_trackers_title">Run source trackers on migration</string>
-    <string name="settings_tracking_run_source_trackers_summary">Fire source-defined tracker events when migrating or quick-migrating an entry</string>
+    <string name="settings_tracking_run_source_trackers_summary">Fire source-defined tracker events when migrating an entry</string>
     <string name="settings_tracking_login_to">Login to %1$s</string>
     <string name="settings_tracking_token_cookies_label">Token / Cookies</string>
     <string name="settings_tracking_login_failed">Login failed</string>
@@ -1322,11 +1320,6 @@
     <string name="source_pref_reverse_chapter_list_title">Reverse chapter list</string>
     <string name="source_pref_reverse_chapter_list_summary">Reverse the order of chapters fetched from this source</string>
 
-    <!-- Browse: quick migrate -->
-    <string name="quick_migrate_source_picker_description">This option is for migrating between the same URL/extension, or when moving from JS to KT extensions. Cannot be used to migrate to completely different extensions.</string>
-    <string name="quick_migrate_no_sources_available">No sources available</string>
-    <string name="quick_migrate_add_to_new_category">Add to new category</string>
-    <string name="quick_migrate_category_name_label">Category name</string>
 
     <!-- Browse: source browsing -->
     <string name="browse_source_page_load_finished">Finished loading pages up to %1$d</string>
@@ -1589,4 +1582,10 @@
     <string name="manga_no_unread_chapter">No unread chapter in this list</string>
     <string name="pref_manga_scroll_actions_in_overflow">Scroll actions in overflow menu</string>
     <string name="pref_manga_scroll_actions_in_overflow_summary">Show scroll to top, next unread and bottom in the overflow menu instead of the top bar</string>
+    <string name="plugin_filter_edit_failed">Could not use these filter values or this preset. Check your choices and try again.</string>
+    <string name="plugin_input_range_unavailable">The source hasn’t specified a usable slider range.</string>
+    <string name="plugin_input_invalid_number">Enter a number that fits this field.</string>
+    <string name="plugin_input_edit_token">Tap + or Done to confirm. Tap the selected entry to cancel.</string>
+    <string name="plugin_input_add_token">Tap + or Done to add this entry.</string>
+    <string name="show_chapter_thumbnail">Show chapter thumbnails</string>
 </resources>

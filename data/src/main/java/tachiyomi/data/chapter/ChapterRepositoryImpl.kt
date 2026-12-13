@@ -11,8 +11,10 @@ import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.source.model.SourceMetadata
 
 class ChapterRepositoryImpl(
     private val database: Database,
@@ -36,6 +38,7 @@ class ChapterRepositoryImpl(
                         chapter.dateUpload,
                         chapter.version,
                         chapter.memo,
+                        chapter.thumbnail,
                     ).awaitAsOne()
                     chapter.copy(id = lastInsertId)
                 }
@@ -57,6 +60,13 @@ class ChapterRepositoryImpl(
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         database.transaction {
             chapterUpdates.forEach { chapterUpdate ->
+                require(chapterUpdate.memo == null || chapterUpdate.sourceMetadata == null) {
+                    "Whole memo and source metadata patch cannot be written together"
+                }
+                val memo = chapterUpdate.sourceMetadata?.let { patch ->
+                    val existing = getChapterById(chapterUpdate.id) ?: return@forEach
+                    SourceMetadata.mergeChapter(existing.memo, patch)
+                } ?: chapterUpdate.memo
                 database.chaptersQueries.update(
                     mangaId = chapterUpdate.mangaId,
                     url = chapterUpdate.url,
@@ -72,7 +82,9 @@ class ChapterRepositoryImpl(
                     chapterId = chapterUpdate.id,
                     version = chapterUpdate.version,
                     isSyncing = 0,
-                    memo = chapterUpdate.memo?.let(MemoColumnAdapter::encode),
+                    memo = memo?.let(MemoColumnAdapter::encode),
+                    thumbnail = chapterUpdate.thumbnail,
+                    updateThumbnail = chapterUpdate.updateThumbnail,
                 )
             }
         }
@@ -171,6 +183,7 @@ class ChapterRepositoryImpl(
         @Suppress("UNUSED_PARAMETER")
         isSyncing: Long,
         memo: JsonObject,
+        thumbnail: ChapterThumbnail?,
     ): Chapter = Chapter(
         id = id,
         mangaId = mangaId,
@@ -187,6 +200,7 @@ class ChapterRepositoryImpl(
         lastModifiedAt = lastModifiedAt,
         version = version,
         memo = memo,
+        thumbnail = thumbnail,
     )
 
     companion object {

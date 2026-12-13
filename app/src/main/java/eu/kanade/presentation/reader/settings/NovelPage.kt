@@ -1039,14 +1039,15 @@ private fun ColorSwatch(color: Color) {
 @Composable
 internal fun ColorPickerDialog(
     title: String,
-    initialColor: Int,
+    initialColor: Int?,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
-    var red by remember { mutableIntStateOf((initialColor shr 16) and 0xFF) }
-    var green by remember { mutableIntStateOf((initialColor shr 8) and 0xFF) }
-    var blue by remember { mutableIntStateOf(initialColor and 0xFF) }
-    var hexInput by remember { mutableStateOf(String.format("%06X", initialColor and 0xFFFFFF)) }
+    val rgb = initialColor ?: 0
+    var red by remember { mutableIntStateOf((rgb shr 16) and 0xFF) }
+    var green by remember { mutableIntStateOf((rgb shr 8) and 0xFF) }
+    var blue by remember { mutableIntStateOf(rgb and 0xFF) }
+    var hexInput by remember { mutableStateOf(initialColor?.let { String.format("%06X", it and 0xFFFFFF) }.orEmpty()) }
 
     val currentColor = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
 
@@ -1152,7 +1153,7 @@ internal fun ColorPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(currentColor) }) {
+            TextButton(onClick = { onConfirm(currentColor) }, enabled = hexInput.length == 6) {
                 Text(stringResource(MR.strings.action_ok))
             }
         },

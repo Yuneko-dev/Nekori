@@ -4,6 +4,21 @@ The background images in this directory were created with generative AI for use 
 
 They are intended as decorative reading backgrounds for the novel reader UI, including light and dark themes. The assets were generated and selected specifically for this project, then may have been resized, cropped, color-adjusted, or compressed (for example, to WebP) before being included in the repository.
 
+## How Android uses these files
+
+The bundled set is `default_01.webp` through `default_14.webp`.
+[ReaderBackgroundManager](../../../java/eu/kanade/tachiyomi/data/background/ReaderBackgroundManager.kt)
+lists supported images in this directory in filename order. Each bundled image has a stable ID
+such as `asset:default_01.webp`. Keep existing names intact so saved selections still resolve.
+Add new files directly here using zero-padded names; there is no separate image manifest.
+User imports live in the user's backgrounds directory and are outside this notice.
+
+[NovelWebViewBackground](../../../java/eu/kanade/tachiyomi/ui/reader/viewer/text/webview/NovelWebViewBackground.kt)
+serves only the selected ID through `https://nekori.background` with `Cache-Control: no-store`.
+Clearing a selection sends `image: ""`. The [reader host's browser fixture](../../../../../tools/reader-runtime/README.md)
+checks background styling with synthetic images. Check new artwork separately in the Android
+picker and reader for legibility in both light and dark themes.
+
 ## AI disclosure
 
 These images were generated using OpenAI image-generation tools from prompts and creative direction provided by the project contributors.

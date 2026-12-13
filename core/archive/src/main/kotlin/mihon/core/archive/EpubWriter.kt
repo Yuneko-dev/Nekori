@@ -386,11 +386,11 @@ $navPoints
                 )
             }
             if (hasCustomCss) {
-                appendLine("""        <item id="tsundoku-style" href="$CUSTOM_CSS_PATH" media-type="text/css"/>""")
+                appendLine("""        <item id="nekori-style" href="$CUSTOM_CSS_PATH" media-type="text/css"/>""")
             }
             if (hasCustomJs) {
                 appendLine(
-                    """        <item id="tsundoku-script" href="$CUSTOM_JS_PATH" media-type="application/javascript"/>""",
+                    """        <item id="nekori-script" href="$CUSTOM_JS_PATH" media-type="application/javascript"/>""",
                 )
             }
             chapters.forEachIndexed { chIdx, chapter ->
@@ -502,7 +502,7 @@ $spineItems
             }
         }
 
-        const val CUSTOM_CSS_PATH = "styles/tsundoku-style.css"
-        const val CUSTOM_JS_PATH = "scripts/tsundoku-script.js"
+        const val CUSTOM_CSS_PATH = "styles/nekori-style.css"
+        const val CUSTOM_JS_PATH = "scripts/nekori-script.js"
     }
 }

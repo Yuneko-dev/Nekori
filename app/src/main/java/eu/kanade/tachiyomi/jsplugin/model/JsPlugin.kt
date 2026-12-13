@@ -1,58 +1,43 @@
 package eu.kanade.tachiyomi.jsplugin.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.net.URI
 
 /**
- * Represents a JS plugin from LNReader-compatible repositories.
- * Maps directly to the plugin index JSON format.
+ * Catalog identity and installed metadata for a JavaScript source.
  *
- * Also decoded straight from what `plugin.load` reports, which is the authority on the fields the
- * code owns. That answer carries no [lang], [url] or [iconUrl] because those fields belong to the
- * repository listing, hence their defaults.
+ * Runtime metadata enters through [JsRuntimeMetadata]; download URLs remain catalog-owned.
+ * Local file references are host bookkeeping and never part of the runtime metadata contract.
  */
 @Serializable
 data class JsPlugin(
     val id: String,
     val name: String,
-    val site: String,
+    val baseUrl: String,
     val lang: String = "",
     val version: String,
     val url: String = "",
-    val iconUrl: String = "",
-    val customCSS: String? = null,
-    val customJS: String? = null,
-    val customCSSFile: String? = null,
-    val customJSFile: String? = null,
-    val contentWarning: Int? = null,
-    val contentType: String? = null,
-    val isNekoriPlugin: Boolean = false,
-    val minApiVersion: Int? = null,
-    var repositoryUrl: String? = null,
+    val assets: JsPluginAssets = JsPluginAssets(),
+    @Transient val customCSSFile: String? = null,
+    @Transient val customJSFile: String? = null,
+    val contentWarning: Int = 0,
+    val defaultContentType: String = "novel",
+    val apiVersion: Int = 3,
+    @Transient var repositoryUrl: String? = null,
 ) {
     companion object {
-        /** Package name prefix for novel JS plugins - unique to tsundoku fork */
+        /** Package name prefix for novel JS plugins */
         const val PKG_PREFIX = "app.tsundoku.jsplugin."
 
-        const val CONTENT_WARNING_SAFE = 1
-
-        private const val CONTENT_TYPE_IMAGE = "image"
         private const val CONTENT_TYPE_VIDEO = "video"
         private const val CONTENT_TYPE_MIXED = "mixed"
     }
 
-    fun displayName(): String = when (contentType) {
-        CONTENT_TYPE_VIDEO -> "📺 $name"
-        CONTENT_TYPE_IMAGE -> "🖼️ $name"
-        CONTENT_TYPE_MIXED -> "🧭 $name"
-        else -> name
-    }
+    fun allowsInfiniteScroll(): Boolean =
+        defaultContentType != CONTENT_TYPE_VIDEO && defaultContentType != CONTENT_TYPE_MIXED
 
-    fun hasAdultContentWarning(): Boolean = contentWarning in (CONTENT_WARNING_SAFE + 1)..3
-
-    fun allowsInfiniteScroll(): Boolean = contentType != CONTENT_TYPE_VIDEO && contentType != CONTENT_TYPE_MIXED
-
-    fun allowsPagedReading(): Boolean = contentType.isNullOrBlank() || contentType == "novel"
+    fun allowsPagedReading(): Boolean = defaultContentType == "novel"
 
     /**
      * Unique identifier combining plugin ID and repository URL for disambiguation
@@ -132,4 +117,8 @@ data class InstalledJsPlugin(
     val repositoryUrl: String,
     val customCSS: String = "",
     val customJS: String = "",
+    /** Native verified artifact attachment, never authored metadata or restorable settings. */
+    val artifactId: String? = null,
+    /** Canonical-cache registration may complete offline without executable activation evidence. */
+    val executionVerified: Boolean = true,
 )

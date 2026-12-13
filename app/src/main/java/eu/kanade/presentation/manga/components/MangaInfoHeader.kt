@@ -112,6 +112,7 @@ import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.clickableNoIndication
 import tachiyomi.presentation.core.util.secondaryItemAlpha
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
@@ -124,7 +125,7 @@ fun MangaInfoBox(
     appBarPadding: Dp,
     manga: Manga,
     sourceName: String,
-    isStubSource: Boolean,
+    isSourceMissing: Boolean,
     categories: List<Category>,
     onCoverClick: () -> Unit,
     doSearch: (query: String, global: Boolean) -> Unit,
@@ -162,7 +163,7 @@ fun MangaInfoBox(
                     appBarPadding = appBarPadding,
                     manga = manga,
                     sourceName = sourceName,
-                    isStubSource = isStubSource,
+                    isSourceMissing = isSourceMissing,
                     categories = categories,
                     onCoverClick = onCoverClick,
                     doSearch = doSearch,
@@ -172,7 +173,7 @@ fun MangaInfoBox(
                     appBarPadding = appBarPadding,
                     manga = manga,
                     sourceName = sourceName,
-                    isStubSource = isStubSource,
+                    isSourceMissing = isSourceMissing,
                     categories = categories,
                     onCoverClick = onCoverClick,
                     doSearch = doSearch,
@@ -366,7 +367,7 @@ private fun MangaAndSourceTitlesLarge(
     appBarPadding: Dp,
     manga: Manga,
     sourceName: String,
-    isStubSource: Boolean,
+    isSourceMissing: Boolean,
     categories: List<Category>,
     onCoverClick: () -> Unit,
     doSearch: (query: String, global: Boolean) -> Unit,
@@ -393,8 +394,9 @@ private fun MangaAndSourceTitlesLarge(
             author = manga.author,
             artist = manga.artist,
             status = manga.status,
+            statusLabel = remember(manga.memo) { SourceMetadata.work(manga.memo)?.statusLabel },
             sourceName = sourceName,
-            isStubSource = isStubSource,
+            isSourceMissing = isSourceMissing,
             categories = categories,
             doSearch = doSearch,
             textAlign = TextAlign.Center,
@@ -407,7 +409,7 @@ private fun MangaAndSourceTitlesSmall(
     appBarPadding: Dp,
     manga: Manga,
     sourceName: String,
-    isStubSource: Boolean,
+    isSourceMissing: Boolean,
     categories: List<Category>,
     onCoverClick: () -> Unit,
     doSearch: (query: String, global: Boolean) -> Unit,
@@ -439,8 +441,9 @@ private fun MangaAndSourceTitlesSmall(
                 author = manga.author,
                 artist = manga.artist,
                 status = manga.status,
+                statusLabel = remember(manga.memo) { SourceMetadata.work(manga.memo)?.statusLabel },
                 sourceName = sourceName,
-                isStubSource = isStubSource,
+                isSourceMissing = isSourceMissing,
                 categories = categories,
                 doSearch = doSearch,
             )
@@ -455,8 +458,9 @@ private fun ColumnScope.MangaContentInfo(
     author: String?,
     artist: String?,
     status: Long,
+    statusLabel: String?,
     sourceName: String,
-    isStubSource: Boolean,
+    isSourceMissing: Boolean,
     categories: List<Category>,
     doSearch: (query: String, global: Boolean) -> Unit,
     onEditAlternativeTitles: (() -> Unit)? = null,
@@ -598,7 +602,7 @@ private fun ColumnScope.MangaContentInfo(
         )
         ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
             Text(
-                text = when (status) {
+                text = statusLabel ?: when (status) {
                     SManga.ONGOING.toLong() -> stringResource(MR.strings.ongoing)
                     SManga.COMPLETED.toLong() -> stringResource(MR.strings.completed)
                     SManga.LICENSED.toLong() -> stringResource(MR.strings.licensed)
@@ -610,28 +614,30 @@ private fun ColumnScope.MangaContentInfo(
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
             )
-            DotSeparatorText()
-            if (isStubSource) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(end = 4.dp)
-                        .size(16.dp),
-                    tint = MaterialTheme.colorScheme.error,
+            if (sourceName.isNotEmpty()) {
+                DotSeparatorText()
+                if (isSourceMissing) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(16.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    text = sourceName,
+                    modifier = Modifier.clickableNoIndication {
+                        doSearch(
+                            sourceName,
+                            false,
+                        )
+                    },
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
                 )
             }
-            Text(
-                text = sourceName,
-                modifier = Modifier.clickableNoIndication {
-                    doSearch(
-                        sourceName,
-                        false,
-                    )
-                },
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1,
-            )
         }
     }
 

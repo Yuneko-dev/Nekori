@@ -97,20 +97,6 @@ class QuoteManager(private val context: Context) {
     }
 
     /**
-     * Of [novelTitles], the ones that have a quotes file under [sourceName]. Lists the source
-     * directory once, where probing per title is a SAF enumeration of it per probe.
-     */
-    fun filterNovelsWithQuotes(sourceName: String, novelTitles: Collection<String>): Set<String> {
-        if (novelTitles.isEmpty()) return emptySet()
-        val existing = findSourceDir(sourceName)
-            ?.takeIf { it.isDirectory }
-            ?.listFiles()
-            ?.mapNotNullTo(mutableSetOf()) { it.name }
-            ?: return emptySet()
-        return novelTitles.filterTo(mutableSetOf()) { getNovelFileName(it) in existing }
-    }
-
-    /**
      * Save quotes for a novel
      */
     fun saveQuotes(sourceName: String, novelTitle: String, quotes: List<Quote>): Boolean =
@@ -261,39 +247,6 @@ class QuoteManager(private val context: Context) {
                 if (!it) logcat(LogPriority.ERROR) { "Failed to rename quotes $oldName -> $newName" }
             }
         }
-
-    /**
-     * Move a novel's quotes to a different source and/or title (e.g. on migration).
-     * Denies the move if a quotes file already exists at the destination.
-     */
-    fun moveNovel(oldSourceName: String, oldTitle: String, newSourceName: String, newTitle: String): Boolean {
-        if (getSourceDirName(oldSourceName) == getSourceDirName(newSourceName)) {
-            return renameNovel(oldSourceName, oldTitle, newTitle)
-        }
-        return withNovelLocks(listOf(oldSourceName to oldTitle, newSourceName to newTitle)) {
-            val oldFile = getQuotesFile(oldSourceName, oldTitle)?.takeIf { it.exists() } ?: return@withNovelLocks true
-            val newDir = getOrCreateSourceDir(newSourceName) ?: return@withNovelLocks false
-            val newName = getNovelFileName(newTitle)
-            if (newDir.findFile(newName)?.exists() == true) {
-                logcat(LogPriority.WARN) {
-                    "Quotes already exist at destination for $newSourceName/$newTitle; not moving"
-                }
-                return@withNovelLocks false
-            }
-            try {
-                val dest = newDir.createFile(newName) ?: return@withNovelLocks false
-                oldFile.openInputStream().use { input -> dest.openOutputStream().use { input.copyTo(it) } }
-                oldFile.delete()
-                true
-            } catch (e: IOException) {
-                logcat(LogPriority.ERROR) { "Failed to move quotes for $oldTitle: ${e.message}" }
-                // A partially written destination is worse than none; loadQuotes would parse a
-                // truncated file. Drop it so the source remains the single source of truth.
-                newDir.findFile(newName)?.takeIf { it.exists() }?.delete()
-                false
-            }
-        }
-    }
 
     companion object {
         private val novelLocks = ConcurrentHashMap<String, Any>()

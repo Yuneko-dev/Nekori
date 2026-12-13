@@ -77,8 +77,6 @@ class NotificationReceiver : BroadcastReceiver() {
             ACTION_CANCEL_LIBRARY_EXPORT -> cancelLibraryExport(context)
             // Cancel bulk source migration
             ACTION_CANCEL_MIGRATION -> cancelMigration(context)
-            // Cancel quick migrate
-            ACTION_CANCEL_QUICK_MIGRATE -> cancelQuickMigrate(context)
             // Open reader activity
             ACTION_OPEN_CHAPTER -> {
                 openChapter(
@@ -196,16 +194,6 @@ class NotificationReceiver : BroadcastReceiver() {
     }
 
     /**
-     * Method called when user wants to stop a quick migrate job
-     *
-     * @param context context of application
-     */
-    private fun cancelQuickMigrate(context: Context) {
-        mihon.domain.migration.QuickMigrateJob.stop(context)
-        context.cancelNotification(Notifications.ID_QUICK_MIGRATE_PROGRESS)
-    }
-
-    /**
      * Method called when user wants to mark manga chapters as read
      *
      * @param chapterUrls URLs of chapter to mark as read
@@ -272,7 +260,6 @@ class NotificationReceiver : BroadcastReceiver() {
 
         private const val ACTION_CANCEL_LIBRARY_EXPORT = "$ID.$NAME.CANCEL_LIBRARY_EXPORT"
         private const val ACTION_CANCEL_MIGRATION = "$ID.$NAME.CANCEL_MIGRATION"
-        private const val ACTION_CANCEL_QUICK_MIGRATE = "$ID.$NAME.CANCEL_QUICK_MIGRATE"
 
         private const val ACTION_MARK_AS_READ = "$ID.$NAME.MARK_AS_READ"
         private const val ACTION_OPEN_CHAPTER = "$ID.$NAME.ACTION_OPEN_CHAPTER"
@@ -575,19 +562,6 @@ class NotificationReceiver : BroadcastReceiver() {
         internal fun cancelMigrationPendingBroadcast(context: Context): PendingIntent {
             val intent = Intent(context, NotificationReceiver::class.java).apply {
                 action = ACTION_CANCEL_MIGRATION
-            }
-            return PendingIntent.getBroadcast(
-                context,
-                0,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-
-        /** Returns a [PendingIntent] that stops the quick migrate job. */
-        internal fun cancelQuickMigratePendingBroadcast(context: Context): PendingIntent {
-            val intent = Intent(context, NotificationReceiver::class.java).apply {
-                action = ACTION_CANCEL_QUICK_MIGRATE
             }
             return PendingIntent.getBroadcast(
                 context,

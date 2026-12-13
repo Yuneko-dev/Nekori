@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
+import eu.kanade.tachiyomi.data.download.isHtmlContentFileName
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
@@ -14,7 +16,18 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
 
     override suspend fun getPages(): List<ReaderPage> = reader.useEntries { entries ->
         val files = entries.filter { it.isFile }.toList()
+        val sidecarCount = files.count { it.name == ChapterPolicySidecar.FILE_NAME }
+        require(sidecarCount <= 1) { "Duplicate offline chapter policy" }
+        val policies = if (sidecarCount == 1) {
+            checkNotNull(reader.getInputStream(ChapterPolicySidecar.FILE_NAME)) { "Unreadable offline chapter policy" }
+                .use { ChapterPolicySidecar.decode(it.bufferedReader().readText()) }
+        } else {
+            null
+        }
         val htmlFiles = files.filter { it.name.isHtmlContentFileName() }
+        require(policies == null || policies.keys == htmlFiles.map { it.name }.toSet()) {
+            "Offline chapter policy does not match archive pages"
+        }
         val contentFiles = htmlFiles.ifEmpty {
             files.filter { entry ->
                 ImageUtil.isImage(entry.name) { reader.getInputStream(entry.name)!! }
@@ -31,7 +44,9 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
                 }
 
                 ReaderPage(i).apply {
-                    text = textContent
+                    if (textContent != null) {
+                        chapterContent = ChapterPolicySidecar.content(entry.name, textContent, policies)
+                    }
                     stream = { reader.getInputStream(entry.name)!! }
                     status = Page.State.Ready
                 }
@@ -51,9 +66,4 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
         super.recycle()
         reader.close()
     }
-}
-
-internal fun String.isHtmlContentFileName(): Boolean {
-    val normalized = lowercase()
-    return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
 }

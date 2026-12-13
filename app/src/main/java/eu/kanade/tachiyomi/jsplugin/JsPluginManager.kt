@@ -5,9 +5,20 @@ import com.hippo.unifile.UniFile
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginAvailableCache
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginCatalogCache
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginCatalogLocations
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginHostFiles
+import eu.kanade.tachiyomi.jsplugin.model.JsPluginMetadataCache
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginRepository
+import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeMetadata
+import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalPluginMetadataCache
+import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalRuntimeMetadata
+import eu.kanade.tachiyomi.jsplugin.model.validateCanonicalAssetPath
+import eu.kanade.tachiyomi.jsplugin.model.validateCanonicalDownloadUrl
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
+import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
@@ -16,7 +27,13 @@ import eu.kanade.tachiyomi.util.lang.Hash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,13 +45,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import logcat.LogPriority
 import okhttp3.CacheControl
@@ -44,10 +59,12 @@ import okhttp3.OkHttpClient
 import tachiyomi.core.common.storage.createFileWithExactName
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.domain.storage.service.StoragePreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 /**
  * Manages JavaScript plugins from LNReader-compatible repositories.
@@ -55,11 +72,21 @@ import java.nio.charset.StandardCharsets
  */
 class JsPluginManager(
     private val context: Context,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     internal companion object {
         private const val CUSTOM_JS_KIND = "js"
         private const val CUSTOM_CSS_KIND = "css"
         private val CUSTOM_ASSET_FILE = Regex("""^[0-9a-f]{64}\.custom[.-](js|css)$""")
+
+        // A plugin can return a promise that never settles. Only our own deadline is
+        // a registration failure; the caller's cancellation must still abort the scan.
+        private class RegistrationTimeout : IllegalStateException("Plugin registration timed out")
+
+        private suspend fun <T : Any> registrationCall(
+            timeoutMillis: Long = 10_000L,
+            block: suspend () -> T,
+        ): T = withTimeoutOrNull(timeoutMillis) { block() } ?: throw RegistrationTimeout()
 
         private val repositoryJson = Json {
             ignoreUnknownKeys = true
@@ -71,57 +98,89 @@ class JsPluginManager(
         internal fun validateRepositoryUrl(url: String): String {
             val normalized = normalizeRepositoryUrl(url)
             val parsed = normalized.toHttpUrlOrNull()
-            require(parsed != null && parsed.host.isNotBlank()) {
-                "Repository URL must be an absolute HTTP(S) URL"
+            require(
+                parsed != null && parsed.host.isNotBlank() && parsed.username.isEmpty() && parsed.password.isEmpty(),
+            ) {
+                "Repository URL must be an absolute HTTP(S) URL without credentials"
             }
             return normalized
         }
 
-        internal fun decodeRepositoryManifest(body: String, allowEmpty: Boolean): List<JsPlugin> {
-            val root = try {
-                repositoryJson.decodeFromString<JsonElement>(body)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("Repository manifest is not valid JSON", e)
-            }
-            val entries = root as? kotlinx.serialization.json.JsonArray
-                ?: throw IllegalArgumentException("Repository manifest must be a JSON array")
-            if (entries.isEmpty() && !allowEmpty) {
-                throw IllegalArgumentException("Repository manifest does not contain any plugins")
-            }
-
-            return entries.mapIndexed { index, element ->
-                val objectValue = element as? JsonObject
-                    ?: throw IllegalArgumentException("Plugin entry $index must be an object")
-                val id = objectValue.requiredRepositoryString("id", index)
-                val plugin = try {
-                    repositoryJson.decodeFromJsonElement<JsPlugin>(objectValue)
-                } catch (e: Exception) {
-                    throw IllegalArgumentException("Plugin entry $index is invalid", e)
-                }
-                require(isSafePluginId(id)) { "Plugin entry $index has an unsafe id" }
-                listOf("name", "site", "lang", "version", "url", "iconUrl").forEach {
-                    objectValue.requiredRepositoryString(it, index)
-                }
-                require(
-                    plugin.minApiVersion == null ||
-                        (
-                            (objectValue["minApiVersion"] as? JsonPrimitive)?.isString == false &&
-                                plugin.minApiVersion > 0
-                            ),
-                ) {
-                    "Plugin entry $index has invalid minApiVersion"
-                }
-                plugin
-            }
+        /** Decode only the package-normalized, versioned V3 catalog envelope. */
+        internal fun decodeCanonicalCatalog(body: String): List<JsPlugin> {
+            val envelope = Json.decodeFromString<JsPluginCatalogCache>(body)
+            require(envelope.schemaVersion == 1) { "Unsupported plugin catalog schema" }
+            return envelope.items.onEach(::validateCanonicalCatalogPlugin)
         }
 
-        private fun JsonObject.requiredRepositoryString(name: String, index: Int): String {
-            val value = get(name) as? JsonPrimitive
-            require(value?.isString == true && !value.contentOrNull.isNullOrBlank()) {
-                "Plugin entry $index is missing a nonblank $name"
-            }
-            return value.content
+        private fun validateCanonicalCatalogPlugin(plugin: JsPlugin) {
+            validateCanonicalPlugin(plugin)
+            require(plugin.lang.isNotBlank()) { "Missing catalog language" }
+            // The API can mark an unresolved site as empty until the installed bundle is inspected.
+            plugin.baseUrl.takeIf(String::isNotEmpty)?.let(::validateCanonicalDownloadUrl)
+            listOf(plugin.url, plugin.assets.iconUrl).forEach(::validateCanonicalDownloadUrl)
         }
+
+        /** Persist native repository provenance beside, never inside, the canonical catalog. */
+        internal fun encodeAvailablePluginCache(plugins: List<JsPlugin>): String {
+            val host = buildMap {
+                plugins.forEach { plugin ->
+                    validateCanonicalCatalogPlugin(plugin)
+                    plugin.repositoryUrl?.takeIf(String::isNotBlank)?.let { repository ->
+                        validateCanonicalDownloadUrl(repository)
+                        put(plugin.id, repository)
+                    }
+                }
+            }
+            return Json.encodeToString(JsPluginAvailableCache(JsPluginCatalogCache(1, plugins), host))
+        }
+
+        internal fun decodeAvailablePluginCache(body: String): List<JsPlugin> {
+            val cached = Json.decodeFromString<JsPluginAvailableCache>(body)
+            val plugins = decodeCanonicalCatalog(Json.encodeToString(cached.catalog))
+            val ids = plugins.mapTo(mutableSetOf()) { it.id }
+            require(cached.host.keys.all { it in ids }) { "Unknown cached plugin repository association" }
+            cached.host.values.forEach(::validateCanonicalDownloadUrl)
+            return plugins.map { plugin -> plugin.copy(repositoryUrl = cached.host[plugin.id]) }
+        }
+
+        internal fun validateCanonicalPlugin(plugin: JsPlugin) {
+            require(plugin.apiVersion == 3) { "Unsupported plugin API version" }
+            require(isSafePluginId(plugin.id)) { "Unsafe plugin id" }
+            validateCanonicalAssetPath(plugin.id)
+            require(plugin.name.isNotBlank() && plugin.version.isNotBlank()) { "Missing plugin identity" }
+            require(plugin.defaultContentType in setOf("novel", "image", "mixed", "video")) {
+                "Invalid plugin content type"
+            }
+            require(plugin.contentWarning in 0..3) { "Invalid plugin content warning" }
+            listOfNotNull(plugin.url, plugin.assets.iconUrl, plugin.assets.customJSUrl, plugin.assets.customCSSUrl)
+                .filter(String::isNotEmpty).forEach(::validateCanonicalDownloadUrl)
+        }
+
+        internal fun decodeCanonicalMetadataCache(body: String): JsPluginMetadataCache =
+            decodeCanonicalPluginMetadataCache(body)
+
+        internal suspend fun normalizeMetadataCache(runtime: JsRuntime, metadata: JsonElement): JsPluginMetadataCache =
+            decodeCanonicalMetadataCache(
+                runtime.call(
+                    "pluginCatalog.normalizeMetadata",
+                    buildJsonObject { put("metadata", metadata) }.toString(),
+                ),
+            )
+
+        internal suspend fun normalizeCatalog(
+            runtime: JsRuntime,
+            entries: JsonElement,
+            allowEmpty: Boolean,
+        ): List<JsPlugin> = decodeCanonicalCatalog(
+            runtime.call(
+                "pluginCatalog.normalize",
+                buildJsonObject {
+                    put("entries", entries)
+                    put("allowEmpty", allowEmpty)
+                }.toString(),
+            ),
+        )
 
         internal fun isSafePluginId(pluginId: String): Boolean =
             pluginId.isNotEmpty() &&
@@ -149,6 +208,16 @@ class JsPluginManager(
         internal fun isNewerVersion(available: String, installed: String): Boolean =
             compareVersions(available, installed) > 0
 
+        private fun matchesListedVersion(listed: String, actual: String): Boolean {
+            if (listed == actual) return true
+            // Only plain numeric labels may differ in padding. The update ordering below
+            // ignores qualifiers and maps historical text to zero, which is not identity.
+            fun numeric(label: String) = label.split('.').all { part ->
+                part.toIntOrNull() != null && part.all { it in '0'..'9' }
+            }
+            return numeric(listed) && numeric(actual) && compareVersions(listed, actual) == 0
+        }
+
         private fun compareVersions(left: String, right: String): Int {
             val leftParts = left.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
             val rightParts = right.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
@@ -172,10 +241,8 @@ class JsPluginManager(
             stored ?: return engine
             return engine.copy(
                 url = stored.url,
-                iconUrl = stored.iconUrl,
+                assets = stored.assets,
                 lang = stored.lang,
-                customCSS = stored.customCSS,
-                customJS = stored.customJS,
                 customCSSFile = stored.customCSSFile,
                 customJSFile = stored.customJSFile,
                 repositoryUrl = stored.repositoryUrl,
@@ -187,23 +254,28 @@ class JsPluginManager(
     private val sourcePreferences: SourcePreferences = Injekt.get()
     private val storageManager: StorageManager = Injekt.get()
     private val hermesRuntime: JsRuntime = Injekt.get()
+    private val runtimeMetadata = java.util.concurrent.ConcurrentHashMap<String, JsRuntimeMetadata>()
+
+    // Cached predecessor only; the core's protected state verifies it. Never exported/restored.
+    private val activationReceipts by lazy {
+        context.getSharedPreferences("js_plugin_activation_receipts", Context.MODE_PRIVATE)
+    }
 
     // Plugin repo/list/icon fetches, not a source's own content requests (JsSource routes
     // through JSLibraryProvider's fetch() instead) - not paced by novel-source throttling.
     private val client: OkHttpClient get() = networkHelper.client.rateLimitExempt()
     private val json = repositoryJson
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     // Storage directories
     private val pluginsDir: UniFile?
-        get() = storageManager.getLNReaderPluginsDirectory()
-            ?: run {
-                // SAF/base storage may be unavailable on some devices/configurations.
-                // Fall back to app-private storage so plugin install/import still works.
-                val fallbackDir = File(context.filesDir, "lnreader_plugins").apply { mkdirs() }
-                UniFile.fromFile(fallbackDir)
-            }
+        get() {
+            storageManager.getLNReaderPluginsDirectory()?.let { return it }
+            // A missing user-selected SAF tree is not an empty installation. Only the
+            // unconfigured/default file location may fall back to private storage.
+            val base = Injekt.get<StoragePreferences>().baseStorageDirectory.get()
+            if (base.startsWith("content:", ignoreCase = true)) return null
+            return UniFile.fromFile(File(context.filesDir, "lnreader_plugins").apply { mkdirs() })
+        }
 
     private val cacheDir: File = File(context.cacheDir, "lnreader_plugins_cache")
 
@@ -215,8 +287,32 @@ class JsPluginManager(
     private val _repositories = MutableStateFlow<List<JsPluginRepository>>(emptyList())
     val repositories: StateFlow<List<JsPluginRepository>> = _repositories.asStateFlow()
 
-    private val _availablePlugins = MutableStateFlow<List<JsPlugin>>(emptyList())
-    val availablePlugins: StateFlow<List<JsPlugin>> = _availablePlugins.asStateFlow()
+    // Only a successful live listing can establish that an installed plugin has been orphaned.
+    internal data class AvailableCatalog(
+        val plugins: List<JsPlugin> = emptyList(),
+        val refreshedRepositories: Set<String> = emptySet(),
+    ) {
+        fun forRepositories(repositories: List<JsPluginRepository>): AvailableCatalog {
+            val enabled = repositories.filter { it.enabled }.mapTo(hashSetOf()) { normalizeRepositoryUrl(it.url) }
+            val visible = plugins.filter { plugin ->
+                val url = plugin.repositoryUrl
+                url.isNullOrBlank() || normalizeRepositoryUrl(url) in enabled
+            }
+            return AvailableCatalog(visible, refreshedRepositories.intersect(enabled))
+        }
+
+        fun installCandidate(id: String, repositoryUrl: String, repositories: List<JsPluginRepository>): JsPlugin? {
+            val selected = normalizeRepositoryUrl(repositoryUrl)
+            if (selected.isBlank() || repositories.none { it.enabled && normalizeRepositoryUrl(it.url) == selected }) {
+                return null
+            }
+            return plugins.find { it.id == id && normalizeRepositoryUrl(it.repositoryUrl.orEmpty()) == selected }
+        }
+    }
+
+    private val catalogState = MutableStateFlow(AvailableCatalog())
+    internal val availableCatalog = catalogState.asStateFlow()
+    private val availablePlugins get() = availableCatalog.value.plugins
 
     private val _installedPlugins = MutableStateFlow<List<InstalledJsPlugin>>(emptyList())
     val installedPlugins: StateFlow<List<InstalledJsPlugin>> = _installedPlugins.asStateFlow()
@@ -224,13 +320,24 @@ class JsPluginManager(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    // True once the first installed-plugin scan has completed.
+    // True when every installed file has canonical identity; not a Hermes health signal.
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    // Deliver the list and its completeness together. On retry a partial map must never
+    // inherit the previous successful scan's permission to act on missing sources.
+    internal data class Registration(val sources: List<CatalogueSource>, val complete: Boolean)
+    private val registrationState = MutableStateFlow<Registration?>(null)
+    internal val registration = registrationState.asStateFlow()
 
     private val refreshMutex = Mutex()
     private val repositoryMutex = Mutex()
     private val pluginMutationMutex = Mutex()
+
+    private suspend fun <T> coordinateMutation(action: suspend () -> T): T =
+        scope.async(Dispatchers.IO) {
+            pluginMutationMutex.withLock { action() }
+        }.await()
 
     private val _jsSources = MutableStateFlow<List<CatalogueSource>>(emptyList())
     val jsSources: StateFlow<List<CatalogueSource>> = _jsSources.asStateFlow()
@@ -258,7 +365,7 @@ class JsPluginManager(
             }
             val cacheFile = File(cacheDir, "plugin_list_cache.json")
             cacheFile.parentFile?.mkdirs()
-            val jsonString = json.encodeToString(plugins)
+            val jsonString = encodeAvailablePluginCache(plugins)
             cacheFile.writeText(jsonString)
             logcat(LogPriority.DEBUG) { "Saved ${plugins.size} plugins to cache" }
         } catch (e: Exception) {
@@ -266,13 +373,27 @@ class JsPluginManager(
         }
     }
 
-    private fun loadCachedPluginList() {
+    private suspend fun loadCachedPluginList() {
         try {
             val cacheFile = File(cacheDir, "plugin_list_cache.json")
             if (cacheFile.exists()) {
                 val jsonString = cacheFile.readText()
-                val plugins = json.decodeFromString<List<JsPlugin>>(jsonString)
-                _availablePlugins.value = plugins
+                val cached = json.parseToJsonElement(jsonString)
+                val plugins = if (cached is JsonObject && "catalog" in cached) {
+                    // Native bookkeeping never crosses the package boundary, even if its cache is invalid.
+                    decodeAvailablePluginCache(jsonString)
+                } else {
+                    runCatching { decodeCanonicalCatalog(jsonString) }.getOrNull()
+                        ?: normalizeCatalog(hermesRuntime, cached, allowEmpty = true)
+                }
+                // A live refresh can finish while the installed scan or cache decoding is still running.
+                catalogState.update { current ->
+                    if (current.refreshedRepositories.isEmpty() && current.plugins.isEmpty()) {
+                        AvailableCatalog(plugins).forRepositories(_repositories.value)
+                    } else {
+                        current
+                    }
+                }
                 logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from cache" }
             }
         } catch (e: Exception) {
@@ -287,34 +408,44 @@ class JsPluginManager(
         _isLoading.value = true
         try {
             // Load from cache first if not forcing refresh
-            if (!forceRefresh && _availablePlugins.value.isNotEmpty()) {
-                logcat(LogPriority.DEBUG) { "Using cached plugin list (${_availablePlugins.value.size} plugins)" }
+            if (!forceRefresh && availablePlugins.isNotEmpty()) {
+                logcat(LogPriority.DEBUG) { "Using cached plugin list (${availablePlugins.size} plugins)" }
                 return@withLock
             }
 
-            val allPlugins = mutableListOf<JsPlugin>()
-
-            for (repo in _repositories.value.filter { it.enabled }) {
-                try {
-                    val plugins = fetchPluginList(repo.url, allowEmpty = true)
-                    plugins.forEach { it.repositoryUrl = repo.url }
-                    allPlugins.addAll(plugins)
-                    logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from ${repo.name}" }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logcat(LogPriority.ERROR, e) { "Failed to fetch plugins from ${repo.name}" }
-                }
+            val repositories = _repositories.value
+            // Like Mihon's store loader, repositories are independent: one slow store must not
+            // delay starting every other request. Only successful listings establish orphan status.
+            val results = coroutineScope {
+                repositories.filter { it.enabled }.map { repo ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val plugins = fetchPluginList(repo.url, allowEmpty = true, forceRefresh = forceRefresh)
+                            plugins.forEach { it.repositoryUrl = repo.url }
+                            logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from ${repo.name}" }
+                            repo to plugins
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to fetch plugins from ${repo.name}" }
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
-
-            val dedupedPlugins = deduplicatePlugins(allPlugins)
-            _availablePlugins.value = dedupedPlugins
+            val refreshed = if (forceRefresh) {
+                results.mapTo(mutableSetOf()) { normalizeRepositoryUrl(it.first.url) }
+            } else {
+                emptySet()
+            }
+            val dedupedPlugins = deduplicatePlugins(results.flatMap { it.second })
+            catalogState.update {
+                if (repositories != _repositories.value) return@withLock
+                AvailableCatalog(dedupedPlugins, refreshed)
+            }
 
             // Save to cache file
             saveCachedPluginList(dedupedPlugins)
-
-            // Cache icons to avoid re-fetching each time
-            cacheIcons(dedupedPlugins)
         } finally {
             _isLoading.value = false
         }
@@ -326,8 +457,10 @@ class JsPluginManager(
     private suspend fun fetchPluginList(
         url: String,
         allowEmpty: Boolean,
+        forceRefresh: Boolean = false,
     ): List<JsPlugin> = withContext(Dispatchers.IO) {
-        val response = client.newCall(GET(url)).execute()
+        val request = if (forceRefresh) GET(url, cache = CacheControl.FORCE_NETWORK) else GET(url)
+        val response = client.newCall(request).execute()
         response.use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Repository request failed with HTTP ${resp.code}")
@@ -336,95 +469,62 @@ class JsPluginManager(
             if (body.isBlank()) {
                 throw IllegalStateException("Repository response body is empty")
             }
-            decodeRepositoryManifest(body, allowEmpty)
+            normalizeCatalog(hermesRuntime, json.parseToJsonElement(body), allowEmpty)
         }
     }
 
     /**
      * Install a plugin by downloading and caching its code
      */
-    suspend fun installPlugin(plugin: JsPlugin, repositoryUrl: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun installPlugin(
+        pluginId: String,
+        repositoryUrl: String,
+        expected: InstalledJsPlugin?,
+        displayedVersion: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        fun selected() = availableCatalog.value.installCandidate(pluginId, repositoryUrl, _repositories.value)
+        val plugin = selected() ?: return@withContext false
+        if (displayedVersion != null && plugin.version != displayedVersion) return@withContext false
+        if (expected != null && !isNewerVersion(plugin.version, expected.installedVersion)) return@withContext false
+        // Verification may promote the same live source from the offline cache while downloading.
+        val recovering = expected?.takeUnless { it.executionVerified }
+            ?.let { getSource(it.plugin.sourceId()) as? JsSource }
+            ?.takeIf { it.runtimeKey == pluginId }
+        if (getInstalledPlugin(pluginId) !== expected) return@withContext false
         try {
-            val dir = pluginsDir ?: throw Exception("Plugin directory not available")
             require(isSafePluginId(plugin.id)) { "Unsafe plugin id: ${plugin.id}" }
-            val previousAssets = _installedPlugins.value
-                .find { it.plugin.id == plugin.id }
-                ?.customAssetFiles()
-                .orEmpty()
-
-            // Fetch every required file before replacing the installed version. A failed update
-            // therefore leaves the previous plugin and its custom assets usable.
             val code = downloadText(plugin.url)
             require(code.isNotBlank()) { "Downloaded plugin code is empty" }
-            val engineMetadata = inspectPlugin(code, plugin.id, validateId = true)
-            if (engineMetadata.version != plugin.version) {
-                // Not a failure. The listing is a catalogue entry; the code is the thing being
-                // installed, so it decides what this plugin now is.
-                logcat(LogPriority.WARN) {
-                    "Repository lists ${plugin.id} as v${plugin.version}, its code reports " +
-                        "v${engineMetadata.version}; recording the code's version"
-                }
+            val engineMetadata = inspectPlugin(code, plugin.id, validateId = true, lang = plugin.lang)
+            // Never mix a stale JS response with another release's assets, even on first install.
+            if (!matchesListedVersion(plugin.version, engineMetadata.version)) return@withContext false
+            val customJS = plugin.assets.customJSUrl?.takeIf(String::isNotBlank)?.let(::downloadText)
+            val customCSS = plugin.assets.customCSSUrl?.takeIf(String::isNotBlank)?.let(::downloadText)
+            val icon = plugin.assets.iconUrl.takeIf(String::isNotBlank)?.let(::downloadBytes)
+            val installed = coordinateMutation {
+                check(selected() == plugin) { "Plugin listing changed during download" }
+                val current = getInstalledPlugin(pluginId)
+                check(
+                    current === expected ||
+                        (
+                            recovering != null && current?.executionVerified == true &&
+                                getSource(recovering.id) === recovering
+                            ),
+                ) { "Plugin installation changed during download" }
+                activateCandidate(plugin, code, customJS, customCSS, icon, plugin.repositoryUrl, engineMetadata)
             }
-            val customJS = plugin.customJS
-                ?.takeIf(String::isNotBlank)
-                ?.let(::downloadText)
-            val customCSS = plugin.customCSS
-                ?.takeIf(String::isNotBlank)
-                ?.let(::downloadText)
-            val installedMetadata = mergePluginMetadata(
-                engine = engineMetadata,
-                stored = plugin.copy(
-                    customCSSFile = customCSS?.let { customAssetFileName(CUSTOM_CSS_KIND, it) },
-                    customJSFile = customJS?.let { customAssetFileName(CUSTOM_JS_KIND, it) },
-                    repositoryUrl = repositoryUrl,
-                ),
-            )
-
-            installedMetadata.customJSFile?.let {
-                writeCustomAsset(dir, it, customJS.orEmpty())
-            }
-            installedMetadata.customCSSFile?.let {
-                writeCustomAsset(dir, it, customCSS.orEmpty())
-            }
-            val pluginFile = dir.replaceFile("${plugin.id}.js") ?: throw Exception("Failed to create plugin file")
-            pluginFile.writeUtf8(code)
-
-            val metadataFile = dir.replaceFile("${plugin.id}.json") ?: throw Exception("Failed to create metadata file")
-            val installedPlugin = InstalledJsPlugin(
-                plugin = installedMetadata,
-                code = code,
-                customCSS = customCSS.orEmpty(),
-                customJS = customJS.orEmpty(),
-                installedVersion = installedMetadata.version,
-                repositoryUrl = repositoryUrl,
-            )
-            val metadataJson = json.encodeToString(installedPlugin.plugin)
-            logcat(LogPriority.INFO) { "Saving metadata for ${plugin.id}: ${metadataJson.take(200)}" }
-            metadataFile.writeText(metadataJson)
-
-            // Update state
-            _installedPlugins.update { current ->
-                current.filter { it.plugin.id != plugin.id } + installedPlugin
-            }
-            cleanupCustomAssets(dir, previousAssets)
-
-            // Rebuild sources
-            rebuildSources()
-
-            // Auto-enable the plugin's language so the source appears in Novel Sources tab
-            val langCode = installedMetadata.langCode()
+            val langCode = installed.plugin.langCode()
             if (langCode.isNotEmpty()) {
                 val currentLangs = sourcePreferences.enabledLanguages.get()
                 if (langCode !in currentLangs) {
                     sourcePreferences.enabledLanguages.set(currentLangs + langCode)
-                    logcat(LogPriority.INFO) { "Auto-enabled language '$langCode' for ${installedMetadata.name}" }
                 }
             }
-
-            logcat(LogPriority.INFO) { "Installed plugin: ${installedMetadata.name} v${installedMetadata.version}" }
             true
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to install plugin ${plugin.name}" }
+            logcat(LogPriority.ERROR) { "Failed to install plugin (${e.javaClass.simpleName})" }
             false
         }
     }
@@ -434,28 +534,50 @@ class JsPluginManager(
      */
     suspend fun uninstallPlugin(pluginId: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            require(isSafePluginId(pluginId)) { "Unsafe plugin id: $pluginId" }
-            val dir = pluginsDir ?: return@withContext false
-            val previousAssets = _installedPlugins.value
-                .find { it.plugin.id == pluginId }
-                ?.customAssetFiles()
-                .orEmpty()
-
-            // Delete files
-            dir.findFile("$pluginId.js")?.delete()
-            dir.findFile("$pluginId.json")?.delete()
-
-            // Update state
-            _installedPlugins.update { current ->
-                current.filter { it.plugin.id != pluginId }
+            coordinateMutation {
+                require(isSafePluginId(pluginId)) { "Unsafe plugin id" }
+                val dir = pluginsDir ?: error("Plugin directory unavailable")
+                val old = _installedPlugins.value.find { it.plugin.id == pluginId }
+                val source = _jsSources.value.filterIsInstance<JsSource>().find { it.runtimeKey == pluginId }
+                val remove = suspend {
+                    val previousCode = dir.findFile("$pluginId.js")?.readUtf8()
+                    val previousMetadata = dir.findFile("$pluginId.json")?.readText()
+                    // Core unload owns bounded finalization. Busy/error leaves bytes intact.
+                    hermesRuntime.call(
+                        "plugin.unload",
+                        buildJsonObject {
+                            put("id", pluginId)
+                            put("key", pluginId)
+                        }.toString(),
+                    )
+                    try {
+                        listOf("$pluginId.js", "$pluginId.json").forEach { name ->
+                            dir.findFile(name)?.let { check(it.delete()) { "Could not remove plugin artifact" } }
+                        }
+                    } catch (error: Exception) {
+                        val restored = runCatching {
+                            restorePluginFileChecked(dir, "$pluginId.js", previousCode)
+                            restorePluginFileChecked(dir, "$pluginId.json", previousMetadata)
+                        }.isSuccess
+                        source?.retire() // terminal core unload already ended its old sessions
+                        if (!restored) {
+                            _installedPlugins.update { list -> list.filter { it.plugin.id != pluginId } }
+                            _isInitialized.value = false
+                        }
+                        rebuildSources()
+                        throw error
+                    }
+                    source?.retire()
+                    _installedPlugins.update { current -> current.filter { it.plugin.id != pluginId } }
+                    rebuildSources()
+                    runCatching { cleanupCustomAssets(dir, old?.customAssetFiles().orEmpty()) }
+                    runCatching { File(iconsCacheDir, "$pluginId.png").takeIf(File::exists)?.delete() }
+                }
+                if (source != null) source.pauseForActivation(remove) else remove()
             }
-            cleanupCustomAssets(dir, previousAssets)
-
-            // Rebuild sources
-            rebuildSources()
-
-            logcat(LogPriority.INFO) { "Uninstalled plugin: $pluginId" }
             true
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to uninstall plugin $pluginId" }
             false
@@ -466,12 +588,12 @@ class JsPluginManager(
      * Check if a plugin has an update available
      */
     fun hasUpdate(installedPlugin: InstalledJsPlugin): Boolean {
-        val available = _availablePlugins.value.find { it.id == installedPlugin.plugin.id }
+        val available = availablePlugins.find { it.id == installedPlugin.plugin.id }
         return available != null && isNewerVersion(available.version, installedPlugin.installedVersion)
     }
 
     suspend fun findAvailableUpdates(): List<InstalledJsPlugin> {
-        isInitialized.first { it }
+        registration.first { it != null }
         refreshAvailablePlugins(forceRefresh = true)
         return _installedPlugins.value.filter(::hasUpdate)
     }
@@ -482,50 +604,44 @@ class JsPluginManager(
         customJs: String?,
         customCss: String?,
         repositoryUrl: String?,
+        iconBytes: ByteArray? = null,
     ): BackupPluginInstallResult = withContext(Dispatchers.IO) {
-        pluginMutationMutex.withLock {
+        coordinateMutation {
             require(code.isNotBlank()) { "Plugin code is empty" }
             require(isSafePluginId(plugin.id)) { "Unsafe plugin id: ${plugin.id}" }
 
             val existing = _installedPlugins.value.find { it.plugin.id == plugin.id }
             if (existing != null && compareVersions(existing.installedVersion, plugin.version) > 0) {
-                return@withLock BackupPluginInstallResult(existing.plugin, installed = false)
+                return@coordinateMutation BackupPluginInstallResult(existing.plugin, installed = false)
             }
 
-            val dir = pluginsDir ?: error("Plugin directory not available")
-            val previousAssets = existing?.customAssetFiles().orEmpty()
-            val installedMetadata = plugin.copy(
-                customJSFile = customJs?.takeIf(String::isNotBlank)?.let {
-                    customAssetFileName(CUSTOM_JS_KIND, it)
-                },
-                customCSSFile = customCss?.takeIf(String::isNotBlank)?.let {
-                    customAssetFileName(CUSTOM_CSS_KIND, it)
-                },
-                repositoryUrl = repositoryUrl,
-            )
-            val newAssets = setOfNotNull(installedMetadata.customJSFile, installedMetadata.customCSSFile)
-
-            installedMetadata.customJSFile?.let { writeCustomAsset(dir, it, customJs.orEmpty()) }
-            installedMetadata.customCSSFile?.let { writeCustomAsset(dir, it, customCss.orEmpty()) }
-            try {
-                commitBackupPluginFiles(dir, plugin.id, code, json.encodeToString(installedMetadata), existing)
-            } catch (error: Exception) {
-                cleanupCustomAssets(dir, newAssets - previousAssets)
-                throw error
+            val inspected = inspectPlugin(code, plugin.id, validateId = true, lang = plugin.lang)
+            // Archives do not carry icon bytes. Reuse only the verified identical artifact's icon;
+            // otherwise fetch the known catalog location or fail before any reset/final write.
+            val icon = if (existing?.code == code && existing.plugin.assets.iconUrl == plugin.assets.iconUrl) {
+                getCachedIconFile(plugin.id)?.readBytes()?.takeIf { cached ->
+                    val oldMetadata = runtimeMetadata[plugin.id]
+                    oldMetadata != null && existing.artifactId != null && runCatching {
+                        PluginArtifactIdentity.calculate(
+                            existing.code,
+                            artifactAssets(
+                                existing.plugin,
+                                oldMetadata,
+                                existing.customJS.takeIf { existing.plugin.customJSFile != null },
+                                existing.customCSS.takeIf { existing.plugin.customCSSFile != null },
+                                cached,
+                            ),
+                        ) == existing.artifactId && oldMetadata.assets?.icon == inspected.assets?.icon
+                    }.getOrDefault(false)
+                }
+            } else {
+                null
             }
-
-            val installed = InstalledJsPlugin(
-                plugin = installedMetadata,
-                code = code,
-                customCSS = customCss.orEmpty(),
-                customJS = customJs.orEmpty(),
-                installedVersion = plugin.version,
-                repositoryUrl = repositoryUrl.orEmpty(),
-            )
-            _installedPlugins.update { current -> current.filter { it.plugin.id != plugin.id } + installed }
-            cleanupCustomAssets(dir, previousAssets - newAssets)
-            rebuildSources()
-            BackupPluginInstallResult(installedMetadata, installed = true)
+            val candidateIcon =
+                iconBytes ?: icon ?: plugin.assets.iconUrl.takeIf(String::isNotBlank)?.let(::downloadBytes)
+            val installed =
+                activateCandidate(plugin, code, customJs, customCss, candidateIcon, repositoryUrl, inspected)
+            BackupPluginInstallResult(installed.plugin, installed = true)
         }
     }
 
@@ -534,40 +650,286 @@ class JsPluginManager(
         pluginId: String,
         code: String,
         metadata: String,
-        existing: InstalledJsPlugin?,
     ) {
         val suffix = System.nanoTime().toString(16)
         val stagedCode = dir.replaceFile(".$pluginId-$suffix.js.tmp") ?: error("Failed to stage plugin code")
-        val stagedMetadata = dir.replaceFile(".$pluginId-$suffix.json.tmp") ?: error("Failed to stage plugin metadata")
-        val previousCode = dir.findFile("$pluginId.js")?.let { file -> runCatching { file.readUtf8() }.getOrNull() }
-            ?: existing?.code
-        val previousMetadata =
-            dir.findFile("$pluginId.json")?.let { file -> runCatching { file.readText() }.getOrNull() }
-                ?: existing?.plugin?.let { json.encodeToString(it) }
+        var stagedMetadata: UniFile? = null
         try {
+            val metadataStage =
+                dir.replaceFile(".$pluginId-$suffix.json.tmp") ?: error("Failed to stage plugin metadata")
+            stagedMetadata = metadataStage
             stagedCode.writeUtf8(code)
-            stagedMetadata.writeText(metadata)
-            check(stagedCode.readUtf8() == code && stagedMetadata.readText() == metadata) {
+            metadataStage.writeText(metadata)
+            check(stagedCode.readUtf8() == code && metadataStage.readText() == metadata) {
                 "Staged plugin files failed verification"
             }
             dir.replaceFile("$pluginId.js")?.writeUtf8(code) ?: error("Failed to write plugin code")
             dir.replaceFile("$pluginId.json")?.writeText(metadata) ?: error("Failed to write plugin metadata")
-        } catch (error: Exception) {
-            restorePluginFile(dir, "$pluginId.js", previousCode)
-            restorePluginFile(dir, "$pluginId.json", previousMetadata)
-            throw error
         } finally {
             stagedCode.delete()
-            stagedMetadata.delete()
+            stagedMetadata?.delete()
         }
     }
 
-    private fun restorePluginFile(dir: UniFile, name: String, content: String?) {
-        if (content == null) {
-            dir.findFile(name)?.delete()
+    /** Called only by the host-owned serialized mutation task, never by a screen's cancelled job. */
+    private suspend fun activateCandidate(
+        catalog: JsPlugin,
+        code: String,
+        customJs: String?,
+        customCss: String?,
+        icon: ByteArray?,
+        repositoryUrl: String?,
+        inspected: JsRuntimeMetadata,
+    ): InstalledJsPlugin {
+        val artifactId = PluginArtifactIdentity.calculate(
+            code,
+            artifactAssets(catalog, inspected, customJs, customCss, icon),
+        )
+        val previous = _installedPlugins.value.find { it.plugin.id == catalog.id }
+        val liveSource = _jsSources.value.filterIsInstance<JsSource>().find { it.runtimeKey == catalog.id }
+        val apply = suspend {
+            activateCandidateFiles(catalog, code, customJs, customCss, icon, repositoryUrl, inspected, artifactId)
+        }
+        return if (liveSource != null && previous?.artifactId != artifactId) {
+            liveSource.pauseForActivation(apply)
         } else {
-            runCatching { dir.replaceFile(name)?.writeText(content) }
-                .onFailure { logcat(LogPriority.ERROR, it) { "Failed to roll back $name" } }
+            apply()
+        }
+    }
+
+    private suspend fun activateCandidateFiles(
+        catalog: JsPlugin,
+        code: String,
+        customJs: String?,
+        customCss: String?,
+        icon: ByteArray?,
+        repositoryUrl: String?,
+        inspected: JsRuntimeMetadata,
+        artifactId: String,
+    ): InstalledJsPlugin {
+        val dir = pluginsDir ?: error("Plugin directory unavailable")
+        val previous = _installedPlugins.value.find { it.plugin.id == catalog.id }
+        val expected = previous?.artifactId ?: activationReceipts.getString(catalog.id, null)
+        val installedMetadata = mergePluginMetadata(inspected.toPlugin(), catalog).copy(
+            customJSFile = customJs?.let { customAssetFileName(CUSTOM_JS_KIND, it) },
+            customCSSFile = customCss?.let { customAssetFileName(CUSTOM_CSS_KIND, it) },
+            repositoryUrl = repositoryUrl,
+        )
+        val installed = InstalledJsPlugin(
+            installedMetadata,
+            code,
+            inspected.version,
+            repositoryUrl.orEmpty(),
+            customCss.orEmpty(),
+            customJs.orEmpty(),
+            artifactId,
+        )
+        val metadata = json.encodeToString(cacheFor(installedMetadata, inspected))
+        val previousCode = dir.findFile("${catalog.id}.js")?.readUtf8()
+        val previousMetadata = dir.findFile("${catalog.id}.json")?.readText()
+        val iconFile = File(iconsCacheDir, "${catalog.id}.png")
+        val previousIcon = iconFile.takeIf(File::isFile)?.readBytes()
+        val newAssets = installed.customAssetFiles()
+        val previousAssets = previous?.customAssetFiles().orEmpty()
+        val stagedIcon = icon?.let { File(iconsCacheDir, ".${catalog.id}-${UUID.randomUUID()}.icon.tmp") }
+        var acknowledged = false
+        var dispatched = false
+        try {
+            if (icon != null) {
+                checkNotNull(stagedIcon).writeBytes(icon)
+                check(stagedIcon.readBytes().contentEquals(icon)) { "Staged icon readback failed" }
+            }
+            installedMetadata.customJSFile?.let { writeCustomAsset(dir, it, customJs.orEmpty()) }
+            installedMetadata.customCSSFile?.let { writeCustomAsset(dir, it, customCss.orEmpty()) }
+            commitBackupPluginFiles(dir, catalog.id, code, metadata)
+            if (icon == null) {
+                if (iconFile.exists()) check(iconFile.delete()) { "Could not remove prior icon" }
+            } else {
+                iconFile.writeBytes(checkNotNull(stagedIcon).readBytes())
+                check(iconFile.readBytes().contentEquals(icon)) { "Icon readback failed" }
+            }
+            check(dir.findFile("${catalog.id}.js")?.readUtf8() == code) { "Plugin readback failed" }
+            check(dir.findFile("${catalog.id}.json")?.readText() == metadata) { "Metadata readback failed" }
+            installedMetadata.customJSFile?.let { check(readCustomAsset(dir, it, CUSTOM_JS_KIND) == customJs) }
+            installedMetadata.customCSSFile?.let { check(readCustomAsset(dir, it, CUSTOM_CSS_KIND) == customCss) }
+
+            // No timeout/UI-owned cancellation here. The shared core performs bounded retirement,
+            // discards a rejected reset delta and publishes synchronously after actual native ack.
+            dispatched = true
+            val result = hermesRuntime.call(
+                "host.activationCommit",
+                buildJsonObject {
+                    put("id", catalog.id)
+                    put("key", catalog.id)
+                    put("code", code)
+                    put("artifactId", artifactId)
+                    put(
+                        "expectedArtifactId",
+                        expected?.let { kotlinx.serialization.json.JsonPrimitive(it) }
+                            ?: kotlinx.serialization.json.JsonNull,
+                    )
+                    put("transitionId", UUID.randomUUID().toString())
+                    installedMetadata.lang.takeIf(String::isNotEmpty)?.let { put("language", it) }
+                }.toString(),
+            )
+            check(result == "null") { "Invalid activation acknowledgement" }
+            acknowledged = true
+            // This is only a predecessor cache. A future normal verified load also checks the
+            // actual bytes against protected core state and can repair this cache without reset.
+            if (!activationReceipts.edit().putString(catalog.id, artifactId).commit()) {
+                logcat(LogPriority.WARN) { "Could not cache plugin activation receipt" }
+            }
+            runtimeMetadata[catalog.id] = inspected
+            _installedPlugins.update { current -> current.filter { it.plugin.id != catalog.id } + installed }
+            rebuildSources()
+            runCatching { cleanupCustomAssets(dir, previousAssets - newAssets) }.onFailure {
+                logcat(LogPriority.WARN) { "Activated plugin asset cleanup needs retry" }
+            }
+            return installed
+        } catch (error: Exception) {
+            if (!acknowledged && (!dispatched || error is JsRuntimeException)) {
+                // A core rejection is pre-ack by contract. Never run this from a cancelled UI
+                // waiter; coordinateMutation retains the actual transition owner until settlement.
+                val restored = runCatching {
+                    restorePluginFileChecked(dir, "${catalog.id}.js", previousCode)
+                    restorePluginFileChecked(dir, "${catalog.id}.json", previousMetadata)
+                    if (previousIcon == null) {
+                        if (iconFile.exists()) check(iconFile.delete())
+                    } else {
+                        iconFile.writeBytes(previousIcon)
+                        check(iconFile.readBytes().contentEquals(previousIcon))
+                    }
+                }.isSuccess
+                if (!restored) {
+                    _jsSources.value.filterIsInstance<JsSource>().filter {
+                        it.runtimeKey == catalog.id
+                    }.forEach { it.retire() }
+                    _installedPlugins.update { current -> current.filter { it.plugin.id != catalog.id } }
+                    _isInitialized.value = false
+                    rebuildSources()
+                }
+                cleanupCustomAssets(dir, newAssets - previousAssets)
+            } else if (!acknowledged) {
+                // Transport loss/cancellation after dispatch is uncertain, not a pre-ack
+                // rejection. Do not overwrite possibly accepted files or reset authority.
+                _jsSources.value.filterIsInstance<JsSource>().filter {
+                    it.runtimeKey == catalog.id
+                }.forEach { it.retire() }
+                _installedPlugins.update { current -> current.filter { it.plugin.id != catalog.id } }
+                _isInitialized.value = false
+                rebuildSources()
+            }
+            throw error
+        } finally {
+            stagedIcon?.let { runCatching { it.delete() } }
+        }
+    }
+
+    private fun requiresIcon(plugin: JsPlugin, metadata: JsRuntimeMetadata): Boolean =
+        metadata.assets?.icon != null || plugin.assets.iconUrl.isNotBlank()
+
+    private fun artifactAssets(
+        plugin: JsPlugin,
+        metadata: JsRuntimeMetadata,
+        js: String?,
+        css: String?,
+        icon: ByteArray?,
+    ): List<PluginArtifactIdentity.Asset> {
+        require(!requiresIcon(plugin, metadata) || (icon != null && icon.isNotEmpty())) {
+            "Declared icon bytes are unavailable"
+        }
+        require((metadata.assets?.customJS == null && plugin.assets.customJSUrl.isNullOrBlank()) || js != null) {
+            "Declared JavaScript asset is unavailable"
+        }
+        require((metadata.assets?.customCSS == null && plugin.assets.customCSSUrl.isNullOrBlank()) || css != null) {
+            "Declared CSS asset is unavailable"
+        }
+        return listOf(
+            PluginArtifactIdentity.Asset("icon", metadata.assets?.icon, icon),
+            PluginArtifactIdentity.Asset("customJS", metadata.assets?.customJS, js?.toByteArray(Charsets.UTF_8)),
+            PluginArtifactIdentity.Asset("customCSS", metadata.assets?.customCSS, css?.toByteArray(Charsets.UTF_8)),
+        )
+    }
+
+    /** Recover a single offline-registered source without changing global registration barriers. */
+    internal suspend fun verifyInstalledExecution(source: JsSource) =
+        coordinateMutation {
+            // An update or another waiter may have completed while this recovery was queued.
+            check(source.isActive && _jsSources.value.any { it is JsSource && it.sourceEpoch == source.sourceEpoch }) {
+                "Plugin source was replaced"
+            }
+            val installed = checkNotNull(getInstalledPlugin(source.runtimeKey))
+            if (installed.executionVerified) return@coordinateMutation
+            val dir = pluginsDir ?: error("Plugin directory unavailable")
+            val file = dir.findFile("${installed.plugin.id}.js") ?: error("Installed plugin is unavailable")
+            check(file.readUtf8() == installed.code) { "Plugin changed; refresh installed sources" }
+            val metadata = inspectPlugin(installed.code, installed.plugin.id, true, installed.plugin.lang)
+            check(metadata.toPlugin().sourceId() == installed.plugin.sourceId()) {
+                "Plugin identity changed; refresh installed sources"
+            }
+            val js = installed.plugin.customJSFile?.let { readCustomAsset(dir, it, CUSTOM_JS_KIND) }
+            val css = installed.plugin.customCSSFile?.let { readCustomAsset(dir, it, CUSTOM_CSS_KIND) }
+            check(js.orEmpty() == installed.customJS && css.orEmpty() == installed.customCSS) {
+                "Plugin assets changed"
+            }
+            val cached = readInstalledIcon(installed.plugin.id)
+            // Repair only on demand. A catalog icon cannot become accepted bytes until the
+            // full artifact has passed exactly the same checks as a normal registration.
+            val icon = cached ?: installed.plugin.assets.iconUrl.takeIf(String::isNotBlank)?.let(::downloadBytes)
+            val attached = attachVerifiedArtifact(installed.plugin, metadata, installed.code, js, css, icon, file)
+            if (cached == null && icon != null) {
+                runCatching { File(iconsCacheDir, "${installed.plugin.id}.png").writeBytes(icon) }
+                    .onFailure { logcat(LogPriority.WARN) { "Could not cache verified plugin icon" } }
+            }
+            // Publish both sides before releasing the mutation lock. Otherwise rebuilding an
+            // unrelated plugin compares this live session against a stale, unverified record.
+            val verified = installed.copy(artifactId = attached.first, executionVerified = true)
+            source.confirmExecution(attached.first)
+            _installedPlugins.update { plugins -> plugins.map { if (it === installed) verified else it } }
+        }
+
+    private suspend fun attachVerifiedArtifact(
+        plugin: JsPlugin,
+        metadata: JsRuntimeMetadata,
+        code: String,
+        js: String?,
+        css: String?,
+        icon: ByteArray?,
+        file: UniFile,
+    ): Pair<String, JsRuntimeMetadata> {
+        val fingerprint = PluginArtifactIdentity.calculate(code, artifactAssets(plugin, metadata, js, css, icon))
+        val attached = try {
+            loadPluginMetadata(plugin.id, code, plugin.id, lang = plugin.lang, artifactId = fingerprint)
+        } catch (error: JsRuntimeException) {
+            if (activationReceipts.getString(plugin.id, null) != null) throw error
+            // Initial adoption only: expected=null cannot overwrite any protected accepted
+            // identity. A changed/mismatched accepted artifact is never reset by registration.
+            check(file.readUtf8() == code) { "Plugin changed during registration" }
+            val payload = buildJsonObject {
+                put("id", plugin.id)
+                put("key", plugin.id)
+                put("code", code)
+                put("artifactId", fingerprint)
+                put("expectedArtifactId", kotlinx.serialization.json.JsonNull)
+                put("transitionId", UUID.randomUUID().toString())
+                plugin.lang.takeIf(String::isNotEmpty)?.let { put("language", it) }
+            }.toString()
+            val result = registrationCall { hermesRuntime.call("host.activationCommit", payload) }
+            check(result == "null") { "Invalid initial artifact acknowledgement" }
+            metadata
+        }
+        if (!activationReceipts.edit().putString(plugin.id, fingerprint).commit()) {
+            logcat(LogPriority.WARN) { "Could not cache verified plugin predecessor" }
+        }
+        return fingerprint to attached
+    }
+
+    private fun restorePluginFileChecked(dir: UniFile, name: String, content: String?) {
+        if (content == null) {
+            dir.findFile(name)?.let { check(it.delete()) { "Plugin rollback failed" } }
+        } else {
+            checkNotNull(dir.replaceFile(name)).writeUtf8(content)
+            check(dir.findFile(name)?.readUtf8() == content) { "Plugin rollback readback failed" }
         }
     }
 
@@ -579,19 +941,28 @@ class JsPluginManager(
      * it was.
      */
     suspend fun inspectBackupPlugin(code: String, fallbackId: String): JsPlugin {
-        return inspectPlugin(code, fallbackId, validateId = false)
+        return inspectPlugin(code, fallbackId, validateId = false).toPlugin()
     }
 
-    private suspend fun inspectPlugin(code: String, pluginId: String, validateId: Boolean): JsPlugin {
+    private suspend fun inspectPlugin(
+        code: String,
+        pluginId: String,
+        validateId: Boolean,
+        lang: String? = null,
+    ): JsRuntimeMetadata {
         val runtimeKey = "inspect:$pluginId:${System.nanoTime()}"
         return try {
-            loadPluginMetadata(pluginId, code, runtimeKey, validateId)
+            loadPluginMetadata(pluginId, code, runtimeKey, validateId, lang)
         } finally {
             val unloadPayload = buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
             }
-            runCatching { hermesRuntime.call("plugin.unload", json.encodeToString(unloadPayload)) }
+            withContext(NonCancellable) {
+                withTimeoutOrNull(2_000L) {
+                    runCatching { hermesRuntime.call("plugin.unload", json.encodeToString(unloadPayload)) }
+                }
+            }
         }
     }
 
@@ -601,24 +972,31 @@ class JsPluginManager(
         code: String,
         runtimeKey: String,
         validateId: Boolean = true,
-    ): JsPlugin {
+        lang: String? = null,
+        artifactId: String? = null,
+    ): JsRuntimeMetadata {
         val payload = buildJsonObject {
             put("id", pluginId)
             put("key", runtimeKey)
             put("code", code)
             put("validateId", validateId)
+            artifactId?.let { put("artifactId", it) }
+            lang?.takeIf(String::isNotEmpty)?.let { put("language", it) }
         }
-        return json.decodeFromString<JsPlugin>(hermesRuntime.call("plugin.load", json.encodeToString(payload)))
-            .let { it.copy(id = it.id.ifBlank { pluginId }, name = it.name.ifBlank { pluginId }) }
+        val metadata = decodeCanonicalRuntimeMetadata(
+            registrationCall { hermesRuntime.call("plugin.load", json.encodeToString(payload)) },
+        )
+        if (validateId) require(metadata.id == pluginId) { "Plugin id does not match the requested file" }
+        validateCanonicalPlugin(metadata.toPlugin())
+        if (runtimeKey == pluginId) runtimeMetadata[metadata.id] = metadata
+        return metadata
     }
 
     /**
      * Update a plugin to the latest version
      */
     suspend fun updatePlugin(installedPlugin: InstalledJsPlugin): Boolean {
-        val available = _availablePlugins.value.find { it.id == installedPlugin.plugin.id }
-            ?: return false
-        return installPlugin(available, installedPlugin.repositoryUrl)
+        return installPlugin(installedPlugin.plugin.id, installedPlugin.repositoryUrl, installedPlugin)
     }
 
     /**
@@ -709,207 +1087,277 @@ class JsPluginManager(
     }
 
     fun iconUrlForSource(sourceId: Long): String? {
-        return _installedPlugins.value.firstOrNull { it.plugin.sourceId() == sourceId }?.plugin?.iconUrl
+        return _installedPlugins.value.firstOrNull { it.plugin.sourceId() == sourceId }?.plugin?.assets?.iconUrl
     }
 
     // Private helpers
 
     private fun loadInstalledPlugins() {
         scope.launch {
-            try {
-                val dir = pluginsDir
-                if (dir == null) {
-                    logcat(LogPriority.WARN) { "Plugins directory not available - storage may not be configured" }
-                    return@launch
-                }
-
-                logcat(LogPriority.DEBUG) { "Loading installed plugins from: ${dir.uri}" }
-
-                val allFiles = dir.listFiles()?.toList() ?: emptyList()
-                val jsFiles = allFiles.filter {
-                    it.name?.endsWith(".js") == true && !isCustomAssetFileName(it.name.orEmpty())
-                }
-                val jsonFiles = allFiles.filter { it.name?.endsWith(".json") == true }
-                logcat(LogPriority.DEBUG) {
-                    "Found ${jsFiles.size} .js files and ${jsonFiles.size} .json files in plugins directory"
-                }
-                val jsonByName = jsonFiles.associateBy { it.name?.substringBeforeLast(".") }
-
-                // Booted once, up front. Asking per plugin would make a runtime that is down cost
-                // one ready-timeout each instead of one for the whole scan.
-                val runtimeAvailable = runCatching { hermesRuntime.start() }
-                    .onFailure {
-                        logcat(LogPriority.ERROR, it) {
-                            "JS runtime unavailable; falling back to cached plugin metadata"
-                        }
+            pluginMutationMutex.withLock {
+                val unavailable = linkedSetOf<String>()
+                var completed = false
+                try {
+                    val dir = pluginsDir ?: run {
+                        unavailable += "storage"
+                        return@launch
                     }
-                    .isSuccess
-
-                val plugins = jsFiles.mapNotNull { file ->
-                    try {
-                        var code = file.readUtf8()
-                        if (code.isBlank()) {
-                            logcat(LogPriority.WARN) { "Plugin file ${file.name} is empty, skipping" }
-                            return@mapNotNull null
+                    val files = dir.listFiles()?.toList() ?: run {
+                        unavailable += "storage"
+                        return@launch
+                    }
+                    val jsonByName = files.filter { it.name?.endsWith(".json") == true }
+                        .associateBy { it.name?.substringBeforeLast(".") }
+                    val runtimeAvailable = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            logcat(LogPriority.ERROR, it) { "JS runtime unavailable; canonical cache fallback only" }
                         }
-                        val nameWithoutExtension = file.name?.substringBeforeLast(".") ?: return@mapNotNull null
-                        // The sidecar only caches what the runtime last reported, and the runtime is
-                        // asked again below, so a stale SAF entry or corrupt metadata is not fatal.
-                        val stored = jsonByName[nameWithoutExtension]?.let { metadataFile ->
-                            try {
-                                metadataFile.openInputStream().bufferedReader().readText()
-                                    .takeIf { it.isNotBlank() && it.trim().startsWith("{") }
-                                    ?.let { json.decodeFromString<JsPlugin>(it) }
-                            } catch (e: Exception) {
-                                logcat(LogPriority.WARN, e) { "Failed to read metadata for $nameWithoutExtension" }
+                        .isSuccess
+                    val plugins = files.filter {
+                        it.name?.endsWith(".js") == true && !isCustomAssetFileName(it.name.orEmpty())
+                    }.mapNotNull { file ->
+                        currentCoroutineContext().ensureActive()
+                        val fileId = file.name?.substringBeforeLast(".") ?: return@mapNotNull null
+                        try {
+                            require(isSafePluginId(fileId)) { "Unsafe plugin filename" }
+                            val code = file.readUtf8()
+                            require(code.isNotBlank()) { "Plugin code is empty" }
+                            val sidecar = jsonByName[fileId] ?: dir.findFile("$fileId.json.previous")
+                            val rawCache = sidecar?.readText()
+                            // Old bytes are interpreted only by the API and retained until conversion succeeds.
+                            val canonical = rawCache?.let {
+                                runCatching { decodeCanonicalMetadataCache(it) }.getOrNull()
+                            }
+                            val cache = canonical ?: rawCache?.let { raw ->
+                                if (runtimeAvailable) {
+                                    runCatching { registrationCall { normalizeMetadataCache(raw) } }
+                                        .onFailure {
+                                            if (it is CancellationException) throw it
+                                            logcat(LogPriority.WARN) {
+                                                "Could not normalize plugin cache '$fileId' " +
+                                                    "(${it.javaClass.simpleName})"
+                                            }
+                                        }
+                                        .getOrNull()
+                                } else {
+                                    null
+                                }
+                            }
+                            require(cache == null || cache.metadata.id == fileId) {
+                                "Plugin cache id does not match file"
+                            }
+                            val stored = cache?.toPlugin()
+                            val engine = if (runtimeAvailable) {
+                                runCatching {
+                                    inspectPlugin(code, fileId, validateId = true, lang = stored?.lang)
+                                }.onFailure {
+                                    if (it is CancellationException) throw it
+                                    logcat(LogPriority.WARN, it) { "Runtime could not load '$fileId'" }
+                                }.getOrNull()
+                            } else {
                                 null
                             }
-                        }
-
-                        // Auto-heal: if the plugin code looks truncated/incomplete, try re-download once.
-                        // A common symptom is missing the final `exports.default = ...` assignment.
-                        val downloadUrl = stored?.url.orEmpty()
-                        if (!code.contains("exports.default") && downloadUrl.isNotBlank()) {
-                            logcat(LogPriority.WARN) {
-                                "Plugin '$nameWithoutExtension' code looks incomplete (len=${code.length}); re-downloading from $downloadUrl"
+                            var plugin = engine?.let { mergePluginMetadata(it.toPlugin(), stored) } ?: stored
+                            if (plugin == null) {
+                                // A filename identifies pending work, never a fabricated source/name/language.
+                                unavailable += fileId
+                                return@mapNotNull _installedPlugins.value.firstOrNull { it.plugin.id == fileId }
                             }
-                            try {
-                                val response = client.newCall(GET(downloadUrl)).execute()
-                                response.use { resp ->
-                                    if (resp.isSuccessful) {
-                                        val fresh = resp.body.string()
-                                        if (fresh.isNotBlank() && fresh.contains("exports.default")) {
-                                            dir.replaceFile("$nameWithoutExtension.js")?.writeUtf8(fresh)
-                                            code = fresh
-                                            logcat(LogPriority.INFO) {
-                                                "Re-downloaded plugin '$nameWithoutExtension' successfully (len=${fresh.length})"
-                                            }
-                                        } else {
-                                            logcat(LogPriority.WARN) {
-                                                "Re-download for '$nameWithoutExtension' returned unexpected content (len=${fresh.length})"
-                                            }
-                                        }
-                                    } else {
-                                        logcat(LogPriority.WARN) {
-                                            "Re-download failed for '$nameWithoutExtension': HTTP ${resp.code}"
-                                        }
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                logcat(LogPriority.ERROR, e) { "Re-download failed for '$nameWithoutExtension'" }
-                            }
-                        }
-
-                        // Loaded under the plugin's own id, which is the key its JsSource will use,
-                        // so this is the context the source goes on to work with rather than a
-                        // throwaway one. What the code reports about itself wins over the sidecar:
-                        // the sidecar is a copy of a repository listing, which can describe a
-                        // version that was never the one written to disk.
-                        val engine = if (runtimeAvailable) {
-                            runCatching { loadPluginMetadata(nameWithoutExtension, code, nameWithoutExtension) }
-                                .onFailure {
-                                    logcat(LogPriority.WARN, it) { "Runtime could not load '$nameWithoutExtension'" }
-                                }
-                                .getOrNull()
-                        } else {
-                            null
-                        }
-                        // Without the runtime there is still a source list to build. Degrading to the
-                        // last known metadata costs browsing accuracy; dropping the plugin would cost
-                        // the library entry and its downloads.
-                        var plugin = when {
-                            engine != null -> mergePluginMetadata(engine, stored)
-                            stored != null -> stored
-                            else -> extractPluginInfo(code, nameWithoutExtension)
-                        }
-
-                        val (customCSSFile, customCSS) = loadCustomAsset(
-                            dir = dir,
-                            fileName = plugin.customCSSFile,
-                            kind = CUSTOM_CSS_KIND,
-                            url = plugin.customCSS,
-                        )
-                        val (customJSFile, customJS) = loadCustomAsset(
-                            dir = dir,
-                            fileName = plugin.customJSFile,
-                            kind = CUSTOM_JS_KIND,
-                            url = plugin.customJS,
-                        )
-                        if (customCSSFile != plugin.customCSSFile || customJSFile != plugin.customJSFile) {
-                            plugin = plugin.copy(
-                                customCSSFile = customCSSFile,
-                                customJSFile = customJSFile,
+                            val (cssFile, css) = loadCustomAsset(
+                                dir,
+                                plugin.customCSSFile,
+                                CUSTOM_CSS_KIND,
+                                plugin.assets.customCSSUrl,
                             )
+                            val (jsFile, js) = loadCustomAsset(
+                                dir,
+                                plugin.customJSFile,
+                                CUSTOM_JS_KIND,
+                                plugin.assets.customJSUrl,
+                            )
+                            plugin = plugin.copy(customCSSFile = cssFile, customJSFile = jsFile)
+                            val effectiveMetadata = engine ?: cache?.metadata
+                                ?: error("Canonical metadata unavailable")
+                            // The icon is optional for discovery, but part of artifact identity.
+                            // Never fetch it on the startup path, hash substitute bytes or bypass verification.
+                            val icon = if (engine != null) readInstalledIcon(plugin.id) else null
+                            val attachment = if (engine != null && (icon != null || !requiresIcon(plugin, engine))) {
+                                try {
+                                    attachVerifiedArtifact(
+                                        plugin,
+                                        effectiveMetadata,
+                                        code,
+                                        js.takeIf { jsFile != null },
+                                        css.takeIf { cssFile != null },
+                                        icon,
+                                        file,
+                                    )
+                                } catch (_: RegistrationTimeout) {
+                                    logcat(LogPriority.WARN) { "Plugin '$fileId' activation timed out; verify on use" }
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                            val artifact = attachment?.first
+                            val canonicalCache = cacheFor(plugin, attachment?.second ?: effectiveMetadata)
+                            if (attachment != null && canonicalCache != canonical &&
+                                (rawCache == null || cache != null)
+                            ) {
+                                try {
+                                    persistScannedMetadata(dir, "$fileId.json", json.encodeToString(canonicalCache))
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
+                                    unavailable += fileId
+                                    logcat(LogPriority.WARN, error) { "Keeping previous metadata for '$fileId'" }
+                                }
+                            }
+                            runtimeMetadata[plugin.id] = canonicalCache.metadata
+                            InstalledJsPlugin(
+                                plugin,
+                                code,
+                                plugin.version,
+                                plugin.repositoryUrl.orEmpty(),
+                                css,
+                                js,
+                                artifact,
+                                executionVerified = attachment != null,
+                            )
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            unavailable += fileId
+                            logcat(LogPriority.ERROR, error) { "Plugin '$fileId' temporarily unavailable" }
+                            if (runtimeAvailable) {
+                                null
+                            } else {
+                                _installedPlugins.value.firstOrNull { it.plugin.id == fileId }
+                            }
                         }
-                        if (plugin != stored) {
-                            dir.replaceFile("$nameWithoutExtension.json")
-                                ?.writeText(json.encodeToString(plugin))
-                        }
-
-                        InstalledJsPlugin(
-                            plugin = plugin,
-                            code = code,
-                            customCSS = customCSS,
-                            customJS = customJS,
-                            installedVersion = plugin.version,
-                            repositoryUrl = plugin.repositoryUrl ?: "",
-                        )
-                    } catch (e: Exception) {
-                        logcat(LogPriority.ERROR, e) { "Failed to load plugin: ${file.name}" }
-                        null
+                    }
+                    currentCoroutineContext().ensureActive()
+                    _isInitialized.value = false
+                    _installedPlugins.value = plugins
+                    rebuildSources(unavailable)
+                    completed = true
+                    if (unavailable.isEmpty() && plugins.all { it.executionVerified }) cleanupCustomAssets(dir)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    unavailable += "storage"
+                    logcat(LogPriority.ERROR, error) { "Plugin registration scan failed" }
+                } finally {
+                    // Missing canonical identity is an incomplete registration scan, not an uninstall.
+                    currentCoroutineContext().ensureActive()
+                    _isInitialized.value = completed && unavailable.isEmpty()
+                    registrationState.value = Registration(_jsSources.value, _isInitialized.value)
+                    if (unavailable.isNotEmpty()) {
+                        logcat(LogPriority.WARN) { "Plugin registration pending: ${unavailable.joinToString()}" }
                     }
                 }
-
-                _installedPlugins.value = plugins
-                cleanupCustomAssets(dir)
-                rebuildSources()
-
-                logcat(LogPriority.INFO) { "Loaded ${plugins.size} installed JS plugins" }
-            } finally {
-                // Unblock startup consumers waiting for the first JS source scan.
-                _isInitialized.value = true
             }
         }
     }
 
-    private fun extractPluginInfo(code: String, fallbackId: String): JsPlugin {
-        // Try to extract plugin info from the minified JS code
-        val idRegex = """this\.id\s*=\s*["']([^"']+)["']""".toRegex()
-        val nameRegex = """this\.name\s*=\s*["']([^"']+)["']""".toRegex()
-        val versionRegex = """this\.version\s*=\s*["']([^"']+)["']""".toRegex()
+    private fun readInstalledIcon(id: String): ByteArray? = try {
+        getCachedIconFile(id)?.readBytes()?.takeIf { it.isNotEmpty() }
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        logcat(LogPriority.WARN) { "Plugin icon unavailable for '$id'" }
+        null
+    }
 
-        val id = idRegex.find(code)?.groupValues?.get(1) ?: fallbackId
-        val name = nameRegex.find(code)?.groupValues?.get(1) ?: fallbackId
-        val site = resolveJsPluginSite(metadataSite = null, code = code)
-        val version = versionRegex.find(code)?.groupValues?.get(1) ?: "1.0.0"
+    /** Verify a staged sidecar before moving the old one. Retain the backup on provider failure. */
+    private fun persistScannedMetadata(dir: UniFile, name: String, contents: String) {
+        val previousName = "$name.previous"
+        val old = dir.findFile(name)
+        val stage = checkNotNull(dir.createExactFile(".${UUID.randomUUID()}.tmp"))
+        var published = false
+        var movedOld = false
+        try {
+            stage.writeText(contents)
+            check(stage.readText() == contents) { "Plugin metadata staging failed" }
+            if (old != null) {
+                check(dir.findFile(previousName) == null && old.renameTo(previousName))
+                movedOld = true
+            }
+            check(stage.renameTo(name)) { "Could not publish plugin metadata" }
+            published = true
+            check(dir.findFile(name)?.readText() == contents) { "Plugin metadata readback failed" }
+            dir.findFile(previousName)?.delete()
+        } finally {
+            if (!published) {
+                if (movedOld && dir.findFile(name) == null) dir.findFile(previousName)?.renameTo(name)
+                stage.delete()
+            }
+        }
+    }
 
-        return JsPlugin(
-            id = id,
-            name = name,
-            site = site,
-            lang = "English",
-            version = version,
-            url = "",
-            iconUrl = "",
+    private fun JsPluginMetadataCache.toPlugin(): JsPlugin = metadata.toPlugin().copy(
+        url = catalog?.url.orEmpty(),
+        assets = catalog?.assets ?: eu.kanade.tachiyomi.jsplugin.model.JsPluginAssets(),
+        customCSSFile = host.customCSSFile,
+        customJSFile = host.customJSFile,
+        repositoryUrl = host.repositoryUrl,
+    )
+
+    private fun cacheFor(plugin: JsPlugin, current: JsRuntimeMetadata? = null): JsPluginMetadataCache {
+        val metadata = current ?: runtimeMetadata[plugin.id]?.takeIf {
+            it.version == plugin.version && it.name == plugin.name && it.baseUrl == plugin.baseUrl
+        } ?: error("Canonical plugin metadata is unavailable")
+        return JsPluginMetadataCache(
+            schemaVersion = 1,
+            metadata = metadata.copy(lang = plugin.lang),
+            catalog = JsPluginCatalogLocations(plugin.url, plugin.assets),
+            host = JsPluginHostFiles(plugin.customJSFile, plugin.customCSSFile, plugin.repositoryUrl),
         )
     }
 
-    private fun rebuildSources() {
+    private suspend fun normalizeMetadataCache(raw: String): JsPluginMetadataCache =
+        normalizeMetadataCache(hermesRuntime, json.parseToJsonElement(raw))
+
+    /** Backup catalog bytes use the same portable normalizer as installed sidecars. */
+    suspend fun normalizeBackupPlugins(raw: String): List<JsPlugin> {
+        val entries = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonArray
+            ?: throw IllegalArgumentException("Plugin backup must be an array")
+        return entries.map { normalizeMetadataCache(it.toString()).toPlugin() }
+    }
+
+    private fun rebuildSources(unavailable: MutableSet<String>? = null) {
         val oldSources = _jsSources.value.filterIsInstance<JsSource>()
         val oldById = oldSources.associateBy { it.id }
         // Rebuilds fire on every storage change; recreating untouched sources kills their in-flight calls.
-        val sources = _installedPlugins.value.map { installedPlugin ->
-            val existing = oldById[installedPlugin.plugin.sourceId()]
-            if (existing != null && existing.isSamePlugin(installedPlugin)) {
-                existing
-            } else {
-                JsSource(installedPlugin)
+        val sources = _installedPlugins.value.mapNotNull { installedPlugin ->
+            try {
+                val existing = oldById[installedPlugin.plugin.sourceId()]
+                if (existing != null && existing.isActive && existing.isSamePlugin(installedPlugin)) {
+                    existing
+                } else {
+                    JsSource(installedPlugin)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException || unavailable == null) throw error
+                unavailable += installedPlugin.plugin.id
+                logcat(LogPriority.ERROR, error) { "Could not register source '${installedPlugin.plugin.id}'" }
+                null
             }
         }
         logcat(LogPriority.INFO) {
             "JsPluginManager: rebuildSources() - emitting ${sources.size} sources to jsSources StateFlow"
         }
+        oldSources.filter { old -> sources.none { it === old } }.forEach { it.retire() }
         _jsSources.value = sources
+        // Installs and removals outside a scan retain the last completeness verdict.
+        if (unavailable == null && registrationState.value != null) {
+            registrationState.value = Registration(sources, _isInitialized.value)
+        }
+        sources.forEach { source ->
+            scope.launch {
+                runCatching { source.applyPendingPluginSettings() }.onFailure {
+                    logcat(LogPriority.WARN) { "Pending plugin settings remain available for explicit retry" }
+                }
+            }
+        }
         logcat(LogPriority.INFO) {
             "JsPluginManager: rebuildSources() - _jsSources.value updated, new count: ${_jsSources.value.size}"
         }
@@ -921,8 +1369,14 @@ class JsPluginManager(
         val removed = oldSources.filterNot { it.runtimeKey in liveKeys }
         if (removed.isNotEmpty()) {
             scope.launch {
-                removed.forEach { source ->
-                    runCatching { source.releaseRuntime() }
+                pluginMutationMutex.withLock {
+                    removed.forEach { source ->
+                        // Recheck inside the coordinator: a new install may have reclaimed the
+                        // stable key since this cleanup was enqueued. Never unload its replacement.
+                        if (_jsSources.value.filterIsInstance<JsSource>().none { it.runtimeKey == source.runtimeKey }) {
+                            withTimeoutOrNull(2_000L) { runCatching { source.releaseRuntime() } }
+                        }
+                    }
                 }
             }
         }
@@ -947,6 +1401,7 @@ class JsPluginManager(
     }
 
     private fun saveRepositories() {
+        catalogState.update { it.copy(refreshedRepositories = emptySet()).forRepositories(_repositories.value) }
         try {
             val jsonContent = json.encodeToString(_repositories.value)
             sourcePreferences.jsRepositoriesBackup.set(jsonContent)
@@ -960,19 +1415,19 @@ class JsPluginManager(
      * Group plugins by language
      */
     fun getPluginsByLanguage(): Map<String, List<JsPlugin>> {
-        return _availablePlugins.value.groupBy { it.lang }
+        return availablePlugins.groupBy { it.lang }
     }
 
     /**
      * Filter plugins by search query
      */
     fun searchPlugins(query: String): List<JsPlugin> {
-        if (query.isBlank()) return _availablePlugins.value
+        if (query.isBlank()) return availablePlugins
 
         val lowerQuery = query.lowercase()
-        return _availablePlugins.value.filter { plugin ->
+        return availablePlugins.filter { plugin ->
             plugin.name.lowercase().contains(lowerQuery) ||
-                plugin.site.lowercase().contains(lowerQuery) ||
+                plugin.baseUrl.lowercase().contains(lowerQuery) ||
                 plugin.id.lowercase().contains(lowerQuery)
         }
     }
@@ -1007,33 +1462,9 @@ class JsPluginManager(
      * This avoids re-fetching icons on every screen visit.
      */
     fun getIconUrl(plugin: JsPlugin): String {
-        val cached = getCachedIconFile(plugin.id)
-        return cached?.let { "file://${it.absolutePath}" } ?: plugin.iconUrl
-    }
-
-    /**
-     * Download and cache icons for a list of plugins in the background.
-     */
-    private suspend fun cacheIcons(plugins: List<JsPlugin>) = withContext(Dispatchers.IO) {
-        for (plugin in plugins) {
-            if (plugin.iconUrl.isBlank() || !isSafePluginId(plugin.id)) continue
-            val iconFile = File(iconsCacheDir, "${plugin.id}.png")
-            if (iconFile.exists() && iconFile.length() > 0) continue
-            try {
-                val response = client.newCall(GET(plugin.iconUrl)).execute()
-                response.use { resp ->
-                    if (resp.isSuccessful) {
-                        resp.body.byteStream().use { input ->
-                            iconFile.outputStream().use { output ->
-                                input.copyTo(output)
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "Failed to cache icon for ${plugin.name}: ${e.message}" }
-            }
-        }
+        val cached = getCachedIconFile(plugin.id) ?: return plugin.assets.iconUrl
+        // Installs overwrite the same file. Invalidate the row and Coil key without a stat during composition.
+        return "file://${cached.toURI().rawPath}?modified=${cached.lastModified()}"
     }
 
     private fun downloadText(url: String): String {
@@ -1046,6 +1477,12 @@ class JsPluginManager(
             response.body.string()
         }
     }
+
+    private fun downloadBytes(url: String): ByteArray = client.newCall(GET(url, cache = CacheControl.FORCE_NETWORK))
+        .execute().use { response ->
+            check(response.isSuccessful) { "Plugin asset download failed" }
+            response.body.bytes().also { check(it.isNotEmpty()) { "Plugin asset is empty" } }
+        }
 
     private fun writeCustomAsset(dir: UniFile, fileName: String, content: String) {
         val kind = fileName.substringAfterLast("custom").removePrefix(".").removePrefix("-")
@@ -1106,7 +1543,7 @@ class JsPluginManager(
     }
 
     private fun cleanupCustomAssets(dir: UniFile, candidates: Set<String>? = null) {
-        if (candidates?.isEmpty() == true) return
+        if (candidates != null && (candidates.isEmpty() || !isInitialized.value)) return
         val referenced = _installedPlugins.value.flatMapTo(mutableSetOf()) { it.customAssetFiles() }
         dir.listFiles()
             ?.asSequence()

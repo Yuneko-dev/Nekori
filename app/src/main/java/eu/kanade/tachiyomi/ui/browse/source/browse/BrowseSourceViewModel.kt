@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
+import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
 import androidx.paging.map
@@ -26,15 +27,20 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.translation.PendingTitleTranslations
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
+import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.FilterSuggestion
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,9 +56,23 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import logcat.logcat
 import mihon.core.viewmodel.StateViewModel
+import mihon.data.source.PluginSourcePagingSource
+import mihon.domain.source.CanonicalPluginPresets
+import mihon.presentation.source.PluginSuggestions
+import mihon.source.model.CanonicalPluginInputs
+import mihon.source.model.PluginBrowseState
+import mihon.source.model.PluginHomepageAction
+import mihon.source.model.PluginInputKind
+import mihon.source.model.PluginInputSchemaKind
+import mihon.source.model.PluginInputValue
+import mihon.source.model.PluginInputValues
+import mihon.source.model.PluginPendingText
+import mihon.source.model.SubmittedPluginListing
+import mihon.source.model.inputFields
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
@@ -101,17 +121,21 @@ class BrowseSourceViewModel(
     private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
     private val translationEngineManager: TranslationEngineManager = Injekt.get(),
     private val translationPreferences: TranslationPreferences = Injekt.get(),
+    private val inheritedSessionId: String? = null,
+    private val workflowSessions: PluginWorkflowSessions? = null,
 ) : StateViewModel<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery))) {
 
     companion object {
         val SOURCE_ID_KEY = CreationExtras.Key<Long>()
         val LISTING_QUERY_KEY = CreationExtras.Key<String?>()
+        val SESSION_ID_KEY = CreationExtras.Key<String?>()
 
         val Factory = viewModelFactory {
             initializer {
                 BrowseSourceViewModel(
                     sourceId = get(SOURCE_ID_KEY)!!,
                     listingQuery = get(LISTING_QUERY_KEY),
+                    inheritedSessionId = get(SESSION_ID_KEY),
                 )
             }
         }
@@ -122,6 +146,14 @@ class BrowseSourceViewModel(
     val titleMaxLines by libraryPreferences.titleMaxLines.asState(viewModelScope)
 
     val source = sourceManager.getOrStub(sourceId)
+
+    private var pluginLease: PluginWorkflowSessions.Lease? = null
+    val sessionId: String? get() = pluginLease?.sessionId
+    val foregroundSource get() = pluginLease?.source ?: source
+    internal var pluginSuggestions: PluginSuggestions? = null
+        private set
+    private var pluginLoadJob: Job? = null
+    private var failedFilterStamp: Long? = null
 
     // Current page number from paging source
     val currentPage: StateFlow<Int> = tachiyomi.data.source.BaseSourcePagingSource.currentPage
@@ -192,6 +224,236 @@ class BrowseSourceViewModel(
         .changes()
         .stateIn(viewModelScope, SharingStarted.Lazily, sourcePreferences.autoApplyFilterPresets.get())
 
+    /** Explicit reload after returning from settings; old requests/suggestions cannot acquire the new context. */
+    fun reloadPluginInputs(retryFilters: Boolean = false) {
+        val plugin = source as? JsSource ?: return
+        pluginLoadJob?.cancel()
+        pluginSuggestions?.clear()
+        val retry = state.value.takeIf { retryFilters && it.pluginFilterError }?.pluginBrowse
+        mutableState.update {
+            // An editor belongs to one schema; a late Apply must not submit its old options.
+            it.copy(
+                dialog = it.dialog.takeUnless { dialog -> dialog == Dialog.Filter || dialog == Dialog.FilterPresets },
+                pluginBrowse = it.pluginBrowse?.dismiss(),
+                pluginUncommittedText = emptyMap(),
+                pluginFormError = false,
+                filtersInitialized = false,
+                pluginLoading = retry == null || retry.request?.filters != null || retry.filtersNeedReview,
+                pluginLoadError = false,
+                pluginFilterError = false,
+            )
+        }
+        pluginLoadJob = viewModelScope.launch {
+            try {
+                if (pluginLease == null) {
+                    pluginLease =
+                        (workflowSessions ?: Injekt.get<PluginWorkflowSessions>()).acquire(plugin, inheritedSessionId)
+                }
+                if (pluginSuggestions == null) {
+                    pluginSuggestions = PluginSuggestions(
+                        viewModelScope,
+                        plugin,
+                        sessionId,
+                        PluginInputSchemaKind.FILTER,
+                        contextStamp = { plugin.contextStamp(sessionId) },
+                        read = { key, query, values ->
+                            plugin.readSuggestions(PluginInputSchemaKind.FILTER, key, query, values, sessionId)
+                        },
+                    )
+                }
+                val stamp = plugin.contextStamp(sessionId)
+                // A filter-only retry must not restart an unfiltered pager or reuse a stale homepage.
+                val homepage = if (retry != null && stamp == failedFilterStamp) {
+                    retry.homepage
+                } else {
+                    if (retry != null) mutableState.update { it.copy(pluginLoading = true) }
+                    withIOContext { plugin.readHomepage(sessionId) }
+                }
+                val preset = _filterPresets.value.firstOrNull { it.isDefault }
+                    ?.takeIf { manageFilterPresets.getAutoApplyEnabled() }
+
+                suspend fun publish(schema: CanonicalPluginInputs?, pending: Boolean = false) {
+                    currentCoroutineContext().ensureActive()
+                    check(stamp == plugin.contextStamp(sessionId)) { "Source context changed during input loading" }
+                    synchronized(filterInitializationLock) {
+                        val current = state.value
+                        val previous = current.pluginBrowse
+                        // A failed refresh never silently widens a previously filtered search.
+                        val inputs = schema ?: previous?.inputs ?: CanonicalPluginInputs(
+                            persistentListOf(),
+                            persistentMapOf(),
+                        )
+                        var loaded = if (previous == null) {
+                            val preferred = when (current.listing) {
+                                Listing.Latest -> PluginHomepageAction.Latest
+                                else -> null // Ordinary row open is neutral, never an invented Popular action.
+                            }
+                            PluginBrowseState.initial(
+                                homepage,
+                                inputs,
+                                (current.listing as? Listing.Search)?.query,
+                                preferred,
+                            )
+                        } else {
+                            fun retain(values: PluginInputValues) = CanonicalPluginPresets.restore(
+                                inputs,
+                                CanonicalPluginPresets.encode(previous.inputs, values),
+                            )
+                            val action = homepage.initialAction(previous.rememberedAction)
+                            val old = previous.request
+                            val applied = old?.filters?.takeUnless { previous.filtersNeedReview }?.let(::retain)
+                            val review = previous.filtersNeedReview || (
+                                applied != null &&
+                                    (applied.incompatibleKeys.isNotEmpty() || inputs.missingChoice(applied.values))
+                                )
+                            // The previous explicit request may no longer fit the new form. Never run a subset.
+                            val request = when {
+                                review -> old
+                                old is SubmittedPluginListing.Search -> old.copy(filters = applied?.values)
+                                else -> action?.let { SubmittedPluginListing.Homepage(it, applied?.values) }
+                            }
+                            previous.copy(
+                                homepage = homepage,
+                                inputs = inputs,
+                                request = request,
+                                rememberedAction = action,
+                                filtersNeedReview = review,
+                                draftValues = request?.filters?.takeUnless { review } ?: inputs.values,
+                                pending = null,
+                            )
+                        }
+                        if (previous == null && preset != null) {
+                            loaded = if (schema == null) {
+                                loaded.copy(filtersNeedReview = true)
+                            } else {
+                                applyPluginPreset(loaded, preset, asDefault = true)
+                            }
+                        }
+                        var result = current.copy(pluginBrowse = loaded)
+                        if (!current.filtersInitialized) {
+                            result = filterInitializationUpdates.fold(result) { value, transition -> transition(value) }
+                            filterInitializationUpdates.clear()
+                        }
+                        val filterError = !pending && schema == null
+                        failedFilterStamp = stamp.takeIf { filterError }
+                        mutableState.value = result.copy(
+                            filtersInitialized = !pending,
+                            pluginLoading = false,
+                            pluginLoadError = false,
+                            pluginFilterError = filterError,
+                        )
+                    }
+                }
+                // A slow dynamic schema is optional for unfiltered requests. A default preset,
+                // however, needs real inputs before the first page to avoid a duplicate search.
+                if (state.value.pluginBrowse == null && preset == null) publish(null, pending = true)
+                val schema = try {
+                    withIOContext { plugin.readInputs(PluginInputSchemaKind.FILTER, sessionId) }
+                } catch (_: Exception) {
+                    // Plugin replacement may cancel only the RPC, not the screen waiting for it.
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+                publish(schema)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                withUIContext { mutableState.update { it.copy(pluginLoading = false, pluginLoadError = true) } }
+            }
+        }
+    }
+
+    private fun updatePluginState(transition: (PluginBrowseState) -> PluginBrowseState) = updateFilterState { current ->
+        current.pluginBrowse?.let { plugin ->
+            try {
+                current.copy(pluginBrowse = transition(plugin), pluginFormError = false)
+            } catch (_: Exception) {
+                current.copy(pluginFormError = true)
+            }
+        } ?: current
+    }
+
+    // A live form cannot display or deselect options that disappeared since the last submission.
+    private fun CanonicalPluginInputs.missingChoice(selected: PluginInputValues): Boolean =
+        definitions.inputFields().any { field ->
+            val choices = field.options?.mapTo(hashSetOf()) { it.value } ?: return@any false
+            when (val value = selected[field.key]) {
+                is PluginInputValue.StringValue -> value.value !in choices
+                is PluginInputValue.StringList -> !choices.containsAll(value.value)
+                is PluginInputValue.Exclusions ->
+                    !choices.containsAll(value.include) || !choices.containsAll(value.exclude)
+                else -> false
+            }
+        }
+
+    private fun pluginPresetValues(plugin: PluginBrowseState, saved: String?): PluginInputValues =
+        if (saved == null) {
+            plugin.inputs.values
+        } else {
+            CanonicalPluginPresets.restore(plugin.inputs, saved).let {
+                require(it.incompatibleKeys.isEmpty() && !plugin.inputs.missingChoice(it.values)) {
+                    "Preset no longer matches the source input schema"
+                }
+                it.values
+            }
+        }
+
+    private fun applyPluginPreset(
+        plugin: PluginBrowseState,
+        preset: FilterPreset,
+        asDefault: Boolean,
+    ): PluginBrowseState = try {
+        val values = pluginPresetValues(plugin, preset.filterState)
+        if (asDefault) {
+            // Default presets supply filters only, never the saved search query.
+            plugin.copy(draftValues = values).apply().copy(presetId = preset.id)
+        } else {
+            plugin.stage(preset.id, preset.searchQuery, values).apply()
+        }
+    } catch (_: Exception) {
+        plugin.copy(filtersNeedReview = true)
+    }
+
+    private fun resetPluginPager() {
+        _initialPage.value = 1L
+        _targetEndPage.value = null
+        refreshGeneration.update { it + 1 }
+        pluginSuggestions?.clear()
+    }
+
+    internal fun selectPluginHomepage(action: PluginHomepageAction) {
+        resetPluginPager()
+        updatePluginState { it.select(action) }
+    }
+
+    internal fun updatePluginDraft(key: String, value: PluginInputValue) {
+        pluginSuggestions?.cancelPending()
+        updatePluginState { it.copy(draftValues = it.draftValues.put(key, value)) }
+    }
+
+    /** Only editor text, never sent to a source or stored in a preset. Includes off-screen fields. */
+    internal fun setPluginUncommittedText(key: String, text: PluginPendingText?) {
+        mutableState.update { state ->
+            state.copy(
+                pluginUncommittedText = if (text == null) {
+                    state.pluginUncommittedText - key
+                } else {
+                    state.pluginUncommittedText + (key to text)
+                },
+            )
+        }
+    }
+
+    internal fun queryPluginSuggestions(key: String, query: String) {
+        val plugin = state.value.pluginBrowse ?: return
+        pluginSuggestions?.query(plugin.inputs, plugin.draftValues, key, query)
+    }
+
+    override fun onCleared() {
+        pluginSuggestions?.clear()
+        pluginLease?.close()
+        super.onCleared()
+    }
+
     init {
         // Load filter presets from storage
         refreshFilterPresets()
@@ -211,14 +473,12 @@ class BrowseSourceViewModel(
             }
         }
 
-        if (source is CatalogueSource) {
+        if (source is JsSource) {
+            reloadPluginInputs()
+        } else if (source is CatalogueSource) {
             val initialState = state.value
             viewModelScope.launchIO {
-                val initialFilters = if (source is JsSource) {
-                    source.getFilterListAsync()
-                } else {
-                    source.getFilterList()
-                }
+                val initialFilters = source.getFilterList()
 
                 withUIContext {
                     synchronized(filterInitializationLock) {
@@ -280,14 +540,35 @@ class BrowseSourceViewModel(
      */
     private val hideInLibraryItems = sourcePreferences.hideInLibraryItems.get()
 
+    private data class PagerInputs(
+        val query: String?,
+        val filters: FilterList,
+        val hash: Int,
+        val pluginRequest: SubmittedPluginListing?,
+        val pluginReady: Boolean,
+    )
+
     val mangaPagerFlowFlow = kotlinx.coroutines.flow.combine(
-        state.map { Triple(it.listing.query, it.filters, it.filters.hashCode()) }
-            .distinctUntilChanged { old, new -> old.first == new.first && old.third == new.third },
+        state.map {
+            PagerInputs(
+                it.listing.query,
+                it.filters,
+                it.filters.hashCode(),
+                it.pluginBrowse?.request,
+                it.pluginBrowse != null && !it.pluginLoading && !it.pluginLoadError && !it.blockedByPluginFilters,
+            )
+        }.distinctUntilChanged { old, new ->
+            if (source is JsSource) {
+                old.pluginRequest == new.pluginRequest && old.pluginReady == new.pluginReady
+            } else {
+                old.query == new.query && old.hash == new.hash
+            }
+        },
         _initialPage,
         refreshGeneration,
-    ) { (query, filters, _), startPage, _ ->
-        logcat(LogPriority.DEBUG) {
-            "Creating new Pager for query='$query', filters=${filters.hashCode()}, startPage=$startPage"
+    ) { inputs, startPage, _ ->
+        if (source is JsSource && (!inputs.pluginReady || inputs.pluginRequest == null)) {
+            return@combine emptyFlow<PagingData<StateFlow<Manga>>>()
         }
         // Set both generation and displayed current page to this pager's start page.
         tachiyomi.data.source.BaseSourcePagingSource.setInitialPage(startPage.toInt())
@@ -296,7 +577,11 @@ class BrowseSourceViewModel(
             PagingConfig(pageSize = 25),
             initialKey = startPage,
         ) {
-            prepareLocalNovelPagingSource(getRemoteManga(sourceId, query ?: "", filters), localPager)
+            if (source is JsSource) {
+                PluginSourcePagingSource(source, requireNotNull(inputs.pluginRequest), sessionId)
+            } else {
+                prepareLocalNovelPagingSource(getRemoteManga(sourceId, inputs.query ?: "", inputs.filters), localPager)
+            }
         }.flow.map { pagingData ->
             pagingData.map { manga ->
                 observeManga(manga)
@@ -392,12 +677,27 @@ class BrowseSourceViewModel(
         val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
             .takeIf { manageFilterPresets.getAutoApplyEnabled() }
 
+        if (source is JsSource) {
+            updatePluginState { plugin -> plugin.reset(pluginPresetValues(plugin, presetState)) }
+            if (!state.value.pluginFormError) mutableState.update { it.copy(pluginUncommittedText = emptyMap()) }
+            return
+        }
+
         // Reset pendingFilters to the potentially preset-applied filters. A query introduced by
         // an applied preset is staged for the same Apply/Cancel decision as the filter reset.
         updateFilterState { BrowseSourcePresetState.reset(it, filtersWithState(presetState)) }
     }
 
     fun setListing(listing: Listing) {
+        if (source is JsSource) {
+            when (listing) {
+                Listing.Homepage -> reloadPluginInputs()
+                Listing.Popular -> selectPluginHomepage(PluginHomepageAction.Popular)
+                Listing.Latest -> selectPluginHomepage(PluginHomepageAction.Latest)
+                is Listing.Search -> search(listing.query)
+            }
+            return
+        }
         invalidateLocalBrowseSelection()
         // Reset initial page to 1 when listing changes (e.g., switching between Popular, Latest, Search)
         _initialPage.value = 1L
@@ -407,6 +707,7 @@ class BrowseSourceViewModel(
     }
 
     fun setFilters(filters: FilterList) {
+        if (source is JsSource) return
         if (source !is CatalogueSource) return
         logcat(LogPriority.DEBUG) {
             "setFilters called (updating pendingFilters), filters hashCode: ${filters.hashCode()}"
@@ -427,7 +728,7 @@ class BrowseSourceViewModel(
 
     /** Autocomplete entries for a JS plugin filter; plain sources have none. */
     suspend fun fetchFilterSuggestions(filterKey: String, query: String): List<FilterSuggestion> =
-        (source as? JsSource)?.getFilterSuggestions(filterKey, query).orEmpty()
+        (source as? JsSource)?.getFilterSuggestions(filterKey, query, state.value.pendingFilters).orEmpty()
 
     /**
      * Open the filter dialog and copy current applied filters to pendingFilters for editing.
@@ -435,6 +736,13 @@ class BrowseSourceViewModel(
      */
     fun openFilterDialog() {
         if (source !is CatalogueSource) return
+
+        if (source is JsSource) {
+            if (!state.value.pluginInputsReady) return
+            updatePluginState(PluginBrowseState::openFilters)
+            mutableState.update { it.copy(dialog = Dialog.Filter, pluginUncommittedText = emptyMap()) }
+            return
+        }
 
         updateFilterState {
             val freshFilters = filtersWithState(ManageFilterPresets.serializeFilters(it.filters))
@@ -447,6 +755,16 @@ class BrowseSourceViewModel(
 
     fun search(query: String? = null, filters: FilterList? = null, filterPresetId: Long? = null) {
         if (source !is CatalogueSource) return
+        if (source is JsSource) {
+            resetPluginPager()
+            // If the current preset cannot be validated, an explicit new keyword is a plain search.
+            val plain = state.value.blockedByPluginFilters && query != null
+            updatePluginState { plugin ->
+                val start = if (plain) plugin.copy(request = null, presetId = null) else plugin
+                start.search(query)
+            }
+            return
+        }
         invalidateLocalBrowseSelection()
         logcat(LogPriority.DEBUG) { "search called: query='$query', filters=${filters?.hashCode()}" }
 
@@ -472,6 +790,18 @@ class BrowseSourceViewModel(
     /** Applies the filter-sheet draft without submitting uncommitted toolbar text. */
     fun applyFilters() {
         if (source !is CatalogueSource) return
+        if (source is JsSource) {
+            val current = state.value
+            if (current.dialog != Dialog.Filter || !current.pluginInputsReady ||
+                current.pluginUncommittedText.isNotEmpty()
+            ) {
+                return
+            }
+            resetPluginPager()
+            updatePluginState(PluginBrowseState::apply)
+            mutableState.update { it.copy(dialog = null, pluginFormError = false) }
+            return
+        }
         invalidateLocalBrowseSelection()
         _initialPage.value = 1L
         _targetEndPage.value = null
@@ -481,10 +811,43 @@ class BrowseSourceViewModel(
 
     /** Discards a staged preset and restores the query/filter draft from before the first load. */
     fun dismissFilterDialog() {
+        if (source is JsSource) {
+            updatePluginState(PluginBrowseState::dismiss)
+            mutableState.update { it.copy(dialog = null, pluginUncommittedText = emptyMap()) }
+            return
+        }
         updateFilterState { BrowseSourcePresetState.dismiss(it) }
     }
 
     fun searchGenre(genreName: String) {
+        if (source is JsSource) {
+            resetPluginPager()
+            updatePluginState { plugin ->
+                val match = plugin.inputs.definitions.inputFields().firstNotNullOfOrNull { field ->
+                    field.options?.firstOrNull { it.label.equals(genreName, ignoreCase = true) }?.let { field to it }
+                }
+                if (match == null) {
+                    plugin.search(genreName)
+                } else {
+                    val (field, option) = match
+                    val value = when (field.type) {
+                        PluginInputKind.PICKER, PluginInputKind.RADIO -> PluginInputValue.StringValue(option.value)
+                        PluginInputKind.CHECKBOX -> PluginInputValue.StringList(persistentListOf(option.value))
+                        PluginInputKind.XCHECKBOX -> PluginInputValue.Exclusions(
+                            persistentListOf(option.value),
+                            persistentListOf(),
+                        )
+                        else -> null
+                    }
+                    if (value == null) {
+                        plugin.search(genreName)
+                    } else {
+                        plugin.search("").copy(draftValues = plugin.inputs.values.put(field.key, value)).apply()
+                    }
+                }
+            }
+            return
+        }
         invalidateLocalBrowseSelection()
         // Reset initial page to 1 when genre search changes
         _initialPage.value = 1L
@@ -680,6 +1043,24 @@ class BrowseSourceViewModel(
     fun saveFilterPreset(name: String, setAsDefault: Boolean, includeSearchText: Boolean) {
         if (source !is CatalogueSource) return
 
+        if (source is JsSource) {
+            val plugin = state.value.pluginBrowse ?: return
+            if (state.value.pluginUncommittedText.isNotEmpty()) return
+            val result = runCatching { CanonicalPluginPresets.encode(plugin.inputs, plugin.draftValues) }
+                .mapCatching { snapshot ->
+                    manageFilterPresets.savePresetState(
+                        sourceId,
+                        name,
+                        snapshot,
+                        setAsDefault,
+                        plugin.pendingQuery?.takeIf { includeSearchText && !setAsDefault && it.isNotBlank() },
+                    ).getOrThrow()
+                }
+            mutableState.update { it.copy(pluginFormError = result.isFailure) }
+            refreshFilterPresets()
+            return
+        }
+
         logcat(LogPriority.DEBUG) {
             "BrowseSource: saveFilterPreset name=$name, setAsDefault=$setAsDefault, sourceId=$sourceId"
         }
@@ -702,12 +1083,30 @@ class BrowseSourceViewModel(
     fun loadFilterPreset(presetId: Long) {
         if (source !is CatalogueSource) return
         val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
+        if (source is JsSource) {
+            updatePluginState { it.stage(preset.id, preset.searchQuery, pluginPresetValues(it, preset.filterState)) }
+            mutableState.update {
+                it.copy(
+                    dialog = Dialog.Filter,
+                    pluginUncommittedText = if (it.pluginFormError) it.pluginUncommittedText else emptyMap(),
+                )
+            }
+            return
+        }
         updateFilterState { BrowseSourcePresetState.stage(it, preset, filtersWithState(preset.filterState)) }
     }
 
     fun applyFilterPreset(presetId: Long) {
         if (source !is CatalogueSource) return
         val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
+        if (source is JsSource) {
+            val current = state.value
+            if (!current.pluginInputsReady) return
+            val applied = applyPluginPreset(current.pluginBrowse ?: return, preset, asDefault = false)
+            if (!applied.filtersNeedReview) resetPluginPager()
+            updatePluginState { applied }
+            return
+        }
         invalidateLocalBrowseSelection()
         _initialPage.value = 1L
         _targetEndPage.value = null
@@ -723,7 +1122,7 @@ class BrowseSourceViewModel(
         replay: ((State) -> State)? = null,
         transition: (State) -> State,
     ) = synchronized(filterInitializationLock) {
-        if (source is CatalogueSource && !state.value.filtersInitialized) {
+        if (source is CatalogueSource && !state.value.filtersInitialized && state.value.pluginBrowse == null) {
             filterInitializationUpdates += replay ?: transition
         }
         mutableState.update(transition)
@@ -735,6 +1134,18 @@ class BrowseSourceViewModel(
         // Immediately refresh the presets list
         refreshFilterPresets()
         updateFilterState { state ->
+            if (source is JsSource) {
+                return@updateFilterState state.copy(
+                    pluginBrowse = state.pluginBrowse?.let {
+                        it.copy(
+                            presetId = it.presetId.takeUnless { id ->
+                                id ==
+                                    presetId
+                            },
+                        )
+                    },
+                )
+            }
             val listing = state.listing as? Listing.Search
             if (listing?.filterPresetId == presetId) {
                 state.copy(listing = listing.copy(filterPresetId = null))
@@ -765,10 +1176,16 @@ class BrowseSourceViewModel(
 
     fun setToolbarQuery(query: String?) {
         // This is only the unsubmitted toolbar draft; it does not transfer query ownership.
+        if (source is JsSource) {
+            if (state.value.pluginBrowse == null) mutableState.update { it.copy(toolbarQuery = query) }
+            updatePluginState { it.copy(toolbarQuery = query) }
+            return
+        }
         updateFilterState { it.copy(toolbarQuery = query) }
     }
 
     sealed class Listing(open val query: String?, open val filters: FilterList) {
+        data object Homepage : Listing(query = null, filters = FilterList())
         data object Popular : Listing(query = GetRemoteManga.QUERY_POPULAR, filters = FilterList())
         data object Latest : Listing(query = GetRemoteManga.QUERY_LATEST, filters = FilterList())
         data class Search(
@@ -780,6 +1197,7 @@ class BrowseSourceViewModel(
         companion object {
             fun valueOf(query: String?): Listing {
                 return when (query) {
+                    null -> Homepage
                     GetRemoteManga.QUERY_POPULAR -> Popular
                     GetRemoteManga.QUERY_LATEST -> Latest
                     else -> Search(query = query, filters = FilterList()) // filters are filled in later
@@ -1089,11 +1507,37 @@ class BrowseSourceViewModel(
         val translatedTitles: Map<Long, String> = emptyMap(),
         val translatingTitles: Boolean = false,
         val translationError: String? = null,
+        val pluginBrowse: PluginBrowseState? = null,
+        val pluginLoading: Boolean = false,
+        val pluginLoadError: Boolean = false,
+        val pluginFilterError: Boolean = false,
+        val pluginFormError: Boolean = false,
+        internal val pluginUncommittedText: Map<String, PluginPendingText> = emptyMap(),
     ) {
-        val isUserQuery get() = listing is Listing.Search && !listing.query.isNullOrEmpty()
+        val pluginFiltersLoading get() = pluginLoading ||
+            (pluginBrowse != null && !filtersInitialized && !pluginLoadError)
+        val pluginInputsReady get() = filtersInitialized && !pluginLoading && !pluginLoadError && !pluginFilterError
+        val blockedByPluginFilters get() = pluginBrowse?.filtersNeedReview == true ||
+            (pluginFilterError && pluginBrowse?.request?.filters != null)
+        val isUserQuery get() = pluginBrowse?.let { !it.committedQuery.isNullOrEmpty() }
+            ?: (listing is Listing.Search && !listing.query.isNullOrEmpty())
+        val displayedToolbarQuery get() = if (pluginBrowse != null) pluginBrowse.toolbarQuery else toolbarQuery
+        val activeFilterPresetId get() = if (pluginBrowse !=
+            null
+        ) {
+            pluginBrowse.presetId
+        } else {
+            (listing as? Listing.Search)?.filterPresetId
+        }
 
         /** Query the filter sheet would apply; unsubmitted toolbar text is deliberately excluded. */
-        val pendingQuery get() = BrowseSourcePresetState.pendingQuery(this)
+        val pendingQuery get() = if (pluginBrowse !=
+            null
+        ) {
+            pluginBrowse.pendingQuery
+        } else {
+            BrowseSourcePresetState.pendingQuery(this)
+        }
     }
 
     @Immutable

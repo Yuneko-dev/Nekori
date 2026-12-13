@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [type-check, lint, 'format:check', 'test:chapter']
+        script: [type-check, lint, 'format:check', test]
     defaults:
       run:
         working-directory: js-runtime

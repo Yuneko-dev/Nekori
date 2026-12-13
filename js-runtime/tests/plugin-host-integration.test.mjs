@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
+
+// Exercise src/index.ts -> command bridge -> installed SDK & real RN adapters.
+// Only the native platform surfaces and the external network are replaced.
+test(
+  'Android host loads one production generation, not the inspection copy',
+  { timeout: 10000 },
+  async t => {
+    const events = [],
+      cookies = [],
+      requests = [],
+      pending = new Map();
+    const stores = new Map();
+    const store = id => {
+      if (!stores.has(id))
+        stores.set(id, {
+          database: {},
+          localStorage: '{}',
+          sessionStorage: '{}',
+        });
+      return stores.get(id);
+    };
+    let seq = 0,
+      dispatch,
+      start;
+    let signalReady;
+    const bridgeReady = new Promise(resolve => {
+      signalReady = resolve;
+    });
+    const host = {
+      getUserAgent: () => 'Nekori-Android-bridge-test',
+      loadPluginStorage: async id => JSON.stringify(store(id)),
+      applyPluginStorageMutation: async (id, wire) => {
+        const db = store(id);
+        for (const entry of JSON.parse(wire)) {
+          if (entry.type === 'hostState') db.hostState = entry.value;
+          if (entry.type === 'webStorage') {
+            db.localStorage = entry.localStorage;
+            db.sessionStorage = entry.sessionStorage;
+          }
+          if (entry.type === 'set') db.database[entry.key] = entry.value;
+        }
+      },
+      onCommand(consume) {
+        dispatch = consume;
+      },
+      ready() {
+        signalReady();
+      },
+      resolve(id, value) {
+        pending.get(id).resolve(JSON.parse(value));
+        pending.delete(id);
+      },
+      reject(id, message) {
+        pending.get(id).reject(new Error(message));
+        pending.delete(id);
+      },
+    };
+    const registry = {
+      registerHeadlessTask(name, task) {
+        assert.equal(name, 'NekoriJsRuntime');
+        start = task();
+      },
+    };
+    const cookie = {
+      async getAsArray(url) {
+        cookies.push(url);
+        return [];
+      },
+    };
+    const platform = { registry, cookie, events };
+    const requireNative = path => {
+      assert.ok(path.endsWith('/specs/NativeHostApi'));
+      return { default: host };
+    };
+    const oldRequire = Object.getOwnPropertyDescriptor(globalThis, 'require');
+    const oldCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      writable: true,
+      value: {},
+    });
+    globalThis.require = requireNative;
+    globalThis.__nekoriBridgeTest = platform;
+    t.mock.method(globalThis, 'fetch', async url => {
+      requests.push(String(url));
+      return new Response('ok');
+    });
+    const hooks = registerHooks({
+      resolve(name, context, next) {
+        if (name === 'react-native-nitro-buffer')
+          return next('node:buffer', context);
+        if (name === 'react-native-quick-crypto')
+          return next('node:crypto', context);
+        // Node supplies its own URL; the RN polyfill and bundle startup are exercised on-device
+        // by JsRuntimeUrlTest, not by replacing Node's globals in this bridge test.
+        if (
+          name === 'react-native/setup-env' ||
+          name === 'react-native-url-polyfill/auto'
+        )
+          return { url: 'data:text/javascript,export{}', shortCircuit: true };
+        if (name.endsWith('/ReactNative/AppRegistry'))
+          return {
+            url: 'data:text/javascript,export const AppRegistry=globalThis.__nekoriBridgeTest.registry',
+            shortCircuit: true,
+          };
+        if (name.endsWith('/specs/NativeCookieManager'))
+          return {
+            url: 'data:text/javascript,export default globalThis.__nekoriBridgeTest.cookie',
+            shortCircuit: true,
+          };
+        return next(name, context);
+      },
+    });
+    t.after(() => {
+      hooks.deregister();
+      if (oldRequire) Object.defineProperty(globalThis, 'require', oldRequire);
+      else delete globalThis.require;
+      if (oldCrypto) Object.defineProperty(globalThis, 'crypto', oldCrypto);
+      else delete globalThis.crypto;
+      delete globalThis.__nekoriBridgeTest;
+    });
+    await import('../src/index.ts');
+    void start();
+    await bridgeReady;
+    const call = (method, fields = {}, sessionId) =>
+      new Promise((resolve, reject) => {
+        const id = String(++seq);
+        pending.set(id, { resolve, reject });
+        dispatch({
+          kind: 'invoke',
+          id,
+          method,
+          args: JSON.stringify({ id: 'sample', key: 'sample', ...fields }),
+          sessionId,
+        });
+      });
+    const source = `
+    const { definePlugin, NekoriEvents } = require('@nekori/api/plugin');
+    const cookie = require('@nekori/cookie');
+    const { fetchApi } = require('@libs/fetch');
+    const log = value => globalThis.__nekoriBridgeTest.events.push(value);
+    module.exports.default = definePlugin({
+      id:'sample', apiVersion:3, name:'Sample', lang:'English', version:'3.0.0',
+      baseUrl:'https://base.invalid', assets:{icon:'icon.png'}, hostPermissions:[],
+      async resolveBaseUrl(){ log('resolve'); return 'https://active.invalid'; },
+      renderHomepage(){return [{type:'popular'}]},
+      getFilters(){return [{type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}]},
+      getSettings(){return [
+        {type:'text', key:'choice', label:'Choice', defaultValue:'off', persistence:'session'},
+        {type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}
+      ]},
+      details(){return {title:'Test', path:'a', layout:'flat', chapters:[]}},
+      async chapter({ctx,path}){
+        if(path === 'deny') await cookie.get('https://other.invalid/');
+        await cookie.get('https://base.invalid/');
+        await cookie.get(ctx.baseUrl+'/');
+        await ctx.fetch('https://other.invalid/a');
+        await fetchApi('https://other.invalid/b');
+        return {state:'ready', html:'<p>Test</p>', origin:'https://other.invalid', injectDocumentStartJavaScript:'void 0'};
+      }
+    }, events => {
+      events.handle(NekoriEvents.HomepageAction, () => ({ items:[], hasNextPage:false }));
+      events.handle(NekoriEvents.InputAutocomplete, ({kind,query}) => [{label:kind+':'+query,value:'found'}]);
+      events.on(NekoriEvents.Ready, ({ctx}) => { log('ready:'+ctx.baseUrl); });
+    });
+  `;
+    const first = { code: source, language: 'English', artifactId: 'one' };
+    await call('plugin.load', {
+      key: 'inspect:sample',
+      code: source,
+      language: 'English',
+    });
+    await call('plugin.unload', { key: 'inspect:sample' });
+    assert.deepEqual(events, []);
+    await call('host.activationCommit', {
+      ...first,
+      expectedArtifactId: null,
+      transitionId: 'install',
+    });
+    await call('plugin.load', first);
+    await tick();
+    assert.deepEqual(events, ['resolve', 'ready:https://active.invalid']);
+    await t.test(
+      'installed SDK accepts current autocomplete for filters and settings',
+      async () => {
+        for (const kind of ['filter', 'setting']) {
+          const result = await call('plugin.filterSuggestions', {
+            kind,
+            filterKey: 'lookup',
+            query: 'word',
+          });
+          assert.deepEqual(result, {
+            suggestions: [{ label: kind + ':word', value: 'found' }],
+          });
+        }
+      },
+    );
+    const { sessionId } = await call('host.sessionBegin');
+    await call(
+      'plugin.settingSet',
+      { storageKey: 'choice', value: 'on' },
+      sessionId,
+    );
+    assert.equal(
+      (await call('plugin.settings', {}, sessionId)).values.choice,
+      'on',
+    );
+    assert.equal((await call('plugin.settings')).values.choice, 'off');
+    await call('host.sessionEnd', { sessionId });
+    // Advanced currently locks permission controls off. An undeclared cookie/document origin
+    // must work through the actual installed package, just as it does for older plugins.
+    await call('plugin.chapter', { path: 'deny', work: 'a' });
+    const chapter = await call('plugin.chapter', { path: 'ok', work: 'a' });
+    assert.equal(chapter.origin, 'https://other.invalid');
+    assert.equal(chapter.injectDocumentStartJavaScript, 'void 0');
+    assert.deepEqual(cookies, [
+      'https://other.invalid/',
+      'https://base.invalid/',
+      'https://active.invalid/',
+      'https://base.invalid/',
+      'https://active.invalid/',
+    ]);
+    assert.deepEqual(requests, [
+      'https://other.invalid/a',
+      'https://other.invalid/b',
+      'https://other.invalid/a',
+      'https://other.invalid/b',
+    ]);
+    const second = {
+      ...first,
+      code: source.replace('3.0.0', '3.0.1'),
+      artifactId: 'two',
+    };
+    await call('host.activationCommit', {
+      ...second,
+      expectedArtifactId: 'one',
+      transitionId: 'update',
+    });
+    await call('plugin.load', second);
+    await tick();
+    assert.deepEqual(
+      events,
+      Array(2).fill(['resolve', 'ready:https://active.invalid']).flat(),
+    );
+    await call('plugin.unload');
+    // A fresh production load after the runtime discarded the previous generation.
+    await call('plugin.load', second);
+    await call('plugin.load', second);
+    await tick();
+    assert.deepEqual(
+      events,
+      Array(3).fill(['resolve', 'ready:https://active.invalid']).flat(),
+    );
+    await call('plugin.unload');
+    // A rejected candidate retired the old runtime. Reattaching the restored
+    // artifact must reinitialize that generation, not report the candidate Ready.
+    await call('plugin.load', second);
+    await tick();
+    events.length = 0;
+    await assert.rejects(
+      call('host.activationCommit', {
+        ...second,
+        code: second.code.replace(
+          "return 'https://active.invalid';",
+          "throw new Error('Rejected candidate');",
+        ),
+        artifactId: 'three',
+        expectedArtifactId: 'two',
+        transitionId: 'rejected',
+      }),
+      /Rejected candidate/,
+    );
+    await call('plugin.load', second);
+    await call('plugin.load', second);
+    await tick();
+    assert.deepEqual(events, [
+      'resolve',
+      'resolve',
+      'ready:https://active.invalid',
+    ]);
+    await call('plugin.unload');
+    // The former Android helper wrote immediately. The shared journal stages this
+    // mutation; a completed bridge call must still have durably flushed it.
+    const legacy = { id: 'legacy', key: 'legacy' };
+    await call('plugin.load', {
+      ...legacy,
+      code: "module.exports.default = { id:'legacy', name:'Legacy', site:'https://base.invalid', version:'1', webStorageUtilized:true }",
+    });
+    await call('host.documentStorageSet', {
+      ...legacy,
+      localStorage: { theme: 'dark' },
+      sessionStorage: { tab: '3' },
+    });
+    const db = store(legacy.id);
+    assert.deepEqual(JSON.parse(db.localStorage), { theme: 'dark' });
+    assert.deepEqual(JSON.parse(db.sessionStorage), { tab: '3' });
+    await call('plugin.unload', legacy);
+  },
+);

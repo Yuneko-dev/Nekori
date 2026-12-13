@@ -2,12 +2,14 @@ package eu.kanade.tachiyomi.jsruntime
 
 import android.util.Base64
 import com.facebook.proguard.annotations.DoNotStrip
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.turbomodule.core.interfaces.TurboModule
+import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
@@ -24,6 +26,16 @@ internal class NativeHostApiModule(
 ) : ReactContextBaseJavaModule(reactContext), TurboModule {
 
     private val pluginStorage = PluginStorage(reactContext)
+    private val webViews = PluginWebViewBackend(reactContext, userAgentProvider) { id, code, message ->
+        mEventEmitterCallback?.invoke(
+            "onWebViewClosed",
+            Arguments.createMap().apply {
+                putString("id", id)
+                putString("code", code)
+                putString("message", message)
+            },
+        )
+    }
 
     init {
         JsCallDispatcher.attach(this)
@@ -75,7 +87,7 @@ internal class NativeHostApiModule(
     fun loadPluginStorage(pluginId: String, promise: Promise) {
         runCatching { pluginStorage.load(pluginId) }
             .onSuccess { promise.resolve(it) }
-            .onFailure { promise.reject("PLUGIN_STORAGE_LOAD", it.message, it) }
+            .onFailure { promise.reject("PLUGIN_STORAGE_LOAD", "Could not load plugin storage") }
     }
 
     @ReactMethod
@@ -83,10 +95,43 @@ internal class NativeHostApiModule(
     fun applyPluginStorageMutation(pluginId: String, mutationJson: String, promise: Promise) {
         runCatching { pluginStorage.apply(pluginId, mutationJson) }
             .onSuccess { promise.resolve(null) }
-            .onFailure { promise.reject("PLUGIN_STORAGE_WRITE", it.message, it) }
+            .onFailure { promise.reject("PLUGIN_STORAGE_WRITE", "Could not persist plugin storage") }
+    }
+
+    @ReactMethod
+    @DoNotStrip
+    fun webViewOpen(id: String, optionsJson: String, promise: Promise) {
+        webViews.dispatch(
+            {
+                webViews.open(id, JSONObject(optionsJson))
+                null
+            },
+            { promise.resolve(null) },
+            { promise.reject("WEBVIEW_OPEN", it.message, it) },
+        )
+    }
+
+    @ReactMethod
+    @DoNotStrip
+    fun webViewCommand(id: String, commandJson: String, promise: Promise) {
+        webViews.dispatch(
+            { webViews.command(id, JSONObject(commandJson)) },
+            { promise.resolve(it) },
+            { promise.reject("WEBVIEW_COMMAND", it.message, it) },
+        )
+    }
+
+    @ReactMethod
+    @DoNotStrip
+    fun webViewClose(id: String, promise: Promise) {
+        webViews.dispatch({
+            webViews.close(id)
+            null
+        }, { promise.resolve(null) }, { promise.reject("WEBVIEW_CLOSE", it) })
     }
 
     override fun invalidate() {
+        webViews.closeAll()
         JsCallDispatcher.detach(this)
         super.invalidate()
     }

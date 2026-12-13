@@ -177,6 +177,12 @@ react {
     autolinkLibrariesWithApp()
 }
 
+// React Native excludes node_modules from ordinary inputs; track the pinned API package explicitly.
+tasks.matching { it.name.startsWith("createBundle") && it.name.endsWith("JsAndAssets") }.configureEach {
+    inputs.dir(rootProject.layout.projectDirectory.dir("js-runtime/node_modules/@nekori/api/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("js-runtime/node_modules/@nekori/api/package.json"))
+}
+
 if (Config.includeTelemetry) {
     pluginManager.apply {
         apply(libs.plugins.google.services.get().pluginId)
@@ -582,13 +588,15 @@ androidComponents {
         val buildReaderRuntimeTask = tasks.register<BuildReaderRuntimeAssets>(
             "build${variantName}ReaderRuntime",
         ) {
-            sourceDirectory.set(readerPackageDir.dir("src"))
+            sourceDirectory.set(readerPackageDir.dir("node_modules/@nekori/reader/dist"))
             packageFiles.from(
                 readerPackageDir.file("package.json"),
                 readerPackageDir.file("package-lock.json"),
-                readerPackageDir.file("tsconfig.json"),
-                readerPackageDir.file("tsconfig.types.json"),
+                readerPackageDir.file("node_modules/@nekori/reader/package.json"),
                 readerPackageDir.file("build.mjs"),
+                layout.projectDirectory.file("src/main/assets/novel-reader/hls.min.js"),
+                layout.projectDirectory.file("src/main/assets/novel-reader/videojs.min.js"),
+                layout.projectDirectory.file("tools/videojs-bundle/shipped-libraries.json"),
             )
             outputDir.set(layout.buildDirectory.dir("generated/assets/reader-runtime/${variant.name}"))
             metafile.set(readerMetafileFile)

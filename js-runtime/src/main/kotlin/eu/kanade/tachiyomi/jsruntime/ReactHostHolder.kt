@@ -126,7 +126,7 @@ internal class ReactHostHolder(
 
     private companion object {
         const val JS_MAIN_MODULE_PATH = "src/index"
-        const val HEADLESS_TASK_KEY = "TsundokuJsRuntime"
+        const val HEADLESS_TASK_KEY = "NekoriJsRuntime"
         const val START_TIMEOUT_SECONDS = 30L
 
         val mutex = Mutex()

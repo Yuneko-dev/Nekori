@@ -13,17 +13,23 @@ import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.jsplugin.source.JsPluginSettingsBackup
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.source.awaitInitialized
+import eu.kanade.tachiyomi.source.preferenceKey
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.ui.reader.setting.NovelContentPreferences
 import kotlinx.coroutines.CancellationException
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.ContentPreferencesLock
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -32,6 +38,10 @@ class PreferenceRestorer(
     private val context: Context,
     private val getCategories: GetCategories = Injekt.get(),
     private val preferenceStore: PreferenceStore = Injekt.get(),
+    private val sourceManager: () -> SourceManager = { Injekt.get() },
+    private val sourcePreferenceStore: (String) -> PreferenceStore = {
+        AndroidPreferenceStore(context, sourcePreferences(it))
+    },
 ) {
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
@@ -48,11 +58,46 @@ class PreferenceRestorer(
         return failures
     }
 
-    suspend fun restoreSource(preferences: List<BackupSourcePreferences>): List<String> =
-        preferences.flatMap {
-            val sourcePrefs = AndroidPreferenceStore(context, sourcePreferences(it.sourceKey))
-            restorePreferences(it.prefs, sourcePrefs, isAppPreferences = false)
+    suspend fun restoreSource(preferences: List<BackupSourcePreferences>): List<String> {
+        val hasPluginPackets = preferences.any { source ->
+            source.prefs.any { it.key == JsPluginSettingsBackup.BACKUP_KEY }
         }
+        val sources = if (hasPluginPackets) {
+            val manager = sourceManager()
+            if (manager.awaitInitialized()) manager.getAll().filterIsInstance<JsSource>() else emptyList()
+        } else {
+            emptyList()
+        }
+        return preferences.flatMap {
+            val sourcePrefs = sourcePreferenceStore(it.sourceKey)
+            val failures = restorePreferences(
+                it.prefs.filterNot { preference ->
+                    preference.key == JsPluginSettingsBackup.BACKUP_KEY || Preference.isAppState(preference.key)
+                },
+                sourcePrefs,
+                isAppPreferences = false,
+            ).toMutableList()
+            val packets = it.prefs.filter { preference -> preference.key == JsPluginSettingsBackup.BACKUP_KEY }
+            if (packets.isNotEmpty()) {
+                try {
+                    val packet = (packets.single().value as? StringPreferenceValue)?.value
+                        ?: error("Invalid plugin settings backup packet")
+                    check(JsPluginSettingsBackup.retainPending(sourcePrefs, packet)) {
+                        "An unresolved plugin settings restore already exists"
+                    }
+                    val source = sources.firstOrNull { source -> source.preferenceKey() == it.sourceKey }
+                    checkNotNull(source) { "Plugin settings restore is pending source availability" }
+                    source.restorePluginSettings(packet)
+                    JsPluginSettingsBackup.clearAcknowledged(sourcePrefs, packet)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    failures += JsPluginSettingsBackup.BACKUP_KEY
+                    Log.e("PreferenceRestorer", "Could not apply plugin settings backup; packet retained when possible")
+                }
+            }
+            failures
+        }
+    }
 
     internal suspend fun restorePreferences(
         toRestore: List<BackupPreference>,

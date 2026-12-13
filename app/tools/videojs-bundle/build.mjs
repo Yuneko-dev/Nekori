@@ -29,7 +29,7 @@ for (const feature of [pipFeature, remotePlaybackFeature]) {
   }
 }
 const adapterOverrides = {
-  name: "tsundoku-videojs-adapter-overrides",
+  name: "nekori-videojs-adapter-overrides",
   setup(buildApi) {
     buildApi.onResolve({ filter: /airplay-bridge\.js$/ }, (args) => {
       if (args.importer.replaceAll("\\", "/").includes("@videojs/hlsjs-video")) return { path: noAirPlay };
@@ -184,7 +184,7 @@ if (videoPackage.version !== "10.0.1") {
 
 let hlsSource = await readFile(path.resolve(toolDir, "node_modules/hls.js/dist/hls.js"), "utf8");
 const captureAnchor = `      if (discontinuity || trackSwitch || initSegmentChange || resetMuxers) {\n`;
-const capturePatch = `      if (!keyData && this.config.tsundokuCaptureFragments) {\n        var offset = this.demuxer instanceof TSDemuxer ? Math.max(0, TSDemuxer.syncOffset(uintData)) : 0;\n        var end = this.demuxer instanceof TSDemuxer ? uintData.length - (uintData.length - offset) % 188 : uintData.length;\n        var payload = uintData.subarray(offset, end);\n        this.observer.emit(Events.FRAG_DECRYPTED, Events.FRAG_DECRYPTED, {\n          frag: undefined,\n          payload: payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength ? payload.buffer : payload.slice().buffer,\n          stats: { tstart: stats.executeStart, tdecrypt: now() }\n        });\n      }\n`;
+const capturePatch = `      if (!keyData && this.config.nekoriCaptureFragments) {\n        var offset = this.demuxer instanceof TSDemuxer ? Math.max(0, TSDemuxer.syncOffset(uintData)) : 0;\n        var end = this.demuxer instanceof TSDemuxer ? uintData.length - (uintData.length - offset) % 188 : uintData.length;\n        var payload = uintData.subarray(offset, end);\n        this.observer.emit(Events.FRAG_DECRYPTED, Events.FRAG_DECRYPTED, {\n          frag: undefined,\n          payload: payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength ? payload.buffer : payload.slice().buffer,\n          stats: { tstart: stats.executeStart, tdecrypt: now() }\n        });\n      }\n`;
 if (!hlsSource.includes(captureAnchor)) throw new Error("hls.js capture patch anchor changed");
 hlsSource = hlsSource.replace(captureAnchor, capturePatch + captureAnchor);
 
@@ -196,7 +196,7 @@ const initAnchor = `            width: videoTrack.width,\n            height: vi
 // The 'audio/mpeg' container is mp3 that hls.js passes through as raw MPEG frames with an empty
 // moof, so its output is not MP4 at all. Withholding the combined init keeps "this field exists" the
 // single test for "the remuxer output is a usable file".
-const initPatch = `        if (this.config.tsundokuCaptureFragments && tracks.audio && tracks.audio.container !== 'audio/mpeg') {\n          tracks.video.tsundokuInitSegment = MP4.initSegment([videoTrack, audioTrack]);\n        }\n`;
+const initPatch = `        if (this.config.nekoriCaptureFragments && tracks.audio && tracks.audio.container !== 'audio/mpeg') {\n          tracks.video.nekoriInitSegment = MP4.initSegment([videoTrack, audioTrack]);\n        }\n`;
 if (!hlsSource.includes(initAnchor)) throw new Error("hls.js combined init patch anchor changed");
 hlsSource = hlsSource.replace(initAnchor, initAnchor + initPatch);
 
@@ -207,13 +207,13 @@ const hlsResult = await transform(hlsSource, {
   legalComments: "none",
   target: "es2020",
 });
-for (const requiredPatch of ["tsundokuCaptureFragments", "tsundokuInitSegment"]) {
+for (const requiredPatch of ["nekoriCaptureFragments", "nekoriInitSegment"]) {
   if (!hlsResult.code.includes(requiredPatch)) throw new Error(`Missing hls.js download patch: ${requiredPatch}`);
   if (playerOutput.includes(requiredPatch)) throw new Error(`Download patch leaked into Video.js bundle: ${requiredPatch}`);
 }
 // A sibling key on the TrackSet would make BufferController create a SourceBuffer named after it,
 // throw from addSourceBuffer and hang the download. Only a member of the video track is safe.
-if (!/\.video\.tsundokuInitSegment\s*=/.test(hlsResult.code)) {
+if (!/\.video\.nekoriInitSegment\s*=/.test(hlsResult.code)) {
   throw new Error("Combined init segment must be assigned onto tracks.video, not onto the track set");
 }
 if (!checkOnly) await writeFile(path.join(assetDir, "hls.min.js"), hlsResult.code);

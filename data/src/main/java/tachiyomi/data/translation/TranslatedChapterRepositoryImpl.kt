@@ -202,11 +202,6 @@ class TranslatedChapterRepositoryImpl(
         }
     }
 
-    private fun deleteRecursive(file: UniFile) {
-        if (file.isDirectory) file.listFiles()?.forEach { deleteRecursive(it) }
-        file.delete()
-    }
-
     // A nullable/unnamed listing is not evidence of absence. Deletion and badge reconciliation
     // must fail conservatively rather than treating an unreadable directory as empty.
     private fun listNamedFilesOrThrow(dir: UniFile): List<Pair<String, UniFile>> =
@@ -762,100 +757,6 @@ class TranslatedChapterRepositoryImpl(
             }
             Unit
         }
-
-    override suspend fun moveNovel(
-        oldSourceName: String,
-        oldTitle: String,
-        newSourceName: String,
-        newTitle: String,
-    ) = withContext(Dispatchers.IO) {
-        withNovelLocks(listOf(oldSourceName to oldTitle, newSourceName to newTitle)) {
-            val oldSrcName = sourceDirName(oldSourceName)
-            val newSrcName = sourceDirName(newSourceName)
-            val oldNovel = novelDirName(oldTitle)
-            val newNovel = novelDirName(newTitle)
-            if (oldSrcName == newSrcName && oldNovel == newNovel) return@withNovelLocks
-
-            val oldDir = translationsDir.findFile(oldSrcName)?.findFile(oldNovel)
-                ?.takeIf { it.isDirectory && it.exists() } ?: return@withNovelLocks
-            val newSrcDir = translationsDir.findChildDir(newSrcName) ?: return@withNovelLocks
-
-            val existing = newSrcDir.findFile(newNovel)
-            if (existing != null) {
-                if (!existing.isDirectory || !existing.listFiles().isNullOrEmpty()) {
-                    logcat(LogPriority.WARN) {
-                        "Translation dir '$newSrcName/$newNovel' exists and is not empty; not moving"
-                    }
-                    return@withNovelLocks
-                }
-                existing.delete()
-            }
-
-            if (oldSrcName == newSrcName) {
-                // Same parent: a rename suffices (no cross-directory copy needed).
-                if (!oldDir.renameTo(newNovel)) {
-                    logcat(LogPriority.ERROR) { "Failed to rename translation dir '$oldNovel' -> '$newNovel'" }
-                }
-                return@withNovelLocks
-            }
-
-            val destDir = newSrcDir.createDirectory(newNovel) ?: return@withNovelLocks
-            if (copyContentsRecursive(oldDir, destDir)) {
-                deleteRecursive(oldDir)
-            } else {
-                // Keep the source (it still holds every translation) but drop the half-copied dest,
-                // otherwise the non-empty-existing guard above would block every future retry.
-                logcat(LogPriority.ERROR) {
-                    "Copy incomplete moving '$oldSrcName/$oldNovel' -> '$newSrcName/$newNovel'; reverting"
-                }
-                deleteRecursive(destDir)
-            }
-        }
-        Unit
-    }
-
-    override suspend fun filterNovelsWithTranslations(
-        sourceName: String,
-        novelTitles: Collection<String>,
-    ): Set<String> = withContext(Dispatchers.IO) {
-        if (novelTitles.isEmpty()) return@withContext emptySet()
-        val existing = translationsDir.findFile(sourceDirName(sourceName))
-            ?.takeIf { it.isDirectory }
-            ?.listFiles()
-            ?.mapNotNullTo(mutableSetOf()) { it.name }
-            ?: return@withContext emptySet()
-        novelTitles.filterTo(mutableSetOf()) { novelDirName(it) in existing }
-    }
-
-    // SAF renameTo only renames within the same parent, so a cross-source move is copy-then-delete.
-    // Returns true only if every child copied; a false result must prevent deleting the source.
-    private fun copyContentsRecursive(src: UniFile, dest: UniFile): Boolean {
-        var ok = true
-        src.listFiles()?.forEach { child ->
-            val name = child.name
-            if (name == null) {
-                ok = false
-                return@forEach
-            }
-            if (child.isDirectory) {
-                val destChild = dest.findChildDir(name)
-                if (destChild == null || !copyContentsRecursive(child, destChild)) ok = false
-            } else {
-                val out = dest.createFile(name)
-                if (out == null) {
-                    ok = false
-                } else {
-                    try {
-                        child.openInputStream().use { input -> out.openOutputStream().use { input.copyTo(it) } }
-                    } catch (e: IOException) {
-                        logcat(LogPriority.ERROR) { "Failed to copy translation '$name': ${e.message}" }
-                        ok = false
-                    }
-                }
-            }
-        }
-        return ok
-    }
 
     override suspend fun deleteAll() = withContext(Dispatchers.IO) {
         // Delete each novel dir under its own lock so this can't race an in-flight upsert/rename for

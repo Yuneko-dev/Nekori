@@ -327,8 +327,10 @@ object ThemeUtils {
                 --md-sys-color-surface-variant: ${colorToCss(mdSysColorSurfaceVariant)};
                 --md-sys-color-on-surface-variant: ${colorToCss(mdSysColorOnSurfaceVariant)};
                 --md-sys-color-outline: ${colorToCss(mdSysColorOutline)};
-                --tsundoku-reader-background: ${colorToCss(readerBgColor)};
-                --tsundoku-reader-text: ${colorToCss(readerTextColor)};
+                --nekori-reader-background: ${colorToCss(readerBgColor)};
+                --tsundoku-reader-background: var(--nekori-reader-background);
+                --nekori-reader-text: ${colorToCss(readerTextColor)};
+                --tsundoku-reader-text: var(--nekori-reader-text);
                 --reader-error-color: ${colorToCss(readerErrorColor)};
                 --reader-feedback-background-color: ${colorToCss(readerFeedbackBackground)};
             }
@@ -359,7 +361,9 @@ object ThemeUtils {
                 "mdSysColorSurfaceVariant": "${colorToCss(mdSysColorSurfaceVariant)}",
                 "mdSysColorOnSurfaceVariant": "${colorToCss(mdSysColorOnSurfaceVariant)}",
                 "mdSysColorOutline": "${colorToCss(mdSysColorOutline)}",
+                "nekoriReaderBackground": "${colorToCss(readerBgColor)}",
                 "tsundokuReaderBackground": "${colorToCss(readerBgColor)}",
+                "nekoriReaderText": "${colorToCss(readerTextColor)}",
                 "tsundokuReaderText": "${colorToCss(readerTextColor)}",
                 "readerErrorColor": "${colorToCss(readerErrorColor)}",
                 "readerFeedbackBackgroundColor": "${colorToCss(readerFeedbackBackground)}"

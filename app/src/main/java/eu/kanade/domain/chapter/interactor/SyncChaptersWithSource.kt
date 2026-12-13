@@ -19,6 +19,7 @@ import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.model.toChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
@@ -30,6 +31,7 @@ import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.isLocal
+import tachiyomi.source.model.SourceMetadata
 import java.lang.Long.max
 import java.util.TreeSet
 import kotlin.time.Clock
@@ -107,19 +109,22 @@ class SyncChaptersWithSource(
         val dbChapters = getChaptersByMangaId.await(manga.id)
         val replaceableChapterIds = if (novelStructure?.layout == NovelLayout.PAGED) {
             val returnedPages = novelStructure.chapterPages.values.toSet()
+            // A volume named "1" is not page 1: a partial refresh cannot remove its missing chapters.
             novelStructureRepository.get(manga.id)
-                ?.sections
+                ?.takeIf { it.layout == NovelLayout.PAGED }
+                ?.let { previous ->
+                    previous.sections.asSequence()
+                        .filter { (it.pageNumber ?: 0L) in 1L..previous.totalPages && it.name in returnedPages }
+                        .flatMap { it.chapterIds.asSequence() }
+                        .toSet()
+                }
                 .orEmpty()
-                .asSequence()
-                .filter { it.name in returnedPages }
-                .flatMap { it.chapterIds.asSequence() }
-                .toSet()
         } else {
             null
         }
 
         val newChapters = mutableListOf<Chapter>()
-        val updatedChapters = mutableListOf<Chapter>()
+        val updatedChapters = mutableListOf<ChapterUpdate>()
         val removedChapters = dbChapters.filterNot { dbChapter ->
             val returned = sourceChapters.any { sourceChapter ->
                 dbChapter.url == sourceChapter.url
@@ -147,9 +152,10 @@ class SyncChaptersWithSource(
             chapter = chapter.copy(chapterNumber = chapterNumber)
 
             val dbChapter = dbChapters.find { it.url == chapter.url }
+            val sourcePatch = SourceMetadata.chapter(chapter.memo)
 
             if (dbChapter == null) {
-                val toAddChapter = if (chapter.dateUpload == 0L) {
+                val toAddChapter = if (chapter.dateUpload == 0L && sourcePatch?.releaseLabel == null) {
                     val altDateUpload = if (maxSeenUploadDate == 0L) nowMillis else maxSeenUploadDate
                     chapter.copy(dateUpload = altDateUpload)
                 } else {
@@ -158,6 +164,12 @@ class SyncChaptersWithSource(
                 }
                 newChapters.add(toAddChapter)
             } else {
+                val sourceMetadataRow = sourcePatch != null || SourceMetadata.CHAPTER_KEY in dbChapter.memo
+                if (sourceMetadataRow) {
+                    chapter = chapter.copy(
+                        memo = sourcePatch?.let { SourceMetadata.mergeChapter(dbChapter.memo, it) } ?: dbChapter.memo,
+                    )
+                }
                 if (shouldUpdateDbChapter.await(dbChapter, chapter)) {
                     val shouldRenameChapter = downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
                         downloadManager.isChapterDownloaded(
@@ -187,12 +199,16 @@ class SyncChaptersWithSource(
                         scanlator = chapter.scanlator,
                         sourceOrder = chapter.sourceOrder,
                         memo = chapter.memo,
+                        thumbnail = chapter.thumbnail,
                     )
 
                     if (chapter.dateUpload != 0L) {
                         toChangeChapter = toChangeChapter.copy(dateUpload = chapter.dateUpload)
                     }
-                    updatedChapters.add(toChangeChapter)
+                    val update = toChangeChapter.toChapterUpdate()
+                    updatedChapters.add(
+                        if (sourceMetadataRow) update.copy(memo = null, sourceMetadata = sourcePatch) else update,
+                    )
                 }
             }
         }
@@ -273,8 +289,7 @@ class SyncChaptersWithSource(
         }
 
         if (updatedChapters.isNotEmpty()) {
-            val chapterUpdates = updatedChapters.map { it.toChapterUpdate() }
-            updateChapter.awaitAll(chapterUpdates)
+            updateChapter.awaitAll(updatedChapters)
         }
         replaceNovelStructure(
             mangaId = manga.id,
@@ -298,13 +313,13 @@ class SyncChaptersWithSource(
         source: Source,
         page: String,
     ) {
-        if (rawSourceChapters.isEmpty()) throw NoChaptersException()
         val pageNumber = page.toLongOrNull()
             ?.takeIf { page == it.toString() && it >= 1 }
             ?: throw IllegalArgumentException("Invalid novel page: $page")
         val novelStructure = novelStructureRepository.get(manga.id)
             ?.takeIf { it.layout == NovelLayout.PAGED }
             ?: throw IllegalArgumentException("Novel ${manga.id} is not paged")
+        require(pageNumber in 1..novelStructure.totalPages) { "Invalid novel page: $page" }
         val nowMillis = Clock.System.now().toEpochMilliseconds()
         val orderedChapters = if (source.id.toString() in libraryPreferences.reversedChapterSources.get()) {
             rawSourceChapters.reversed()
@@ -326,7 +341,8 @@ class SyncChaptersWithSource(
                         ),
                         sourceOrder = pagedSourceOrder(novelStructure.totalPages, pageNumber, index),
                         dateFetch = 0L,
-                        dateUpload = sourceChapter.date_upload.takeIf { it != 0L } ?: nowMillis,
+                        dateUpload = sourceChapter.date_upload.takeIf { it != 0L }
+                            ?: if (SourceMetadata.chapter(sourceChapter.memo)?.releaseLabel != null) 0L else nowMillis,
                     )
             }
         novelStructureRepository.reconcilePage(manga.id, page, chapters)

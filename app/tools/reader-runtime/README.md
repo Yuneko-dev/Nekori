@@ -1,102 +1,64 @@
-# @nekori/reader
+# Android reader host
 
-Reusable TypeScript browser runtime and Chromium WebView bundles for Nekori's novel reader.
-The package exports ESM, declarations, and reader CSS. Android classic-script assets are
-generated into Gradle's build directory; generated files are not committed to this repository.
+This directory installs `@nekori/reader` and packages its exports for Android WebView. Author and
+test the TypeScript reader in **NekoriReader**. The older `src/`, `test/` and suite runners here
+are not inputs to the Android asset build or the current npm test scripts. For the API and ESM
+embedding example, see the installed package's `README.md` or the pinned NekoriReader revision.
+
+## Prepare and check
+
+Use Node 24, npm and Git. From the Android repository root, before running reader Gradle tasks:
 
 ```sh
-npm ci
+npm --prefix app/tools/reader-runtime run setup
+npm --prefix app/tools/reader-runtime run check
+```
+
+[prepare-reader.mjs](prepare-reader.mjs) reads `file:.reader/<40-character-sha>.tgz` from
+[package.json](package.json), fetches that GitHub commit into a temporary checkout, verifies HEAD,
+installs its locked dependencies, builds and packs it. `setup` then runs `npm ci --ignore-scripts`
+here to verify the archive against [package-lock.json](package-lock.json) and install the host.
+A fresh checkout needs network access. Bare `npm ci` cannot create the missing archive, and Gradle
+does not run setup. No sibling checkout is used.
+
+- `npm run check` (also `npm test`) runs [android-assets.test.mjs](android-assets.test.mjs):
+  byte comparisons under `dist/check/`, dependency input resolution including VanJS, and output
+  path rejection. Run these shorter commands from this directory.
+- Optional `npm run browser` runs only the [background fixture](../reader-background-test.mjs)
+  against the installed reader and CSS. It uses Playwright's `chrome` channel (installed Chrome)
+  and synthetic images. Run the full browser suite in NekoriReader.
+
+## Asset and document contracts
+
+[Gradle](../../build.gradle.kts) runs `build<Variant>ReaderRuntime` on the installed package.
+[build.mjs](build.mjs) writes `reader.js`, `download.js`, `skeleton.js`, `styles.css` renamed to
+`reader.css`, and `skeleton.css` under `app/build/generated/assets/reader-runtime/<variant>/novel-reader/`.
+The separate `app/build/generated/reader-runtime/<variant>/reader-metafile.json` feeds
+[JS license generation](../generate-shipped-js-licenses.mjs). Standalone `npm run build` defaults
+to `dist/novel-reader/` and `dist/reader-metafile.json` here.
+
+Before copying, the script compares `hls.min.js`, `videojs.min.js` and `shipped-libraries.json`
+byte for byte with the package's vendor exports. Android ships the existing media assets once.
+If the check fails, reconcile the [vendor build](../videojs-bundle/README.md) and the reader pin.
+
+[NovelReaderBridge](../../src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/text/webview/NovelReaderBridge.kt)
+requires WebView 138.0.7204.181 or newer with Web Message Listener support. Each document gets a
+fresh ID and protocol v1 transport. [NovelWebViewDocumentBuilder](../../src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/text/webview/NovelWebViewDocumentBuilder.kt)
+places `#nekori-reader-config` before `reader.js` and loads HLS then Video.js for video chapters.
+Source scripts use `window.nekori`. The [headless downloader](../../src/main/java/eu/kanade/tachiyomi/data/download/video/VideoChapterDownloader.kt)
+loads HLS and `download.js` instead.
+
+## Update the pin
+
+Replace the SHA in the `@nekori/reader` dependency with a published NekoriReader commit. From this
+directory, regenerate the archive and lock entry, then verify a clean host install:
+
+```sh
+npm run pack:reader
+npm install --package-lock-only --ignore-scripts
+npm ci --ignore-scripts
 npm run check
-npm run browser
-npm pack
 ```
 
-To refresh the independent Electron dev client, build here and copy the output explicitly:
-
-```sh
-npm run build
-node sync-dev-client.mjs /path/to/nekori-plugins
-```
-
-The script copies the self-contained ESM runtime, declarations, CSS and offline media vendors to
-`nekori-plugins/public/static/novel-reader/`. The plugin repository consumes that local snapshot;
-its installation and normal builds do not need this checkout or a reader package dependency.
-
-`.github/workflows/reader-checks.yml` runs TypeScript checking, ESLint, build and Node tests,
-separately from APK build/release workflows. ESLint includes final-newline, tab and trailing-space
-style checks for TypeScript sources. `npm test` excludes `*.browser.test.mjs`; Chromium acceptance
-tests run only with the explicit `npm run browser` command and are not run on Ubuntu CI.
-Gradle still builds the runtime assets required by the APK.
-
-The browser bundle targets Chromium 138, matching Nekori's minimum supported Android System
-WebView. The separate headless download bundle is built from `src/entries/download.ts`; the
-upstream-compatible Video.js bundle remains independently built from `app/tools/videojs-bundle`.
-
-## Embedding the runtime
-
-The package exposes the reader factory and its host adapter. The embedding application supplies
-the versioned Web Message Listener transport and the parsed document configuration; the runtime
-does not discover native bridges from ambient globals. The transport forwards the native message
-event's `data` value to `onmessage` and posts serialized protocol envelopes back to native:
-
-```ts
-import {
-  createReader,
-  createRuntimeHost,
-  type NativeReaderTransport,
-  type ReaderConfig,
-} from '@nekori/reader';
-
-declare const config: ReaderConfig; // Read and validate nekori-reader-config JSON.
-declare const webMessageListener: {
-  postMessage(message: string): void;
-  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-};
-
-const transport: NativeReaderTransport = {
-  postMessage: (message) => webMessageListener.postMessage(message),
-  onmessage: null,
-};
-webMessageListener.addEventListener('message', (event) => transport.onmessage?.(event));
-
-const root = document.documentElement; // The reader root can be created later in the body.
-const host = createRuntimeHost({ root, config, transport });
-const reader = createReader({ root, host, config });
-await reader.ready; // Controllers are initialized and native has received `ready`.
-```
-
-The native side must implement the same `protocolVersion: 1` envelopes and bind a fresh
-`documentId` to the WebView document before accepting messages. Construct the host before page
-source scripts run so its captured fetch and early message handling are in place. `createReader`
-starts the host lifecycle; callers should dispose the returned reader when the document is torn
-down. `host.fetch` uses the configured HTTP proxy while `host.fetchNative` bypasses that proxy for
-browser-local resources and media sinks.
-
-Android requires WebView **138.0.7204.181 or newer**. Reader, headless download and loading skeleton
-assets are built independently; widget construction uses VanJS. Kotlin remains responsible for
-chapter loading, speech synthesis, persistence, AI and protected-media policy.
-
-Source scripts use `window.nekori`, whose declaration is included when importing this package:
-
-```ts
-import '@nekori/reader';
-
-const reader = window.nekori;
-if (!reader) throw new Error('The reader document has not started');
-await reader.ready;
-const player = reader.player;
-if (!player) throw new Error('This document has no media player');
-await player.playHls('https://example.com/video.m3u8');
-```
-
-The DOM hooks are `.nekori-reader`, `.nekori-chapter` and `data-nekori-chapter-id`. Existing
-`--reader-*` font, color and margin variables remain available. User CSS/JS code and snippet
-metadata are stored unchanged. Source custom assets run against the new API; LNReader source-data
-operations remain handled by the separate native plugin runtime. The old frontend globals and event
-aliases are not part of this package. Legacy offline chapter markers are decoded at the native load
-boundary into in-memory chapter policy; the downloaded HTML is not rewritten. The package is private
-and its `npm pack` command creates a local archive for inspection.
-
-When the host owns speech preprocessing, provide `ttsNormalizationRules` as pattern/replacement
-data. The Android adapter supplies its existing native rules so extraction, highlighting and seeks
-use the same paragraph indices. Without host rules, the reusable runtime trims leaf-block text.
+Review the resolved filename and integrity alongside the Electron consumer. Keep the manifest and
+lockfile together; `.reader/`, `node_modules/` and `dist/` are generated.

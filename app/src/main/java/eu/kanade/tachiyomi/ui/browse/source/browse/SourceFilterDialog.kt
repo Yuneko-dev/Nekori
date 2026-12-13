@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -37,6 +37,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,82 +108,80 @@ fun SourceFilterDialog(
     onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
     onFetchFilterSuggestions: FilterSuggestionsFetcher? = null,
 ) {
-    val updateFilters = { onUpdate(filters) }
-    var showSaveDialog by remember { mutableStateOf(false) }
-    // Reset remounts the list so fields with local drafts clear with the filter state.
-    var resetVersion by remember { mutableIntStateOf(0) }
-
-    AdaptiveSheet(onDismissRequest = onDismissRequest) {
-        LazyColumn {
-            stickyHeader {
-                Row(
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.background)
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = {
-                        onReset()
-                        resetVersion++
-                    }) {
-                        Text(
-                            text = stringResource(MR.strings.action_reset),
-                            style = LocalTextStyle.current.copy(
-                                color = MaterialTheme.colorScheme.primary,
-                            ),
-                        )
-                    }
-
-                    // Save icon
-                    IconButton(onClick = { showSaveDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Save,
-                            contentDescription = stringResource(TDMR.strings.browse_filter_save_preset_cd),
-                        )
-                    }
-
-                    // Open presets modal instead of dropdown
-                    IconButton(onClick = onOpenPresets) {
-                        Icon(
-                            imageVector = Icons.Outlined.BookmarkBorder,
-                            contentDescription = stringResource(TDMR.strings.browse_filter_presets_cd),
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    Button(onClick = {
-                        onFilter()
-                        onDismissRequest()
-                    }) {
-                        Text(stringResource(MR.strings.action_filter))
-                    }
-                }
-                HorizontalDivider()
-            }
-
-            itemsIndexed(
-                items = filters,
-                key = { index, filter -> "$resetVersion:${filter.name}:$index" },
-            ) { index, filter ->
-                FilterItem(
-                    filter = filter,
-                    filterPosition = listOf(index),
-                    resetVersion = resetVersion,
-                    onFetchFilterSuggestions = onFetchFilterSuggestions,
-                    onUpdate = updateFilters,
-                )
-            }
+    SourceFilterSheet(
+        onDismiss = onDismissRequest,
+        onReset = {
+            onReset()
+            true
+        },
+        onApply = {
+            onFilter()
+            onDismissRequest()
+        },
+        onOpenPresets = onOpenPresets,
+        onSavePreset = onSavePreset,
+        currentQuery = currentSearchQuery,
+    ) { resetVersion ->
+        itemsIndexed(
+            items = filters,
+            key = { index, filter -> "$resetVersion:${filter.name}:$index" },
+        ) { index, filter ->
+            FilterItem(
+                filter = filter,
+                filterPosition = listOf(index),
+                resetVersion = resetVersion,
+                onFetchFilterSuggestions = onFetchFilterSuggestions,
+                onUpdate = { onUpdate(filters) },
+            )
         }
     }
+}
 
-    if (showSaveDialog) {
+@Composable
+internal fun SourceFilterSheet(
+    onDismiss: () -> Unit,
+    onReset: () -> Boolean,
+    onApply: () -> Unit,
+    onOpenPresets: () -> Unit,
+    onSavePreset: (String, Boolean, Boolean) -> Unit,
+    currentQuery: String?,
+    canSubmit: Boolean = true,
+    content: LazyListScope.(reset: Int) -> Unit,
+) {
+    var save by rememberSaveable { mutableStateOf(false) }
+    var reset by rememberSaveable { mutableIntStateOf(0) }
+    AdaptiveSheet(onDismissRequest = onDismiss) {
+        LazyColumn {
+            stickyHeader {
+                Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { if (onReset()) reset++ }) {
+                            Text(stringResource(MR.strings.action_reset))
+                        }
+                        IconButton(onClick = { save = true }, enabled = canSubmit) {
+                            Icon(Icons.Filled.Save, stringResource(TDMR.strings.browse_filter_save_preset_cd))
+                        }
+                        IconButton(onClick = onOpenPresets) {
+                            Icon(Icons.Outlined.BookmarkBorder, stringResource(TDMR.strings.browse_filter_presets_cd))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Button(onClick = onApply, enabled = canSubmit) {
+                            Text(stringResource(MR.strings.action_filter))
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            content(reset)
+        }
+    }
+    if (save) {
         SavePresetDialog(
-            hasSearchText = !currentSearchQuery.isNullOrBlank(),
-            onDismiss = { showSaveDialog = false },
-            onSave = { name, setAsDefault, includeSearchText ->
-                onSavePreset(name, setAsDefault, includeSearchText)
-                showSaveDialog = false
+            hasSearchText = !currentQuery.isNullOrBlank(),
+            onDismiss = { save = false },
+            onSave = { name, default, query ->
+                onSavePreset(name, default, query)
+                save = false
             },
         )
     }
@@ -378,6 +377,7 @@ private fun AutocompleteTextItem(
         FilterSuggestionPopup(
             visible = autocomplete.suggestions.isNotEmpty(),
             suggestions = autocomplete.suggestions,
+            label = { it.label },
             onSelect = autocomplete.select,
             onDismiss = autocomplete.dismiss,
             anchorBounds = fieldBounds,
@@ -425,31 +425,16 @@ private fun MultiTextFilterItem(
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
                 filter.state.forEach { chip ->
-                    InputChip(
-                        selected = false,
-                        onClick = {
+                    SourceMultiTextChip(
+                        label = chip,
+                        onEdit = {
                             input = chip
                             filter.state = filter.state - chip
                             onUpdate()
                         },
-                        label = {
-                            Text(
-                                text = chip,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(MR.strings.action_remove),
-                                modifier = Modifier
-                                    .clickable {
-                                        filter.state = filter.state - chip
-                                        onUpdate()
-                                    }
-                                    .padding(4.dp),
-                            )
+                        onRemove = {
+                            filter.state = filter.state - chip
+                            onUpdate()
                         },
                     )
                 }
@@ -500,11 +485,36 @@ private fun MultiTextFilterItem(
         FilterSuggestionPopup(
             visible = autocomplete.suggestions.isNotEmpty(),
             suggestions = autocomplete.suggestions,
+            label = { it.label },
             onSelect = autocomplete.select,
             onDismiss = autocomplete.dismiss,
             anchorBounds = fieldBounds,
         )
     }
+}
+
+@Composable
+internal fun SourceMultiTextChip(
+    label: String,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    editEnabled: Boolean = true,
+) {
+    InputChip(
+        selected = selected,
+        enabled = enabled && editEnabled,
+        onClick = onEdit,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = {
+            Icon(
+                Icons.Filled.Close,
+                stringResource(MR.strings.action_remove),
+                modifier = Modifier.clickable(enabled = enabled, onClick = onRemove).padding(4.dp),
+            )
+        },
+    )
 }
 
 private fun addMultiTextValues(
@@ -565,10 +575,11 @@ private fun Filter<*>.isSet(): Boolean =
     }
 
 @Composable
-private fun FilterSuggestionPopup(
+internal fun <T> FilterSuggestionPopup(
     visible: Boolean,
-    suggestions: List<FilterSuggestion>,
-    onSelect: (FilterSuggestion) -> Unit,
+    suggestions: List<T>,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
     anchorBounds: Rect?,
 ) {
@@ -607,6 +618,7 @@ private fun FilterSuggestionPopup(
     ) {
         FilterSuggestionList(
             suggestions = suggestions,
+            label = label,
             onSelect = onSelect,
             modifier = Modifier.width(popupWidth),
         )
@@ -614,9 +626,10 @@ private fun FilterSuggestionPopup(
 }
 
 @Composable
-private fun FilterSuggestionList(
-    suggestions: List<FilterSuggestion>,
-    onSelect: (FilterSuggestion) -> Unit,
+private fun <T> FilterSuggestionList(
+    suggestions: List<T>,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -632,7 +645,7 @@ private fun FilterSuggestionList(
     ) {
         suggestions.forEach { suggestion ->
             Text(
-                text = suggestion.label,
+                text = label(suggestion),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,

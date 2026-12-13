@@ -20,7 +20,7 @@ export function buildHlsSource(_url: string, config: Record<string, unknown>, de
     type: "application/vnd.apple.mpegurl",
     engine: {
       // Vendor HLS patch option; it stays paired with the upstream bundle's capture hook.
-      hlsJs: { debug, ...config, tsundokuCaptureFragments: false },
+      hlsJs: { debug, ...config, nekoriCaptureFragments: false },
     },
   };
 }
@@ -35,7 +35,7 @@ export function buildHlsDownloadConfig(config: Record<string, unknown>, debug: b
     progressive: false,
     startFragPrefetch: false,
     // Vendor HLS patch option; it stays paired with the upstream bundle's capture hook.
-    tsundokuCaptureFragments: true,
+    nekoriCaptureFragments: true,
   };
 }
 

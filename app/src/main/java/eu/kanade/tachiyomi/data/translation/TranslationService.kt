@@ -831,12 +831,15 @@ class TranslationService(
             throw IllegalStateException("Source ${source.name} is not a novel source")
         }
 
-        val page = Page(0, chapter.url, chapter.url)
+        val page = Page(0, chapter.url, chapter.url).apply { workPath = manga.url }
 
         _progressState.update { it.copy(currentChapterProgress = PROGRESS_FETCH_START) }
 
         val content = try {
-            source.fetchChapterContent(page).also { it.requireDownloadable() }.html
+            source.fetchChapterContent(page).also {
+                it.requireDownloadable()
+                check(TranslationCachePolicy.canPersist(it)) { "Chapter does not allow persistent translation" }
+            }.html
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to fetch novel page text for chapter: ${chapter.name}" }
             throw e
@@ -918,7 +921,7 @@ class TranslationService(
     /**
      * Translate chapter content in real-time (for reader).
      * Translates the same HTML fragments as LNReader and writes them back into the original DOM.
-     * Saves translations to database for future use.
+     * Reuses and saves translations only when the chapter's policy permits caching.
      */
     suspend fun translateChapterContent(
         content: String,
@@ -928,6 +931,7 @@ class TranslationService(
         forceRetranslate: Boolean = false,
         onProgress: (Float) -> Unit = {},
         target: NovelTarget? = null,
+        cacheAllowed: Boolean = true,
     ): String {
         if (!translationPreferences.translationEnabled().get()) {
             return content
@@ -941,10 +945,13 @@ class TranslationService(
             return content
         }
 
-        if (locator != null && !forceRetranslate) {
-            val existingTranslation = translatedChapterRepository.getTranslatedChapter(locator, tgtLang)
+        val cacheLocator = locator?.takeIf { cacheAllowed }
+        if (cacheLocator != null && !forceRetranslate) {
+            val existingTranslation = translatedChapterRepository.getTranslatedChapter(cacheLocator, tgtLang)
             if (TranslationCachePolicy.shouldServeCached(existingTranslation, forceRetranslate)) {
-                logcat(LogPriority.DEBUG) { "Using cached translation for ${locator.chapterName} (lang: $tgtLang)" }
+                logcat(LogPriority.DEBUG) {
+                    "Using cached translation for ${cacheLocator.chapterName} (lang: $tgtLang)"
+                }
                 return existingTranslation!!.translatedContent
             }
         }
@@ -1014,7 +1021,7 @@ class TranslationService(
 
         val translatedHtml = translationPlan.apply(contiguousTranslationPrefix(translatedChunks))
         return translatedHtml.also {
-            if (locator != null) {
+            if (cacheLocator != null) {
                 val translatedChapter = TranslatedChapter(
                     chapterId = 0,
                     mangaId = 0,
@@ -1024,10 +1031,10 @@ class TranslationService(
                     dateTranslated = System.currentTimeMillis(),
                 )
                 try {
-                    translatedChapterRepository.upsertTranslation(locator, translatedChapter)
-                    logcat(LogPriority.DEBUG) { "Saved translation for ${locator.chapterName} (lang: $tgtLang)" }
+                    translatedChapterRepository.upsertTranslation(cacheLocator, translatedChapter)
+                    logcat(LogPriority.DEBUG) { "Saved translation for ${cacheLocator.chapterName} (lang: $tgtLang)" }
                 } catch (e: CancellationException) {
-                    logcat(LogPriority.DEBUG) { "Translation save was cancelled for ${locator.chapterName}" }
+                    logcat(LogPriority.DEBUG) { "Translation save was cancelled for ${cacheLocator.chapterName}" }
                     throw e
                 } catch (e: Exception) {
                     logcat(LogPriority.ERROR, e) { "Failed to save translation" }

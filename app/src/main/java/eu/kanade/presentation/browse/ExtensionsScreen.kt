@@ -1,8 +1,6 @@
 package eu.kanade.presentation.browse
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,14 +40,14 @@ import androidx.compose.ui.unit.dp
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.browse.components.BaseBrowseItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
+import eu.kanade.presentation.browse.components.ExtensionPill
+import eu.kanade.presentation.browse.components.PluginTypePill
 import eu.kanade.presentation.components.WarningBanner
-import eu.kanade.presentation.manga.components.DotSeparatorNoSpaceText
 import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionScreenState
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
-import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
@@ -63,7 +60,6 @@ import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.theme.header
 import tachiyomi.presentation.core.util.plus
-import tachiyomi.presentation.core.util.secondaryItemAlpha
 
 @Composable
 fun ExtensionScreen(
@@ -205,22 +201,7 @@ private fun ExtensionContent(
             items(
                 items = items,
                 contentType = { "item" },
-                key = { item ->
-                    when (val extension = item.extension) {
-                        is Extension.Untrusted -> {
-                            "extension-untrusted-${extension.pkgName}-${extension.versionCode}-${extension.signatureHash}"
-                        }
-                        is Extension.Installed -> {
-                            "extension-installed-${extension.pkgName}-${extension.versionCode}-${extension.hasUpdate}-${extension.isObsolete}"
-                        }
-                        is Extension.Available -> {
-                            "extension-available-${extension.pkgName}-${extension.versionCode}-${extension.store.indexUrl}"
-                        }
-                        is Extension.JsPlugin -> {
-                            "extension-js-${extension.pkgName}-${extension.repoUrl}"
-                        }
-                    }
-                },
+                key = { it.key },
             ) { item ->
                 ExtensionItem(
                     modifier = Modifier.animateItem(),
@@ -309,43 +290,24 @@ private fun ExtensionItem(
 ) {
     val (extension, installStep) = item
     BaseBrowseItem(
-        modifier = modifier
-            .combinedClickable(
-                onClick = { onClickItem(extension) },
-                onLongClick = { onLongClickItem(extension) },
-            ),
+        modifier = modifier,
         onClickItem = { onClickItem(extension) },
         onLongClickItem = { onLongClickItem(extension) },
         icon = {
-            Box(
-                modifier = Modifier
-                    .size(40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val idle = installStep.isCompleted()
-                if (!idle) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(40.dp),
-                        strokeWidth = 2.dp,
-                    )
+            if (installStep.isCompleted()) {
+                ExtensionIcon(extension, Modifier.size(40.dp))
+            } else {
+                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(40.dp), strokeWidth = 2.dp)
+                    ExtensionIcon(extension, Modifier.size(24.dp))
                 }
-
-                val padding by animateDpAsState(
-                    targetValue = if (idle) 0.dp else 8.dp,
-                    label = "iconPadding",
-                )
-                ExtensionIcon(
-                    extension = extension,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(padding),
-                )
             }
         },
         action = {
             ExtensionItemActions(
                 extension = extension,
                 installStep = installStep,
+                onClickItem = onClickItem,
                 onClickItemCancel = onClickItemCancel,
                 onClickItemAction = onClickItemAction,
                 onClickItemSecondaryAction = onClickItemSecondaryAction,
@@ -353,8 +315,7 @@ private fun ExtensionItem(
         },
     ) {
         ExtensionItemContent(
-            extension = extension,
-            installStep = installStep,
+            item = item,
             modifier = Modifier.weight(1f),
         )
     }
@@ -362,10 +323,10 @@ private fun ExtensionItem(
 
 @Composable
 private fun ExtensionItemContent(
-    extension: Extension,
-    installStep: InstallStep,
+    item: ExtensionUiModel.Item,
     modifier: Modifier = Modifier,
 ) {
+    val (extension, installStep, facts) = item
     Column(
         modifier = modifier.padding(start = MaterialTheme.padding.medium),
     ) {
@@ -375,72 +336,56 @@ private fun ExtensionItemContent(
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
-        // Won't look good but it's not like we can ellipsize overflowing content
+        val repoName = when (extension) {
+            is Extension.JsPlugin -> extension.repoName
+            is Extension.Installed -> extension.store?.name
+            is Extension.Available -> extension.store.name
+            is Extension.Untrusted -> null
+        }
+        if (!repoName.isNullOrBlank()) {
+            Text(
+                text = repoName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         FlowRow(
-            modifier = Modifier.secondaryItemAlpha(),
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            ProvideTextStyle(value = MaterialTheme.typography.bodySmall) {
-                var hasAlreadyShownAnElement = false
-                if (extension is Extension.Installed && extension.lang.isNotEmpty()) {
-                    hasAlreadyShownAnElement = true
-                    Text(
-                        text = LocaleHelper.getSourceDisplayName(extension.lang, LocalContext.current),
-                    )
-                }
-
-                if (extension.versionName.isNotEmpty()) {
-                    if (hasAlreadyShownAnElement) DotSeparatorNoSpaceText()
-                    hasAlreadyShownAnElement = true
-                    Text(
-                        text = extension.versionName,
-                    )
-                }
-
-                val warning = when {
-                    extension is Extension.Untrusted -> MR.strings.ext_untrusted
-                    extension is Extension.Installed && extension.isObsolete -> MR.strings.ext_obsolete
-                    extension.isNsfw && extension is Extension.JsPlugin -> null
-                    extension.isNsfw -> MR.strings.ext_nsfw_short
-                    else -> null
-                }
-                if (warning != null) {
-                    if (hasAlreadyShownAnElement) DotSeparatorNoSpaceText()
-                    hasAlreadyShownAnElement = true
-                    Text(
-                        text = stringResource(warning).uppercase(),
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (extension is Extension.Installed && !extension.isShared) {
-                    if (hasAlreadyShownAnElement) DotSeparatorNoSpaceText()
-                    Text(
-                        text = stringResource(MR.strings.ext_installer_private),
-                    )
-                }
-
-                if (extension is Extension.JsPlugin && extension.isNsfw) {
-                    if (hasAlreadyShownAnElement) DotSeparatorNoSpaceText()
-                    hasAlreadyShownAnElement = true
-                    Text(
-                        text = "18+",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-
-                if (!installStep.isCompleted()) {
-                    DotSeparatorNoSpaceText()
-                    Text(
-                        text = when (installStep) {
-                            InstallStep.Pending -> stringResource(MR.strings.ext_pending)
-                            InstallStep.Downloading -> stringResource(MR.strings.ext_downloading)
-                            InstallStep.Installing -> stringResource(MR.strings.ext_installing)
-                            else -> error("Must not show non-install process text")
-                        },
-                    )
-                }
+            if (facts.isNotEmpty()) {
+                Text(
+                    text = facts,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val status = when (installStep) {
+                InstallStep.Pending -> MR.strings.ext_pending
+                InstallStep.Downloading -> MR.strings.ext_downloading
+                InstallStep.Installing -> MR.strings.ext_installing
+                else -> null
+            }
+            if (status != null) ExtensionPill(stringResource(status), MaterialTheme.colorScheme.primary)
+            if (extension is Extension.JsPlugin) PluginTypePill(extension.defaultContentType)
+            if (extension is Extension.Untrusted) {
+                ExtensionPill(stringResource(MR.strings.ext_untrusted), MaterialTheme.colorScheme.error)
+            }
+            if ((extension is Extension.Installed && extension.isObsolete) ||
+                (extension is Extension.JsPlugin && extension.isObsolete)
+            ) {
+                ExtensionPill(stringResource(MR.strings.ext_obsolete), MaterialTheme.colorScheme.error)
+            }
+            if (extension.isNsfw) {
+                ExtensionPill(stringResource(MR.strings.ext_nsfw_short), MaterialTheme.colorScheme.error)
+            }
+            if (extension is Extension.Installed && !extension.isShared) {
+                ExtensionPill(stringResource(MR.strings.ext_installer_private))
             }
         }
     }
@@ -450,6 +395,7 @@ private fun ExtensionItemContent(
 private fun ExtensionItemActions(
     extension: Extension,
     installStep: InstallStep,
+    onClickItem: (Extension) -> Unit,
     modifier: Modifier = Modifier,
     onClickItemCancel: (Extension) -> Unit = {},
     onClickItemAction: (Extension) -> Unit = {},
@@ -528,7 +474,7 @@ private fun ExtensionItemActions(
                     }
                     is Extension.JsPlugin -> {
                         if (extension.isInstalled) {
-                            IconButton(onClick = { onClickItemAction(extension) }) {
+                            IconButton(onClick = { onClickItem(extension) }) {
                                 Icon(
                                     imageVector = Icons.Outlined.Settings,
                                     contentDescription = stringResource(MR.strings.action_settings),

@@ -43,9 +43,14 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.translation.TranslationJob
 import eu.kanade.tachiyomi.data.translation.TranslationService
+import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
+import eu.kanade.tachiyomi.jsplugin.ScreenPluginWorkflow
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
+import eu.kanade.tachiyomi.source.observeMissingSource
 import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
@@ -105,6 +110,8 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
+import tachiyomi.domain.source.model.SourceNotInstalledException
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.track.interactor.GetTracks
@@ -161,12 +168,19 @@ class MangaViewModel(
     private val syncChaptersWithSource: SyncChaptersWithSource = Injekt.get(),
     private val novelStructureRepository: NovelStructureRepository = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
+    private val requestedPluginSessionId: String? = null,
 ) : StateViewModel<MangaViewModel.State>(State.Loading) {
+
+    private val pluginWorkflow = ScreenPluginWorkflow { plugin ->
+        Injekt.get<PluginWorkflowSessions>().acquire(plugin, requestedPluginSessionId)
+    }
+    val pluginSessionId: String? get() = pluginWorkflow.sessionId
 
     companion object {
         val MANGA_ID_KEY = CreationExtras.Key<Long>()
 
         val IS_FROM_SOURCE_KEY = CreationExtras.Key<Boolean>()
+        val PLUGIN_SESSION_KEY = CreationExtras.Key<String>()
 
         val Factory = viewModelFactory {
             initializer {
@@ -174,6 +188,7 @@ class MangaViewModel(
                     context = Injekt.get<Application>(),
                     mangaId = get(MANGA_ID_KEY)!!,
                     isFromSource = get(IS_FROM_SOURCE_KEY)!!,
+                    requestedPluginSessionId = get(PLUGIN_SESSION_KEY),
                 )
             }
         }
@@ -214,6 +229,7 @@ class MangaViewModel(
     private var pageLoadJob: Job? = null
 
     override fun onCleared() {
+        pluginWorkflow.close()
         val currentManga = manga
         if (currentManga != null && currentManga.favorite) {
             getLibraryManga.applyMangaDetailUpdateSync(currentManga.id) { currentManga }
@@ -319,8 +335,9 @@ class MangaViewModel(
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapterListItems.isEmpty()
 
-            // Show what we have earlier
-            val source = sourceManager.getOrStub(manga.source)
+            // Publish the library and downloads even if the plugin cannot start.
+            val rawSource = sourceManager.getOrStub(manga.source)
+            val source = if (rawSource is JsSource) StubSource.from(rawSource) else rawSource
             val novelStructure = novelStructureDeferred.await()
             mutableState.update {
                 State.Success(
@@ -343,6 +360,12 @@ class MangaViewModel(
                 )
             }
 
+            viewModelScope.launchIO {
+                sourceManager.observeMissingSource(manga.source).collect { missing ->
+                    updateSuccessState { it.copy(isSourceMissing = missing) }
+                }
+            }
+
             // Start observe tracking since it only needs mangaId
             observeTrackers()
 
@@ -353,11 +376,27 @@ class MangaViewModel(
                     fetchDetails = needRefreshInfo,
                     fetchChapters = needRefreshChapter,
                 )
+            } else if (source is StubSource) {
+                try {
+                    liveSource(source)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN, e) { "Showing cached library details without a live source" }
+                }
             }
 
             // Initial loading finished
             updateSuccessState { it.copy(isRefreshingData = false) }
         }
+    }
+
+    private suspend fun liveSource(source: Source): Source {
+        if (source !is StubSource) return source
+        val registered = sourceManager.awaitSource(source.id) ?: throw SourceNotInstalledException()
+        val live = if (registered is JsSource) pluginWorkflow.bind(registered) else registered
+        updateSuccessState { it.copy(source = live) }
+        return live
     }
 
     fun toggleSourceNameVisibility() {
@@ -391,12 +430,13 @@ class MangaViewModel(
         val state = successState ?: return
         try {
             withIOContext {
-                val host = state.source.rateLimitHost()
+                val source = liveSource(state.source)
+                val host = source.rateLimitHost()
                 // The user is actively looking at this screen waiting on the result - don't
                 // make them sit through the same pacing meant for large unattended batch jobs.
                 val update = InteractiveRateLimitBypass.bypassing(host) {
                     updateMangaFromRemote(
-                        source = state.source,
+                        source = source,
                         manga = state.manga,
                         fetchDetails = fetchDetails,
                         fetchChapters = fetchChapters,
@@ -469,7 +509,6 @@ class MangaViewModel(
 
     private fun loadPage(page: String, forceRefresh: Boolean = false) {
         val current = successState ?: return
-        val source = current.source as? PagedNovelSource ?: return
         if (!forceRefresh && current.loadingSection == page) return
 
         pageLoadJob?.cancel()
@@ -481,8 +520,10 @@ class MangaViewModel(
                 )
             }
             try {
-                val chapters = source.getPage(current.manga.url, page, forceRefresh)
-                syncChaptersWithSource.awaitPage(chapters, current.manga, current.source, page)
+                val source = liveSource(current.source)
+                val paged = source as? PagedNovelSource ?: throw SourceNotInstalledException()
+                val chapters = paged.getPage(current.manga.url, page, forceRefresh)
+                syncChaptersWithSource.awaitPage(chapters, current.manga, source, page)
                 val refreshedChapters = getMangaAndChapters.awaitChapters(
                     current.manga.id,
                     applyScanlatorFilter = true,
@@ -1459,6 +1500,16 @@ class MangaViewModel(
         }
     }
 
+    fun setChapterThumbnail(enabled: Boolean) {
+        val manga = successState?.manga ?: return
+        viewModelScope.launchNonCancellable {
+            setMangaChapterFlags.awaitSetChapterThumbnail(
+                manga,
+                if (enabled) Manga.CHAPTER_THUMBNAIL_MASK else 0L,
+            )
+        }
+    }
+
     fun resetToDefaultSettings() {
         val manga = successState?.manga ?: return
         viewModelScope.launchNonCancellable {
@@ -2159,6 +2210,7 @@ class MangaViewModel(
             val similarNovels: List<MangaWithChapterCount> = emptyList(),
             val categories: List<Category> = emptyList(),
             val showSourceName: Boolean = true,
+            val isSourceMissing: Boolean = false,
             val novelStructure: NovelStructureSnapshot? = null,
             val selectedSection: String? = null,
             val loadingSection: String? = null,
@@ -2166,6 +2218,11 @@ class MangaViewModel(
         ) : State {
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()
+            }
+
+            val chapterThumbnailRatio by lazy {
+                val ratios = chapters.mapNotNull { it.chapter.thumbnail?.aspectRatio }.sorted()
+                ratios.getOrNull(ratios.size / 2)?.coerceIn(0.5, 2.0)?.toFloat() ?: 1f
             }
 
             /** One scope for the offline tools and their menu visibility. */

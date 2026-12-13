@@ -14,7 +14,7 @@ export interface HlsEventData {
   readonly frag?: HlsFragment;
   readonly payload?: ArrayBuffer | Uint8Array;
   // Vendor HLS patch output; keep paired with the upstream bundle's init-segment hook.
-  readonly tracks?: { readonly video?: { readonly tsundokuInitSegment?: Uint8Array } };
+  readonly tracks?: { readonly video?: { readonly nekoriInitSegment?: Uint8Array } };
   readonly data?: Uint8Array;
   readonly details?: string | { readonly live?: boolean; readonly fragments?: HlsFragment[] };
   readonly audioTracks?: readonly { readonly url?: string }[];

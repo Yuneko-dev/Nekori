@@ -44,6 +44,9 @@ interface MangaRepository {
     /** Raw [Manga.memo] JSON for a manga, used for per-field custom metadata overrides. */
     suspend fun getMemo(mangaId: Long): JsonObject
 
+    /** Build and commit an update against live memo in one transaction; callback must not suspend or do I/O. */
+    suspend fun updateWithMemo(mangaId: Long, buildUpdate: (JsonObject) -> MangaUpdate?): MangaUpdate?
+
     /** Clear operations throw on failure, including cancellation; a normal return means SQL completed. */
     suspend fun clearDescriptionsForMangaIds(ids: List<Long>)
 

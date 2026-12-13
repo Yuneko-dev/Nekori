@@ -20,9 +20,10 @@ internal data class ParsedCookie(
     val domain: String?,
     val path: String?,
     val expiresAt: Long?,
-    val secure: Boolean,
-    val httpOnly: Boolean,
+    val secure: Boolean?,
+    val httpOnly: Boolean?,
     val sameSite: String?,
+    val hostOnly: Boolean?,
 )
 
 internal fun readCookieHeaders(
@@ -60,25 +61,30 @@ internal fun parseCookieReadResult(
         if (header.isBlank()) {
             emptyList()
         } else {
-            HttpCookie.parse(header).mapNotNull { cookie ->
-                if (cookie.name.isEmpty() || cookie.value.isEmpty()) {
-                    null
-                } else {
-                    ParsedCookie(
-                        name = cookie.name,
-                        value = cookie.value,
-                        domain = cookie.domain,
-                        path = cookie.path,
-                        expiresAt = if (hasAttributes) {
-                            expirationTime(header, parsedAtMillis, cookie.maxAge)
-                        } else {
-                            null
-                        },
-                        secure = cookie.secure,
-                        httpOnly = cookie.isHttpOnly,
-                        sameSite = if (hasAttributes) parseSameSiteAttribute(header) else null,
-                    )
+            val cookies = HttpCookie.parse(header)
+            require(!hasAttributes || cookies.size == 1) { "Invalid native cookie read" }
+            cookies.map { cookie ->
+                require(cookie.name.isNotEmpty()) { "Invalid native cookie read" }
+                if (hasAttributes && DOMAIN_ATTRIBUTE.containsMatchIn(header)) {
+                    require(!cookie.domain.isNullOrBlank()) { "Invalid native cookie domain metadata" }
                 }
+                ParsedCookie(
+                    name = cookie.name,
+                    value = cookie.value,
+                    domain = if (hasAttributes) cookie.domain else null,
+                    path = if (hasAttributes) cookie.path else null,
+                    expiresAt = if (hasAttributes) {
+                        expirationTime(header, parsedAtMillis, cookie.maxAge)
+                    } else {
+                        null
+                    },
+                    secure = if (hasAttributes) cookie.secure else null,
+                    httpOnly = if (hasAttributes) cookie.isHttpOnly else null,
+                    sameSite = if (hasAttributes) parseSameSiteAttribute(header) else null,
+                    // GET_COOKIE_INFO serializes stored domains, including host-only domains.
+                    // Parsing its always-present Domain as Set-Cookie would mislabel host-only.
+                    hostOnly = if (hasAttributes) cookie.domain?.let { !it.startsWith('.') } else null,
+                )
             }
         }
     }
@@ -127,3 +133,4 @@ private val EXPIRES_ATTRIBUTE =
     Regex("(?:^|;)\\s*expires\\s*=\\s*([^;]*)", RegexOption.IGNORE_CASE)
 private val SAME_SITE_ATTRIBUTE =
     Regex("(?:^|;)\\s*samesite\\s*=\\s*([^;]*)", RegexOption.IGNORE_CASE)
+private val DOMAIN_ATTRIBUTE = Regex(";\\s*domain\\s*(?:=|;|$)", RegexOption.IGNORE_CASE)

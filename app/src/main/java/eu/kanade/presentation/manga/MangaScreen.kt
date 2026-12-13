@@ -59,6 +59,7 @@ import eu.kanade.presentation.manga.components.MangaToolbar
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
 import eu.kanade.presentation.manga.components.NovelSectionNavigation
 import eu.kanade.presentation.util.formatChapterNumber
+import eu.kanade.tachiyomi.data.coil.ChapterThumbnailImage
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
@@ -71,7 +72,6 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.service.missingChaptersCount
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.TwoPanelBox
@@ -82,6 +82,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.shouldExpandFAB
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Instant
@@ -155,6 +156,7 @@ fun MangaScreen(
     onInvertSelection: () -> Unit,
 ) {
     val context = LocalContext.current
+    val sourceName = if (showSourceName) remember(state.source) { state.source.getNameForMangaInfo() } else ""
     val onCopyTagToClipboard: (tag: String) -> Unit = {
         if (it.isNotEmpty()) {
             context.copyToClipboard(it, it)
@@ -201,7 +203,7 @@ fun MangaScreen(
             onExportEpubClicked = onExportEpubClicked,
             onSearchChaptersClicked = onSearchChaptersClicked,
             onWordCountClicked = onWordCountClicked,
-            showSourceName = showSourceName,
+            sourceName = sourceName,
             onToggleSourceNameVisibility = onToggleSourceNameVisibility,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -256,7 +258,7 @@ fun MangaScreen(
             onExportEpubClicked = onExportEpubClicked,
             onSearchChaptersClicked = onSearchChaptersClicked,
             onWordCountClicked = onWordCountClicked,
-            showSourceName = showSourceName,
+            sourceName = sourceName,
             onToggleSourceNameVisibility = onToggleSourceNameVisibility,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -321,7 +323,7 @@ private fun MangaScreenSmallImpl(
     onExportEpubClicked: (() -> Unit)?,
     onSearchChaptersClicked: (() -> Unit)?,
     onWordCountClicked: (() -> Unit)?,
-    showSourceName: Boolean,
+    sourceName: String,
     onToggleSourceNameVisibility: (() -> Unit)?,
 
     // For bottom action menu
@@ -490,8 +492,8 @@ private fun MangaScreenSmallImpl(
                             isTabletUi = false,
                             appBarPadding = topPadding,
                             manga = state.manga,
-                            sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
-                            isStubSource = remember { state.source is StubSource },
+                            sourceName = sourceName,
+                            isSourceMissing = state.isSourceMissing,
                             categories = state.categories,
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,
@@ -580,6 +582,7 @@ private fun MangaScreenSmallImpl(
                         context = context,
                         manga = state.manga,
                         chapters = listItem,
+                        thumbnailRatio = state.chapterThumbnailRatio,
                         isAnyChapterSelected = chapters.fastAny { it.selected },
                         chapterSwipeStartAction = chapterSwipeStartAction,
                         chapterSwipeEndAction = chapterSwipeEndAction,
@@ -642,7 +645,7 @@ fun MangaScreenLargeImpl(
     onExportEpubClicked: (() -> Unit)?,
     onSearchChaptersClicked: (() -> Unit)?,
     onWordCountClicked: (() -> Unit)?,
-    showSourceName: Boolean,
+    sourceName: String,
     onToggleSourceNameVisibility: (() -> Unit)?,
 
     // For bottom action menu
@@ -805,8 +808,8 @@ fun MangaScreenLargeImpl(
                             isTabletUi = true,
                             appBarPadding = contentPadding.calculateTopPadding(),
                             manga = state.manga,
-                            sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
-                            isStubSource = remember { state.source is StubSource },
+                            sourceName = sourceName,
+                            isSourceMissing = state.isSourceMissing,
                             categories = state.categories,
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,
@@ -896,6 +899,7 @@ fun MangaScreenLargeImpl(
                                 context = context,
                                 manga = state.manga,
                                 chapters = listItem,
+                                thumbnailRatio = state.chapterThumbnailRatio,
                                 isAnyChapterSelected = chapters.fastAny { it.selected },
                                 chapterSwipeStartAction = chapterSwipeStartAction,
                                 chapterSwipeEndAction = chapterSwipeEndAction,
@@ -991,6 +995,7 @@ private fun LazyListScope.sharedChapterItems(
     context: Context,
     manga: Manga,
     chapters: List<ChapterList>,
+    thumbnailRatio: Float,
     isAnyChapterSelected: Boolean,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
@@ -1015,6 +1020,8 @@ private fun LazyListScope.sharedChapterItems(
                 MissingChapterCountListItem(count = item.count)
             }
             is ChapterList.Item -> {
+                val releaseLabel =
+                    remember(item.chapter.memo) { SourceMetadata.chapter(item.chapter.memo)?.releaseLabel }
                 MangaChapterListItem(
                     title = when (manga.displayMode) {
                         Manga.CHAPTER_DISPLAY_NUMBER -> context.chapterTitleOrNumber("", item.chapter.chapterNumber)
@@ -1040,7 +1047,7 @@ private fun LazyListScope.sharedChapterItems(
                             item.chapter.chapterNumber,
                         )
                     },
-                    date = relativeDateText(item.chapter.dateUpload),
+                    date = releaseLabel ?: relativeDateText(item.chapter.dateUpload),
                     readProgress = item.chapter.lastPageRead
                         .takeIf { !item.chapter.read && it > 0L }
                         ?.let {
@@ -1058,6 +1065,12 @@ private fun LazyListScope.sharedChapterItems(
                             }
                         },
                     scanlator = item.chapter.scanlator.takeIf { !it.isNullOrBlank() },
+                    thumbnailRatio = thumbnailRatio,
+                    thumbnail = if (manga.showChapterThumbnail) {
+                        item.chapter.thumbnail?.let { ChapterThumbnailImage(manga.source, it.url) } ?: manga
+                    } else {
+                        null
+                    },
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
                     hasTranslation = item.hasTranslation,

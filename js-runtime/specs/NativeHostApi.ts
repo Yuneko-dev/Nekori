@@ -6,11 +6,13 @@ import { type CodegenTypes, type TurboModule } from 'react-native';
 // came from (@react-native/codegen/lib/parsers/utils.js:101).
 import * as TurboModuleRegistry from 'react-native/Libraries/TurboModule/TurboModuleRegistry';
 
-/** One unit of work for JavaScript. `args` is JSON, so the payload crosses as a single string. */
+/** Ordered invoke/control channel. Cancel has only kind/id; invoke carries JSON-string args. */
 export type JsCommand = {
+  kind: 'invoke' | 'cancel';
   id: string;
-  method: string;
-  args: string;
+  method?: string;
+  args?: string;
+  sessionId?: string;
 };
 
 /**
@@ -41,14 +43,24 @@ export interface Spec extends TurboModule {
   /** Current value of Settings > Advanced > Default user agent string. */
   getUserAgent(): string;
 
+  /** JSON {database,localStorage?,sessionStorage?,hostState?}; uncaptured document storage is omitted. */
   loadPluginStorage(pluginId: string): Promise<string>;
 
+  /** Ordered mutation array, including {type:'hostState',value:JsonValue}; one native commit. */
   applyPluginStorageMutation(
     pluginId: string,
     mutationJson: string,
   ): Promise<void>;
 
   readonly onCommand: CodegenTypes.EventEmitter<JsCommand>;
+  webViewOpen(id: string, optionsJson: string): Promise<void>;
+  webViewCommand(id: string, commandJson: string): Promise<string | null>;
+  webViewClose(id: string): Promise<void>;
+  readonly onWebViewClosed: CodegenTypes.EventEmitter<{
+    id: string;
+    code: string;
+    message: string;
+  }>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativeHostApi');

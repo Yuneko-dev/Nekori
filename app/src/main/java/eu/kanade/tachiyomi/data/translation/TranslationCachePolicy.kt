@@ -1,16 +1,20 @@
 package eu.kanade.tachiyomi.data.translation
 
+import eu.kanade.tachiyomi.source.model.ChapterContent
 import tachiyomi.domain.translation.model.TranslatedChapter
 
 /**
  * Pure decision helpers for the translation cache. Extracted out of [TranslationService]
  * so the policy is unit-testable without standing up the full service + its dependencies.
  *
- * Contract: once a chapter has any cached translation for a target language, neither the
+ * For cacheable chapters, once a translation exists for a target language, neither the
  * auto-enqueue path nor the inline translate path may hit the translation API. Re-translation
- * is only allowed via an explicit `forceRetranslate=true` request.
+ * is only allowed via an explicit `forceRetranslate=true` request. Source no-cache/checkpoint
+ * policy takes precedence over both reading and writing the translation cache.
  */
 object TranslationCachePolicy {
+
+    fun canPersist(content: ChapterContent): Boolean = !content.noCache && !content.isCheckpoint
 
     /**
      * @return true when the inline [TranslationService.translateChapterContent] call must

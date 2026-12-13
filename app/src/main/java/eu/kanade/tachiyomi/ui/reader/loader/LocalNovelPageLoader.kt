@@ -14,6 +14,10 @@ import kotlinx.coroutines.isActive
 import logcat.LogPriority
 import logcat.logcat
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.source.model.SourceMetadata
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 /**
  * Loader used to load pages for a local novel source.
@@ -22,6 +26,7 @@ class LocalNovelPageLoader(
     private val chapter: ReaderChapter,
     private val source: Source,
     private val forceRefresh: Boolean = false,
+    private val workPath: String? = null,
 ) : PageLoader() {
 
     override var isLocal: Boolean = true
@@ -29,6 +34,8 @@ class LocalNovelPageLoader(
     override suspend fun getPages(): List<ReaderPage> {
         val source = this.source
         val chapter = this.chapter
+        val work = chapter.chapter.manga_id?.takeIf { it > 0 }?.let { Injekt.get<GetManga>().await(it) }
+        val hints = work?.let { SourceMetadata.contentHints(it.memo, chapter.chapter.memo) }
 
         // For HttpSource novels, the "page list" is just a single stub page.
         // Calling source.getPageList() would trigger an unnecessary HTTP request.
@@ -42,10 +49,11 @@ class LocalNovelPageLoader(
 
         return pages.mapIndexed { index, page ->
             ReaderPage(index, page.url, page.imageUrl).also { readerPage ->
-                // If the source already populated page.text (e.g. JsSource.getPageList fetches
-                // and stores the chapter HTML), copy it so loadPage() can skip a redundant fetch.
-                if (!page.text.isNullOrBlank()) {
-                    readerPage.text = page.text
+                readerPage.workPath = workPath ?: page.workPath
+                // Preserve policy when a source supplied preloaded HTML alongside its page list.
+                readerPage.copyChapterContentFrom(page)
+                if (hints != null) readerPage.contentHints = hints
+                if (!page.text.isNullOrBlank() || page.chapterContent?.isDocumentProducer == true) {
                     readerPage.status = Page.State.Ready
                 }
             }
@@ -73,9 +81,14 @@ class LocalNovelPageLoader(
                 // A reload from source must outlive the plugin's chapter-text cache, or it replays
                 // the same HTML for as long as that entry stays fresh.
                 if (forceRefresh) (source as? JsSource)?.invalidateChapterText(page.url)
+                val documentContext = (source as? JsSource)?.captureDocumentContext()
                 val content = source.fetchChapterContent(page)
                 // A source may swallow cancellation or turn it into an ordinary I/O failure.
                 currentCoroutineContext().ensureActive()
+                check(documentContext == null || documentContext.source.isCurrent(documentContext)) {
+                    "Plugin context changed while loading chapter"
+                }
+                page.sourceDocumentContext = documentContext
                 page.chapterContent = content
                 page.status = Page.State.Ready
             } else {

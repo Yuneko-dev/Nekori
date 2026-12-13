@@ -238,7 +238,7 @@ class LibraryCleanupSqlTest {
                         driver,
                         Database(
                             driver,
-                            Chapters.Adapter(MemoColumnAdapter),
+                            Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
                             History.Adapter(DateColumnAdapter),
                             Mangas.Adapter(
                                 genreAdapter = StringListColumnAdapter,

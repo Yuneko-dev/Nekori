@@ -530,8 +530,14 @@ class Downloader(
         )
         val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)!!
         var isVideoDownload = false
+        val chapterPolicies = mutableListOf<ChapterPolicySidecar.Entry>()
+        var chapterRequestScope: eu.kanade.tachiyomi.util.chapter.ChapterRequestScope? = null
 
         try {
+            val sourceContext = (download.source as? JsSource)?.forSession(null)?.captureDocumentContext()
+            chapterRequestScope = sourceContext?.let {
+                eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(it, networkHelper).newRequestScope()
+            }
             if (!download.bypassRateLimit) {
                 networkHelper.rateLimitInterceptor.awaitDownload(download.source.rateLimitHost())
             }
@@ -550,13 +556,24 @@ class Downloader(
                         url = page.url,
                         imageUrl = page.imageUrl,
                         uri = page.uri,
-                    ).also { it.text = page.text }
+                    ).also { it.copyChapterContentFrom(page) }
                 }
                 download.pages = reIndexedPages
                 reIndexedPages
             }
 
             download.status = Download.State.DOWNLOADING
+
+            // Queue restoration and reindexing can recreate pages without transient source context.
+            val owningWork = getManga.await(download.mangaId)
+            val owningChapter = getChapter.await(download.chapterId)
+            pageList.forEach {
+                it.workPath = owningWork?.url
+                if (owningWork != null && owningChapter != null) {
+                    it.contentHints =
+                        tachiyomi.source.model.SourceMetadata.contentHints(owningWork.memo, owningChapter.memo)
+                }
+            }
 
             // Start downloading images/text, consider we can have downloaded images already
             val isNovel = download.source.isNovelSource()
@@ -573,6 +590,10 @@ class Downloader(
                 null
             }
 
+            check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
+                "Plugin context changed while fetching chapter download"
+            }
+
             if (videoDirectives != null) {
                 isVideoDownload = true
                 videoChapterDownloader.download(
@@ -580,9 +601,12 @@ class Downloader(
                     directives = videoDirectives,
                     pluginJavaScript = (download.source as? JsSource)?.customJS.orEmpty(),
                     directory = tmpDir,
-                    baseUrl = videoChapterBaseUrl(download),
+                    baseUrl = videoChapterBaseUrl(download, sourceContext),
                     novelTitle = download.mangaTitle,
                     chapterTitle = download.chapterName,
+                    chapterPolicy = requireNotNull(firstPage.chapterPolicy),
+                    requestScope = chapterRequestScope,
+                    managedClient = if (sourceContext != null) networkHelper.jsPluginClient else null,
                 ) { done, total ->
                     if (total > 0) firstPage.progress = (done * 100 / total).coerceIn(0, 100)
                     notifier.onProgressChange(download, done to total.coerceAtLeast(1))
@@ -609,7 +633,16 @@ class Downloader(
                             }
                         }
 
-                        withIOContext { getOrDownloadImage(page, download, tmpDir) }
+                        withIOContext {
+                            getOrDownloadImage(
+                                page,
+                                download,
+                                tmpDir,
+                                chapterPolicies,
+                                sourceContext,
+                                chapterRequestScope,
+                            )
+                        }
                         emit(page)
                     }
                         .flowOn(Dispatchers.IO)
@@ -644,6 +677,8 @@ class Downloader(
                 notifier.onError(download.error, download.chapterName, download.mangaTitle, download.mangaId)
                 return
             }
+
+            if (isNovel && !isVideoDownload) ChapterPolicySidecar.write(tmpDir, chapterPolicies)
 
             val manga = getManga.await(download.mangaId)
             val chapter = getChapter.await(download.chapterId)
@@ -696,6 +731,8 @@ class Downloader(
             download.setError(error)
             download.status = Download.State.ERROR
             notifier.onError(error.message, download.chapterName, download.mangaTitle, download.mangaId)
+        } finally {
+            chapterRequestScope?.close()
         }
     }
 
@@ -706,7 +743,14 @@ class Downloader(
      * @param download the download of the page.
      * @param tmpDir the temporary directory of the download.
      */
-    private suspend fun getOrDownloadImage(page: Page, download: Download, tmpDir: UniFile) {
+    private suspend fun getOrDownloadImage(
+        page: Page,
+        download: Download,
+        tmpDir: UniFile,
+        chapterPolicies: MutableList<ChapterPolicySidecar.Entry>,
+        sourceContext: JsSource.DocumentContext?,
+        requestScope: eu.kanade.tachiyomi.util.chapter.ChapterRequestScope?,
+    ) {
         val debugMsg = buildString {
             append("getOrDownloadImage: page=")
             append(page.number)
@@ -725,6 +769,11 @@ class Downloader(
         if (download.source.isNovelSource() && !fetchNovelPageText(page, download)) return
 
         if (!page.text.isNullOrBlank()) {
+            val content = requireNotNull(page.chapterContent) { "Missing typed chapter content" }
+            content.requireDownloadable()
+            check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
+                "Plugin context changed during chapter download"
+            }
             val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
             val filename = "%0${digitCount}d.html".format(Locale.ENGLISH, page.number)
             logcat { "  -> Saving text to $filename" }
@@ -732,12 +781,26 @@ class Downloader(
             // Embed images if enabled
             val htmlContent = if (novelDownloadPreferences.downloadChapterImages().get()) {
                 logcat { "  -> Embedding images in chapter HTML" }
-                val baseUrl = page.url.takeIf { it.isNotBlank() }
+                val resolvedBase = sourceContext?.let {
+                    eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(it, page.url, page.workPath)
+                } ?: page.url.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     ?: (download.source as? HttpSource)?.baseUrl
-                    ?: (download.source as? JsSource)?.baseUrl
+                    ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
+                val baseUrl = eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy.prepare(
+                    resolvedBase,
+                    content.policy,
+                    { origin ->
+                        sourceContext?.let {
+                            eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(
+                                it,
+                                networkHelper,
+                            ).allowsOrigin(origin)
+                        } ?: false
+                    },
+                ).baseUrl
                 val embedder = ChapterImageEmbedder()
-                val imageRequestInit = (download.source as? JsSource)?.getImageRequestInit()
-                embedder.processHtml(page.text!!, baseUrl, tmpDir, imageRequestInit) { completed, total ->
+                val imageRequestInit = sourceContext?.imageRequestInit
+                embedder.processHtml(page.text!!, baseUrl, tmpDir, imageRequestInit, requestScope) { completed, total ->
                     page.progress = completed * 100 / total
                     notifier.onProgressChange(download, completed to total)
                 }
@@ -758,6 +821,10 @@ class Downloader(
             }
 
             file.openOutputStream().use { it.write(htmlContent.toByteArray()) }
+            chapterPolicies += ChapterPolicySidecar.Entry(
+                file = requireNotNull(file.name) { "Missing downloaded chapter filename" },
+                policy = content.policy,
+            )
             page.uri = file.uri
             page.progress = 100
             page.status = Page.State.Ready
@@ -812,7 +879,14 @@ class Downloader(
      * chapter: media hosts routinely gate manifests and segments on Referer, and a synthetic origin
      * makes them answer 400/403 even though the very same url plays fine online.
      */
-    private suspend fun videoChapterBaseUrl(download: Download): String {
+    private suspend fun videoChapterBaseUrl(download: Download, context: JsSource.DocumentContext?): String {
+        if (context != null) {
+            return eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(
+                context,
+                download.chapterUrl,
+                getManga.await(download.mangaId)?.url,
+            )
+        }
         val sourceBaseUrl = when (val source = download.source) {
             is JsSource -> source.baseUrl.takeIf(String::isNotBlank)
             is HttpSource -> source.baseUrl.takeIf(String::isNotBlank)
@@ -833,7 +907,8 @@ class Downloader(
             var attemptedRateLimitRetry = false
             while (true) {
                 try {
-                    page.chapterContent = download.source.fetchChapterContent(page)
+                    page.chapterContent = ((download.source as? JsSource)?.forSession(null) ?: download.source)
+                        .fetchChapterContent(page)
                     logcat { "  -> Fetched text, length=${page.text?.length ?: 0}" }
                     break
                 } catch (error: Throwable) {
@@ -860,9 +935,11 @@ class Downloader(
             }
         }
         val content = page.chapterContent
-        if (content?.isCheckpoint == true) {
+        try {
+            content?.requireDownloadable()
+        } catch (error: IllegalStateException) {
             page.text = null
-            page.status = Page.State.Error(Exception(content.checkpointMessage ?: "Chapter requires interaction"))
+            page.status = Page.State.Error(error)
             return false
         }
         if (page.text.isNullOrBlank() && page.imageUrl.isNullOrEmpty()) {

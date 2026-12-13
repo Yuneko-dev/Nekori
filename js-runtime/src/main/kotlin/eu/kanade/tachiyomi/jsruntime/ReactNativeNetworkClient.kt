@@ -16,7 +16,7 @@ internal object ReactNativeNetworkClient {
         if (installed == null) {
             OkHttpClientProvider.setOkHttpClientFactory { client }
             check(OkHttpClientProvider.getOkHttpClient() === client) {
-                "React Native Networking initialized before Tsundoku's OkHttpClient was installed"
+                "React Native Networking initialized before the app's OkHttpClient was installed"
             }
             installed = client
         }

@@ -167,11 +167,19 @@ class ReaderActivity : BaseActivity() {
             Intent(context, ReaderActivity::class.java).putExtra(NovelReaderPreview.EXTRA, true)
 
         const val INITIAL_POSITION = "initial_position"
+        const val PLUGIN_SESSION_ID = "nekori_plugin_session_id"
 
-        fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, initialPosition: Float? = null): Intent {
+        fun newIntent(
+            context: Context,
+            mangaId: Long?,
+            chapterId: Long?,
+            initialPosition: Float? = null,
+            pluginSessionId: String? = null,
+        ): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
                 putExtra("chapter", chapterId)
+                pluginSessionId?.let { putExtra(PLUGIN_SESSION_ID, it) }
                 initialPosition?.takeIf { it.isFinite() && it in 0f..1f }?.let {
                     putExtra(INITIAL_POSITION, it)
                 }
@@ -1357,7 +1365,6 @@ class ReaderActivity : BaseActivity() {
                     confirmButton = {
                         androidx.compose.material3.TextButton(onClick = {
                             showEditSaveDialog = false
-                            isEditing = false
                             novelViewer.toggleEditMode(isEditing = false, save = true)
                         }) {
                             Text(tachiyomi.presentation.core.i18n.stringResource(MR.strings.action_save))
@@ -1366,8 +1373,7 @@ class ReaderActivity : BaseActivity() {
                     dismissButton = {
                         androidx.compose.material3.TextButton(onClick = {
                             showEditSaveDialog = false
-                            isEditing = false
-                            novelViewer.toggleEditMode(isEditing = false, save = false)
+                            if (novelViewer.toggleEditMode(isEditing = false, save = false)) isEditing = false
                         }) {
                             Text(
                                 tachiyomi.presentation.core.i18n.stringResource(
@@ -1870,10 +1876,10 @@ class ReaderActivity : BaseActivity() {
     }
 
     /** Whether a cached translation exists for [chapterId]; viewers use it to pick the loading label. */
-    suspend fun hasCachedTranslation(chapterId: Long?): Boolean {
-        if (chapterId == null || !isTranslationEnabled()) return false
+    suspend fun hasCachedTranslation(chapterId: Long?, cacheAllowed: Boolean = true): Boolean {
+        if (chapterId == null || !isTranslationEnabled() || !cacheAllowed) return false
         return try {
-            viewModel.hasCachedTranslation(chapterId)
+            viewModel.hasCachedTranslation(chapterId, cacheAllowed)
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "hasCachedTranslation lookup failed" }
             false
@@ -1897,10 +1903,14 @@ class ReaderActivity : BaseActivity() {
      * Returns translated text if translation is enabled and successful,
      * otherwise returns original text.
      */
-    suspend fun translateContentIfEnabled(content: String, chapterId: Long? = null): String {
+    suspend fun translateContentIfEnabled(
+        content: String,
+        chapterId: Long? = null,
+        cacheAllowed: Boolean = true,
+    ): String {
         if (!isTranslationEnabled()) return content
         return try {
-            viewModel.translateContent(content, chapterId)
+            viewModel.translateContent(content, chapterId, cacheAllowed)
         } catch (e: CancellationException) {
             logcat(LogPriority.DEBUG) { "Translation was cancelled" }
             content

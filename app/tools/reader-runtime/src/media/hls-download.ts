@@ -125,7 +125,7 @@ export async function downloadHls(options: {
 
       const events = Hls.Events;
       on(events.FRAG_PARSING_INIT_SEGMENT, (data) => {
-        const combined = data.tracks?.video?.tsundokuInitSegment;
+        const combined = data.tracks?.video?.nekoriInitSegment;
         if (mode === "fmp4") {
           if (!sameBytes(combined, fmp4Init)) fail(new Error("HLS track configuration changed mid-stream"));
           return;

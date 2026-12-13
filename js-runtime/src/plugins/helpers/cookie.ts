@@ -5,6 +5,8 @@ import CookieManagerNative, {
   type Cookie,
   type Cookies,
   type CookieSameSite,
+  type CookieSnapshot,
+  type PreparedCookieWrite,
 } from '../../../specs/NativeCookieManager';
 
 export type IOSCookieStore = 'foundation' | 'webKit' | 'both';
@@ -12,6 +14,120 @@ export type IOSCookieStore = 'foundation' | 'webKit' | 'both';
 export type RemoveSessionCookiesOptions = {
   iosCookieStore?: IOSCookieStore;
 };
+
+/** Host-only injected boundary. The package supplies policy/generation ownership, not this adapter. */
+export interface NativeCookieBindings {
+  readArray(
+    url: string,
+    useWebKit?: boolean,
+  ): Promise<readonly CookieSnapshot[]>;
+  prepareSet(
+    url: string,
+    cookie: Cookie,
+    useWebKit?: boolean,
+  ): Promise<Readonly<PreparedCookieWrite>>;
+  prepareSetFromResponse(
+    url: string,
+    header: string,
+  ): Promise<Readonly<PreparedCookieWrite>>;
+  commit(prepared: Readonly<PreparedCookieWrite>): Promise<boolean>;
+  flush(): Promise<void>;
+}
+
+async function safeNativeCall<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch {
+    // Native parser/provider exceptions can contain entire authored headers. Do not attach a cause.
+    throw new Error('Native cookie operation failed');
+  }
+}
+
+function snapshotPrepared(
+  value: PreparedCookieWrite,
+): Readonly<PreparedCookieWrite> {
+  const { url, header, domain, hostOnly, path } = value;
+  if (
+    typeof url !== 'string' ||
+    typeof header !== 'string' ||
+    typeof domain !== 'string' ||
+    !domain ||
+    typeof hostOnly !== 'boolean' ||
+    typeof path !== 'string'
+  ) {
+    throw new Error('Invalid native cookie preparation');
+  }
+  return Object.freeze({ url, header, domain, hostOnly, path });
+}
+
+export const nativeCookieBindings: NativeCookieBindings = Object.freeze({
+  async readArray(url: string, useWebKit = false) {
+    const cookies = await safeNativeCall(() =>
+      CookieManagerNative.getAsArray(url, useWebKit),
+    );
+    return Object.freeze(
+      cookies.map(cookie => {
+        const { name, value } = cookie;
+        if (typeof name !== 'string' || typeof value !== 'string') {
+          throw new Error('Invalid native cookie read');
+        }
+        const snapshot: CookieSnapshot = { name, value };
+        for (const key of ['domain', 'path', 'expires', 'version'] as const) {
+          const attribute = cookie[key];
+          if (attribute !== undefined && attribute !== null) {
+            if (
+              typeof attribute !== 'string' ||
+              (key === 'domain' && !attribute)
+            ) {
+              throw new Error('Invalid native cookie read');
+            }
+            snapshot[key] = attribute;
+          }
+        }
+        for (const key of ['secure', 'httpOnly', 'hostOnly'] as const) {
+          const attribute = cookie[key];
+          if (attribute !== undefined && attribute !== null) {
+            if (typeof attribute !== 'boolean') {
+              throw new Error('Invalid native cookie read');
+            }
+            snapshot[key] = attribute;
+          }
+        }
+        const sameSite = cookie.sameSite;
+        if (sameSite !== undefined && sameSite !== null) {
+          if (!['lax', 'strict', 'none'].includes(sameSite)) {
+            throw new Error('Invalid native cookie read');
+          }
+          snapshot.sameSite = sameSite;
+        }
+        return Object.freeze(snapshot);
+      }),
+    );
+  },
+  async prepareSet(url: string, cookie: Cookie, useWebKit = false) {
+    return snapshotPrepared(
+      await safeNativeCall(() =>
+        CookieManagerNative.prepareCookieSet(url, cookie, useWebKit),
+      ),
+    );
+  },
+  async prepareSetFromResponse(url: string, header: string) {
+    return snapshotPrepared(
+      await safeNativeCall(() =>
+        CookieManagerNative.prepareCookieSetFromResponse(url, header),
+      ),
+    );
+  },
+  async commit(prepared: Readonly<PreparedCookieWrite>) {
+    const { url, header } = prepared;
+    return safeNativeCall(() =>
+      CookieManagerNative.setFromResponse(url, header),
+    );
+  },
+  async flush() {
+    await safeNativeCall(() => CookieManagerNative.flush());
+  },
+});
 
 const removeSessionCookies = (
   options: RemoveSessionCookiesOptions = {},

@@ -3,20 +3,19 @@
   "private": true,
   "version": "0.0.0",
   "packageManager": "pnpm@10.33.0",
-  "description": "Headless React Native runtime hosting LNReader-compatible JS plugins.",
+  "description": "Headless React Native host for Nekori V3 plugins and adapted legacy plugins.",
   "scripts": {
     "lint": "eslint src specs --ext .js,.ts",
     "lint:fix": "pnpm run lint --fix",
     "format": "prettier --write \"src/**/*.{js,ts}\" \"specs/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.{js,ts}\" \"specs/**/*.ts\"",
     "type-check": "tsc --noEmit",
+    "test": "node --enable-source-maps --import ./tests/register-typescript.mjs --test tests/*.test.mjs",
     "test:coverage": "node --enable-source-maps --import ./tests/register-typescript.mjs --experimental-test-coverage --test-coverage-include=src/**/*.ts --test tests/*.test.mjs",
-    "test:chapter": "node --experimental-strip-types --test tests/chapter-content.test.mjs",
-    "test:plugin-error": "node --experimental-transform-types --test tests/plugin-error.test.mjs",
     "check": "pnpm run type-check && pnpm run lint && pnpm run format:check"
   },
   "codegenConfig": {
-    "name": "TsundokuJsRuntimeSpec",
+    "name": "NekoriJsRuntimeSpec",
     "type": "modules",
     "jsSrcsDir": "specs",
     "android": {
@@ -25,20 +24,14 @@
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",
-    "cheerio": "1.0.0-rc.12",
-    "dayjs": "^1.11.21",
-    "events": "^3.3.0",
-    "html-entities": "^2.6.0",
-    "htmlparser2": "^8.0.2",
-    "protobufjs": "^8.7.1",
+    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#5046701332f64964f5fff7181261cfc8ffb60d6a&path:/packages/api",
     "react": "19.2.8",
     "react-native": "0.87.0",
     "react-native-nitro-buffer": "^0.2.2",
     "react-native-nitro-modules": "^0.37.1",
     "react-native-quick-base64": "3.0.1",
     "react-native-quick-crypto": "^1.1.7",
-    "readable-stream": "4.7.0",
-    "urlencode": "^2.0.0"
+    "react-native-url-polyfill": "3.0.0"
   },
   "//hermes-compiler": [
     "Transitive dependency of react-native, promoted to a direct one because pnpm's isolated",

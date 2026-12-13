@@ -20,6 +20,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.source.local.isLocal
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.time.Instant
@@ -111,36 +112,8 @@ class UpdateManga(
 
         val thumbnailUrl = remoteManga.thumbnail_url?.takeIf { it.isNotEmpty() }
 
-        // Read the live memo from the db; localManga (esp. from library updates) may carry an empty
-        // memo, and writing onto that would wipe the override and any other memo keys.
-        val baseMemo = mangaRepository.getMemo(localManga.id)
-        val custom = CustomMangaInfo.from(baseMemo)
-        // Per-field overrides take priority. When none exist, honour the old global preference so
-        // users who opted out of metadata updates before the per-field system existed don't lose
-        // their manually-edited values on the first refresh after upgrading.
-        val updateMetadata = custom != null || libraryPreferences.updateMangaMetadata.get()
-        val author = if (updateMetadata) custom?.author ?: remoteManga.author else localManga.author
-        val artist = if (updateMetadata) custom?.artist ?: remoteManga.artist else localManga.artist
-        val description = if (updateMetadata) custom?.description ?: remoteManga.description else localManga.description
-        val genre = if (updateMetadata) custom?.genre ?: remoteManga.getGenres() else localManga.genre
-        val status = if (updateMetadata) custom?.status ?: remoteManga.status.toLong() else localManga.status
-
-        // Refresh the source snapshot only while an override is active, so revert can show the
-        // current source values without a fetch. Untouched entries keep their memo unchanged.
-        val newMemo = if (custom != null) {
-            CustomMangaInfo(
-                author = remoteManga.author,
-                artist = remoteManga.artist,
-                description = remoteManga.description,
-                genre = remoteManga.getGenres(),
-                status = remoteManga.status.toLong(),
-            ).writeSourceInto(baseMemo)
-        } else {
-            baseMemo
-        }
-
         // Alternative titles are always merged additively (never removed), so they don't clash with
-        // manual edits and aren't gated by updateMetadata.
+        // manual edits and aren't gated by the visible-metadata preference.
         val remoteAltTitles = try {
             remoteManga.altTitles
         } catch (_: Exception) {
@@ -157,38 +130,66 @@ class UpdateManga(
             null
         }
 
-        val success = mangaRepository.update(
+        val sourcePatch = SourceMetadata.work(remoteManga.memo)
+        // The live memo and custom-field choice share the write transaction. Lean Library rows
+        // omit memo, and a custom edit may have committed while the source request was running.
+        val committed = mangaRepository.updateWithMemo(localManga.id) { baseMemo ->
+            val custom = CustomMangaInfo.from(baseMemo)
+            val updateMetadata = custom != null || libraryPreferences.updateMangaMetadata.get()
+            val sourceMemo = sourcePatch?.let { SourceMetadata.mergeWork(baseMemo, it) } ?: baseMemo
+            val newMemo = if (custom != null) {
+                CustomMangaInfo(
+                    author = remoteManga.author,
+                    artist = remoteManga.artist,
+                    description = remoteManga.description,
+                    genre = remoteManga.getGenres(),
+                    status = remoteManga.status.toLong(),
+                ).writeSourceInto(sourceMemo)
+            } else {
+                sourceMemo
+            }
             MangaUpdate(
                 id = localManga.id,
                 title = title,
                 coverLastModified = coverLastModified,
-                author = author,
-                artist = artist,
-                description = description,
-                genre = genre,
+                author = if (updateMetadata) custom?.author ?: remoteManga.author else localManga.author,
+                artist = if (updateMetadata) custom?.artist ?: remoteManga.artist else localManga.artist,
+                description = if (updateMetadata) {
+                    custom?.description ?: remoteManga.description
+                } else {
+                    localManga.description
+                },
+                genre = if (updateMetadata) custom?.genre ?: remoteManga.getGenres() else localManga.genre,
                 alternativeTitles = mergedAltTitles,
                 thumbnailUrl = thumbnailUrl,
-                status = status,
+                status = if (updateMetadata) custom?.status ?: remoteManga.status.toLong() else localManga.status,
                 memo = newMemo,
                 updateStrategy = remoteManga.update_strategy,
                 initialized = true,
-            ),
-        )
-        if (success && title != null) {
+            )
+        } ?: return false
+        if (title != null) {
             downloadManager.renameManga(localManga, title)
         }
-        if (success && localManga.favorite) {
+        if (localManga.favorite) {
             val cacheUpdater: (Manga) -> Manga = { manga ->
                 manga.copy(
                     title = title ?: manga.title,
                     thumbnailUrl = thumbnailUrl ?: manga.thumbnailUrl,
                     coverLastModified = coverLastModified ?: manga.coverLastModified,
-                    author = author,
-                    artist = artist,
-                    description = description,
-                    genre = genre,
-                    status = status,
+                    author = committed.author ?: manga.author,
+                    artist = committed.artist ?: manga.artist,
+                    description = committed.description ?: manga.description,
+                    genre = committed.genre ?: manga.genre,
+                    status = committed.status ?: manga.status,
                     alternativeTitles = mergedAltTitles ?: manga.alternativeTitles,
+                    // Library projections deliberately omit memo. Do not hydrate every lean row
+                    // just because a background refresh committed a source snapshot.
+                    memo = if (manga.memo.isEmpty()) {
+                        manga.memo
+                    } else {
+                        sourcePatch?.let { SourceMetadata.mergeWork(manga.memo, it) } ?: manga.memo
+                    },
                 )
             }
             if (onLibraryCacheUpdate != null) {
@@ -197,7 +198,7 @@ class UpdateManga(
                 getLibraryManga.applyMangaDetailUpdate(localManga.id, cacheUpdater)
             }
         }
-        return success
+        return true
     }
 
     suspend fun awaitUpdateFetchInterval(

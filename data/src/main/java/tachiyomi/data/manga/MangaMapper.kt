@@ -104,6 +104,7 @@ object MangaMapper {
         @Suppress("UNUSED_PARAMETER") lastRead: Long,
         @Suppress("UNUSED_PARAMETER") bookmarkCount: Long,
         @Suppress("UNUSED_PARAMETER") memo: JsonObject,
+        @Suppress("UNUSED_PARAMETER") banner: String?,
     ): Manga = mapManga(
         id, source, url, artist, author, description, genre, title, alternativeTitles,
         status, thumbnailUrl, favorite, lastUpdate, nextUpdate, initialized, viewerFlags,

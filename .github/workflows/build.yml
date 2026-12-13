@@ -40,24 +40,13 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
 
-      - name: Count Commits
+      - name: Compute Nightly revision from the same history as Gradle
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -e
-
-          git rev-list --count HEAD
+          test "$(git rev-parse --is-shallow-repository)" = false
           commit_count=$(git rev-list --count HEAD)
-          echo "COMMIT_COUNT=$commit_count" >> $GITHUB_ENV
-
-      - name: Verify Commit Count
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
-        run: |
-          set -e
-
-          echo "${{ env.COMMIT_COUNT }}"
-          test ${{ env.COMMIT_COUNT }} -gt 1 || exit 1
+          test "$commit_count" -gt 1
+          echo "COMMIT_COUNT=$commit_count" >> "$GITHUB_ENV"
 
       - name: Set up JDK
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -90,15 +79,25 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install reader runtime dependencies
-        run: npm ci --prefix app/tools/reader-runtime
+        run: npm --prefix app/tools/reader-runtime run setup
+
+      - name: Check runtime and reader before Nightly publication
+        if: github.event_name == 'push'
+        run: |
+          pnpm --dir js-runtime run check
+          pnpm --dir js-runtime run test
+          npm --prefix app/tools/reader-runtime run check
+          node app/tools/devtools-lite/test-dist.mjs
 
       - name: Build release APK(s) from clean native/codegen state
         run: |
           ./gradlew clean
-          ./gradlew assembleRelease
+          ./gradlew :app:assembleRelease -Penable-updater
 
-      - name: Build nightly APK(s) (unsigned)
-        run: ./gradlew assembleNightly -Penable-updater
+      - name: Build Nightly APKs and check both variants
+        run: |
+          ./gradlew :app:assembleNightly -Penable-updater
+          node scripts/check-apks.mjs release nightly
 
       - name: Sign APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
@@ -112,7 +111,7 @@ jobs:
         env:
           BUILD_TOOLS_VERSION: '35.0.1'
 
-      - name: Clean up build artifacts
+      - name: Rename signed Nightly APKs
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
         run: |
           set -e
@@ -128,7 +127,12 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: signed-apks-${{ github.sha }}
-          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          path: |
+            nekori-r${{ env.COMMIT_COUNT }}.apk
+            nekori-arm64-v8a-r${{ env.COMMIT_COUNT }}.apk
+            nekori-armeabi-v7a-r${{ env.COMMIT_COUNT }}.apk
+            nekori-x86_64-r${{ env.COMMIT_COUNT }}.apk
 
 
       - name: Create release
@@ -136,6 +140,7 @@ jobs:
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
         with:
           repository: Yuneko-dev/Nekori-nightly
+          fail_on_unmatched_files: true
           tag_name: r${{ env.COMMIT_COUNT }}
           name: Nekori Nightly r${{ env.COMMIT_COUNT }}
           body: |

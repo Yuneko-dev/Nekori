@@ -31,11 +31,11 @@ class ExtensionFilterViewModel(
     init {
         viewModelScope.launch {
             combine(
-                jsPluginManager.availablePlugins,
+                jsPluginManager.availableCatalog,
                 jsPluginManager.installedPlugins,
                 preferences.enabledLanguages.changes(),
             ) { available, installed, enabledLanguages ->
-                (available + installed.map { it.plugin })
+                (available.plugins + installed.map { it.plugin })
                     .map { it.langCode() }
                     .distinct()
                     .sorted() to enabledLanguages

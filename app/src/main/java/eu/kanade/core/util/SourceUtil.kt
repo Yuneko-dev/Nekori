@@ -9,5 +9,5 @@ import uy.kohesive.injekt.api.get
 
 @Composable
 fun ifSourcesLoaded(): Boolean {
-    return remember { Injekt.get<SourceManager>().isInitialized }.collectAsState().value
+    return remember { Injekt.get<SourceManager>().isUiReady }.collectAsState().value
 }

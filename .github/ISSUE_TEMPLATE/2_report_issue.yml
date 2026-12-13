@@ -2,11 +2,17 @@ name: 🐞 Issue report
 description: Report an issue in Nekori
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Report app bugs here, including plugin installation and runtime failures. For a broken source, check with the plugin maintainer first.
+        Remove cookies, tokens, API keys, personal URLs and other private data from logs and screenshots. Do not attach backups.
+
   - type: textarea
     id: reproduce-steps
     attributes:
       label: Steps to reproduce
-      description: Provide an example of the issue.
+      description: Include the affected screen, relevant settings and the steps needed to trigger the problem.
       placeholder: |
         Example:
           1. First step
@@ -42,17 +48,15 @@ body:
     attributes:
       label: Crash logs
       description: |
-        If you're experiencing crashes, if possible, go to the app's **More → Settings → Advanced** page, press **Dump crash logs** and share the crash logs here.
+        For crashes, use **More → Settings → Advanced → Share crash logs** if available. Review the file before posting.
       placeholder: |
-        You can upload the crash log file as an attachment, or paste the crash logs in plain text if needed.
+        Paste the relevant excerpt with private data removed.
 
   - type: input
     id: nekori-version
     attributes:
       label: Nekori version
-      description: You can find your Nekori version in **More → About**.
-      placeholder: |
-        Example: "0.1.3"
+      description: Copy the full version from **More → About** and specify stable, nightly or a local build. Include the revision if known.
     validations:
       required: true
 
@@ -77,6 +81,14 @@ body:
       required: true
 
   - type: textarea
+    id: reader-or-plugin
+    attributes:
+      label: Reader or plugin details
+      description: |
+        For reader issues, include the Android System WebView version, reading mode and file type or source.
+        For plugin issues, include the plugin name and version and whether other plugins are affected.
+
+  - type: textarea
     id: other-details
     attributes:
       label: Other details
@@ -87,17 +99,8 @@ body:
     id: acknowledgements
     attributes:
       label: Acknowledgements
-      description: Read this carefully, we will close and ignore your issue if you skimmed through this.
       options:
-        - label: I have searched the existing issues and this is a new ticket, **NOT** a duplicate or related to another open or closed issue.
+        - label: I searched open and closed issues for this bug.
           required: true
-        - label: I have written a short but informative title.
-          required: true
-        - label: I have gone through the [FAQ](https://nekori.yuneko.dev/docs/faq/general) and [troubleshooting guide](https://nekori.yuneko.dev/docs/guides/troubleshooting/).
-          required: true
-        - label: I have updated the app to version **[0.1.3](https://github.com/Yuneko-dev/Nekori/releases/latest)**.
-          required: true
-        - label: I have filled out all of the requested information in this form, including specific version numbers.
-          required: true
-        - label: I understand that **Nekori does not have or fix any extensions**, and I **will not receive help** for any issues related to sources or extensions.
+        - label: I checked the [latest stable release](https://github.com/Yuneko-dev/Nekori/releases/latest) or included the exact build affected.
           required: true

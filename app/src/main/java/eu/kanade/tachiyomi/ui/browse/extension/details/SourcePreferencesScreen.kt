@@ -22,6 +22,9 @@ import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.preference.DialogPreference
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceFragmentCompat
@@ -53,7 +56,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
-class SourcePreferencesScreen(val sourceId: Long) : Screen() {
+class SourcePreferencesScreen(val sourceId: Long, val sessionId: String? = null) : Screen() {
 
     @Composable
     override fun Content() {
@@ -63,6 +66,7 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
         }
 
         val context = LocalContext.current
+        val source = Injekt.get<SourceManager>().getOrStub(sourceId)
         val navigator = LocalNavigator.currentOrThrow
         var domainForwardingSource by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -84,19 +88,26 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
                 )
             },
         ) { contentPadding ->
-            FragmentContainer(
-                fragmentManager = (context as FragmentActivity).supportFragmentManager,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding),
-            ) {
-                add(
-                    it,
-                    SourcePreferencesFragment.getInstance(sourceId).apply {
-                        onDomainForwardingClick = { domainForwardingSource = it }
-                    },
-                    null,
+            if (source is JsSource) {
+                val model = viewModel<PluginSettingsViewModel>(
+                    factory = viewModelFactory { initializer { PluginSettingsViewModel(source, sessionId) } },
                 )
+                PluginSettingsContent(sourceId, model, contentPadding) { domainForwardingSource = it }
+            } else {
+                FragmentContainer(
+                    fragmentManager = (context as FragmentActivity).supportFragmentManager,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(contentPadding),
+                ) {
+                    add(
+                        it,
+                        SourcePreferencesFragment.getInstance(sourceId).apply {
+                            onDomainForwardingClick = { domainForwardingSource = it }
+                        },
+                        null,
+                    )
+                }
             }
         }
     }
@@ -210,15 +221,8 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
             val dataStore = SharedPreferencesDataStore(source.sourcePreferences())
             preferenceManager.preferenceDataStore = dataStore
 
-            if (source is JsSource) {
-                lifecycleScope.launch {
-                    source.setupPreferenceScreenAsync(sourceScreen)
-                    configurePreferences(sourceScreen)
-                }
-            } else {
-                source.setupPreferenceScreen(sourceScreen)
-                configurePreferences(sourceScreen)
-            }
+            source.setupPreferenceScreen(sourceScreen)
+            configurePreferences(sourceScreen)
         }
 
         return sourceScreen

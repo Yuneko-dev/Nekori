@@ -39,7 +39,7 @@ fun TextPreferenceWidget(
                         .padding(horizontal = PrefsHorizontalPadding)
                         .secondaryItemAlpha(),
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = subtitleMaxLines,
+                    maxLines = if (LocalPreferenceWrapText.current) Int.MAX_VALUE else subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

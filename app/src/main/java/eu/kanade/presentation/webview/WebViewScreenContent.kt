@@ -408,9 +408,9 @@ private const val WEB_STORAGE_SNAPSHOT_SCRIPT = """
         }
         return result;
       };
-      return JSON.stringify({
+      return {
         localStorage: copy(window.localStorage),
         sessionStorage: copy(window.sessionStorage),
-      });
+      };
     })()
 """

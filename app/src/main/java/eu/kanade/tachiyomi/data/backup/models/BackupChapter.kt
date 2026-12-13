@@ -6,6 +6,7 @@ import kotlinx.serialization.protobuf.ProtoNumber
 import mihon.core.common.extensions.JsonObjectEmptyBytes
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 
 @Serializable
 class BackupChapter(
@@ -26,6 +27,8 @@ class BackupChapter(
     @ProtoNumber(11) var lastModifiedAt: Long = 0,
     @ProtoNumber(12) var version: Long = 0,
     @ProtoNumber(13) var memo: ByteArray = JsonObjectEmptyBytes,
+    @ProtoNumber(21) var thumbnailUrl: String? = null,
+    @ProtoNumber(22) var thumbnailAspectRatio: Double = 1.0,
     @ProtoNumber(9000) var readingSessions: List<BackupReadingSession> = emptyList(),
 ) {
     fun toChapterImpl(): Chapter {
@@ -43,6 +46,7 @@ class BackupChapter(
             lastModifiedAt = this@BackupChapter.lastModifiedAt,
             version = this@BackupChapter.version,
             memo = MemoColumnAdapter.decode(this@BackupChapter.memo),
+            thumbnail = ChapterThumbnail.of(thumbnailUrl, thumbnailAspectRatio),
         )
     }
 }
@@ -64,6 +68,7 @@ val backupChapterMapper = {
         version: Long,
         _: Long,
         memo: JsonObject,
+        thumbnail: ChapterThumbnail?,
     ->
     BackupChapter(
         url = url,
@@ -79,6 +84,8 @@ val backupChapterMapper = {
         lastModifiedAt = lastModifiedAt,
         version = version,
         memo = MemoColumnAdapter.encode(memo),
+        thumbnailUrl = thumbnail?.url,
+        thumbnailAspectRatio = thumbnail?.aspectRatio ?: 1.0,
     )
 }
 
@@ -98,6 +105,7 @@ val backupChapterRawMemoMapper = {
         lastModifiedAt: Long,
         version: Long,
         memo: ByteArray?,
+        thumbnail: ChapterThumbnail?,
     ->
     BackupChapter(
         url = url,
@@ -113,5 +121,7 @@ val backupChapterRawMemoMapper = {
         lastModifiedAt = lastModifiedAt,
         version = version,
         memo = memo ?: JsonObjectEmptyBytes,
+        thumbnailUrl = thumbnail?.url,
+        thumbnailAspectRatio = thumbnail?.aspectRatio ?: 1.0,
     )
 }
