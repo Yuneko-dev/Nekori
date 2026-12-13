@@ -56,9 +56,7 @@ class NovelStructureRepositoryImpl(
                 layout = structure.layout.value,
                 totalPages = structure.totalPages,
             )
-            if (structure.layout != NovelLayout.PAGED) {
-                database.novel_structureQueries.deleteSectionsByMangaId(mangaId)
-            }
+            database.novel_structureQueries.deleteSectionsExceptCurrentPages(mangaId, structure.totalPages)
 
             val orderedChapters = chapters
                 .asSequence()
@@ -72,14 +70,9 @@ class NovelStructureRepositoryImpl(
             }
 
             val sectionIds = sectionNames.mapIndexed { index, name ->
-                val pageNumber = name.toLongOrNull().takeIf { structure.layout == NovelLayout.PAGED }
-                val existingId = if (structure.layout == NovelLayout.PAGED) {
-                    database.novel_structureQueries.getSectionByMangaIdAndName(
-                        mangaId,
-                        name,
-                    ) { id, _, _, _, _, _, _, _ -> id }.awaitAsOneOrNull()
-                } else {
-                    null
+                val pageNumber = if (structure.layout == NovelLayout.PAGED) name.toLong() else null
+                val existingId = pageNumber?.let {
+                    database.novel_structureQueries.getPageSectionId(mangaId, it).awaitAsOneOrNull()
                 }
                 val sectionId = existingId ?: database.novel_structureQueries.insertSection(
                     mangaId = mangaId,
@@ -98,8 +91,12 @@ class NovelStructureRepositoryImpl(
 
             val positions = mutableMapOf<String, Long>()
             orderedChapters.forEach { chapter ->
-                val sectionName = structure.chapterPages.getValue(chapter.url)
-                val sectionId = sectionIds[sectionName] ?: return@forEach
+                val sectionName = if (structure.layout == NovelLayout.FLAT) {
+                    DEFAULT_SECTION
+                } else {
+                    structure.chapterPages.getValue(chapter.url)
+                }
+                val sectionId = sectionIds.getValue(sectionName)
                 val position = positions.getOrDefault(sectionName, 0)
                 database.novel_structureQueries.deleteChapterSectionByChapterId(chapter.id)
                 database.novel_structureQueries.insertChapterSection(
@@ -159,10 +156,9 @@ class NovelStructureRepositoryImpl(
                 ?: error("Invalid novel page: $page")
             check(layout.first == NovelLayout.PAGED.value) { "Novel is not paged" }
 
-            val existingSectionId = database.novel_structureQueries.getSectionByMangaIdAndName(
-                mangaId,
-                page,
-            ) { id, _, _, _, _, _, _, _ -> id }.awaitAsOneOrNull()
+            database.novel_structureQueries.deleteSectionsExceptCurrentPages(mangaId, layout.second)
+            val existingSectionId = database.novel_structureQueries.getPageSectionId(mangaId, pageNumber)
+                .awaitAsOneOrNull()
             val sectionId = existingSectionId ?: database.novel_structureQueries.insertSection(
                 mangaId = mangaId,
                 kind = NovelLayout.PAGED.sectionKind,

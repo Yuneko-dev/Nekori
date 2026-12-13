@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.jsplugin.source
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
+import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -50,6 +52,7 @@ import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.data.chapter.ChapterRepositoryImpl
 import tachiyomi.data.novel.NovelStructureRepositoryImpl
+import tachiyomi.data.novel.SourceMetadataSqlFixture
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -429,6 +432,127 @@ class JsSourceChapterPageSyncTest {
         assertNoReconciliation()
         coVerify(exactly = 0) { structureRepository.replace(any(), any(), any()) }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["flat", "volume", "paged"])
+    fun `details layout survives the real schema on first open and cached retry`(layout: String) = runBlocking {
+        SourceMetadataSqlFixture.create().use { db ->
+            val work = db.work(path = RAW_WORK, source = source.id)
+            // A previously failed sync can already have inserted chapters without writing a layout.
+            val saved = db.chapter(work, RAW_CHAPTER)
+            val secondPath = "$RAW_CHAPTER/new"
+            val volume = "Volume 1".takeIf { layout == "volume" }
+            respond = { chapterDetails(layout, listOf(saved.url to volume, secondPath to volume), pages = 3) }
+            val sync = db.sync()
+
+            repeat(2) {
+                sync.await(source.getChapterList(work.toSManga()), work, source)
+
+                val rows = db.chapters.getChapterByMangaId(work.id, false)
+                assertEquals(setOf(saved.url, secondPath), rows.map { it.url }.toSet())
+                val existing = rows.single { it.url == saved.url }
+                assertEquals(saved.id, existing.id)
+                assertTrue(existing.read && existing.bookmark)
+                assertEquals(saved.lastPageRead, existing.lastPageRead)
+
+                val stored = requireNotNull(db.structure.get(work.id))
+                assertEquals(NovelLayout.valueOf(layout.uppercase()), stored.layout)
+                assertEquals(if (layout == "paged") 3L else 0L, stored.totalPages)
+                val section = stored.sections.single()
+                assertEquals(volume ?: if (layout == "paged") "1" else "Default", section.name)
+                assertEquals(if (layout == "paged") 1L else null, section.pageNumber)
+                assertEquals(rows.map { it.id }.toSet(), section.chapterIds.toSet())
+            }
+            assertEquals(1, calls.count { it.method == "plugin.details" })
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `volume named 1 is not an existing page on refresh`(layoutAlreadyPaged: Boolean) = runBlocking {
+        SourceMetadataSqlFixture.create().use { db ->
+            val work = db.work(path = RAW_WORK, source = source.id)
+            val first = db.chapter(work, "/first")
+            val saved = db.chapter(work, "/not-on-page-one")
+            val other = db.chapter(work, "/other-volume")
+            db.structure.replaceSnapshot(
+                work.id,
+                NovelStructureSnapshot(
+                    NovelLayout.VOLUME,
+                    0L,
+                    listOf(
+                        NovelSection("1", null, null, null, listOf(first.id, saved.id)),
+                        NovelSection("Other", null, null, null, listOf(other.id)),
+                    ),
+                ),
+            )
+            if (layoutAlreadyPaged) {
+                // Older builds could update the layout but leave its old volume sections in place.
+                db.database.novel_structureQueries.upsertLayout(work.id, NovelLayout.PAGED.value, 3L)
+            }
+            respond = { chapterDetails("paged", listOf(first.url to null), pages = 3) }
+
+            db.sync().await(source.getChapterList(work.toSManga()), work, source)
+
+            val stored = requireNotNull(db.structure.get(work.id))
+            assertEquals(NovelLayout.PAGED, stored.layout)
+            assertEquals(3L, stored.totalPages)
+            assertEquals(listOf(section("1", first.id)), stored.sections)
+            assertEquals(saved, db.chapters.getChapterById(saved.id))
+            assertEquals(other, db.chapters.getChapterById(other.id))
+        }
+    }
+
+    @Test
+    fun `shrinking page count only removes out of range section links`() = runBlocking {
+        SourceMetadataSqlFixture.create().use { db ->
+            val work = db.work(path = RAW_WORK, source = source.id)
+            val first = db.chapter(work, "/first")
+            val second = db.chapter(work, "/second")
+            val third = db.chapter(work, "/third")
+            val removedFromPageOne = db.chapter(work, "/removed-from-page-one")
+            db.structure.replaceSnapshot(
+                work.id,
+                NovelStructureSnapshot(
+                    NovelLayout.PAGED,
+                    3L,
+                    listOf(
+                        section("1", first.id, removedFromPageOne.id),
+                        section("2", second.id),
+                        section("3", third.id),
+                    ),
+                ),
+            )
+            respond = { chapterDetails("paged", listOf(first.url to null), pages = 2) }
+
+            db.sync().await(source.getChapterList(work.toSManga()), work, source)
+
+            val stored = requireNotNull(db.structure.get(work.id))
+            assertEquals(2L, stored.totalPages)
+            assertEquals(listOf(section("1", first.id), section("2", second.id)), stored.sections)
+            assertNull(db.chapters.getChapterById(removedFromPageOne.id))
+            assertEquals(second, db.chapters.getChapterById(second.id))
+            assertEquals(third, db.chapters.getChapterById(third.id))
+        }
+    }
+
+    private fun chapterDetails(layout: String, paths: List<Pair<String, String?>>, pages: Int) = buildJsonObject {
+        put("layout", layout)
+        if (layout == "paged") put("totalPages", pages)
+        put(
+            "chapters",
+            JsonArray(
+                paths.mapIndexed { index, (path, volume) ->
+                    buildJsonObject {
+                        put("path", path)
+                        put("title", "Chapter ${index + 1}")
+                        put("number", index + 1)
+                        if (volume != null) put("page", volume)
+                    }
+                },
+            ),
+        )
+    }.toString()
 
     private fun consumer(repository: NovelStructureRepository = structureRepository) = SyncChaptersWithSource(
         downloadManager = mockk(),

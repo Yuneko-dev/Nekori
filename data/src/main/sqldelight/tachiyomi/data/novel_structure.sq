@@ -70,6 +70,11 @@ deleteSectionsByMangaId:
 DELETE FROM novel_sections
 WHERE manga_id = :mangaId;
 
+deleteSectionsExceptCurrentPages:
+DELETE FROM novel_sections
+WHERE manga_id = :mangaId
+AND (page_number IS NULL OR page_number > :lastPage);
+
 deleteChapterSectionsBySectionId:
 DELETE FROM novel_chapter_sections
 WHERE section_id = :sectionId;
@@ -98,11 +103,12 @@ FROM novel_sections
 WHERE manga_id = :mangaId
 ORDER BY sort_order, _id;
 
-getSectionByMangaIdAndName:
-SELECT *
+getPageSectionId:
+SELECT _id
 FROM novel_sections
 WHERE manga_id = :mangaId
-AND name = :name;
+AND kind = 2
+AND page_number = :pageNumber;
 
 getChapterSectionsByMangaId:
 SELECT

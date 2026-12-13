@@ -109,13 +109,16 @@ class SyncChaptersWithSource(
         val dbChapters = getChaptersByMangaId.await(manga.id)
         val replaceableChapterIds = if (novelStructure?.layout == NovelLayout.PAGED) {
             val returnedPages = novelStructure.chapterPages.values.toSet()
+            // A volume named "1" is not page 1: a partial refresh cannot remove its missing chapters.
             novelStructureRepository.get(manga.id)
-                ?.sections
+                ?.takeIf { it.layout == NovelLayout.PAGED }
+                ?.let { previous ->
+                    previous.sections.asSequence()
+                        .filter { (it.pageNumber ?: 0L) in 1L..previous.totalPages && it.name in returnedPages }
+                        .flatMap { it.chapterIds.asSequence() }
+                        .toSet()
+                }
                 .orEmpty()
-                .asSequence()
-                .filter { it.name in returnedPages }
-                .flatMap { it.chapterIds.asSequence() }
-                .toSet()
         } else {
             null
         }

@@ -1351,7 +1351,7 @@ class JsSource private constructor(
                     ?.takeIf { it in 1..9_007_199_254_740_991L }
                     ?: throw IllegalArgumentException("[$pluginId] details returned invalid totalPages")
             } else {
-                1L
+                0L
             }
             val chaptersArray = obj["chapters"]?.jsonArray
                 ?: throw IllegalArgumentException("[$pluginId] details returned no chapters")
