@@ -1,23 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
-import android.net.Uri
-import android.webkit.WebResourceRequest
 import eu.kanade.tachiyomi.jsplugin.source.JsImageRequestInit
-import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.ui.reader.ReaderActivity
-import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.spyk
-import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -25,7 +9,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import java.net.URI
 
 /** Captures the real request built by the viewer; only the source snapshot and HTTP execution are mocked. */
 class NovelWebViewNetworkRequestTest {
@@ -144,53 +127,47 @@ class NovelWebViewNetworkRequestTest {
         assertNull(intercept(method = "POST"))
     }
 
+    @Test
+    fun `plugin resources without a document request scope are denied before HTTP`() {
+        val result = interceptReaderRequest(
+            "https://source.example/cover.png",
+            "GET",
+            emptyMap(),
+            JsImageRequestInit(),
+            withRequestScope = false,
+        )
+        assertNull(result.request)
+        assertNotNull(result.response)
+        assertNull(result.usedPluginClient)
+    }
+
+    @Test
+    fun `closed document request scopes deny resources before HTTP`() {
+        val result = interceptReaderRequest(
+            "https://source.example/cover.png",
+            "GET",
+            emptyMap(),
+            JsImageRequestInit(),
+            closeScope = true,
+        )
+        assertNull(result.request)
+        assertNotNull(result.response)
+        assertNull(result.usedPluginClient)
+    }
+
     private fun intercept(
         url: String = "https://source.example/cover?id=1",
         method: String = "GET",
         headers: Map<String, String> = mapOf("Accept" to "IMAGE/PNG"),
         init: JsImageRequestInit? = null,
     ): Request? {
-        val parsed = URI(url)
-        val uri = mockk<Uri>()
-        every { uri.toString() } returns url
-        every { uri.scheme } returns parsed.scheme
-        every { uri.path } returns parsed.path
-        val resourceRequest = mockk<WebResourceRequest> {
-            every { getUrl() } returns uri
-            every { getMethod() } returns method
-            every { requestHeaders } returns headers
-        }
-        val activity = mockk<ReaderActivity>()
-        val viewModel = mockk<ReaderViewModel>()
-        every { activity.viewModel } returns viewModel
-        if (init != null) {
-            val source = mockk<JsSource> { every { currentImageRequestInit() } returns init }
-            every { viewModel.getSource() } returns source
+        val result = interceptReaderRequest(url, method, headers, init)
+        if (result.request == null) {
+            assertNull(result.response)
         } else {
-            every { viewModel.getSource() } returns null
+            assertNotNull(result.response)
+            assertEquals(init != null, result.usedPluginClient)
         }
-
-        val captured = slot<Request>()
-        val call = mockk<Call>()
-        val httpClient = mockk<OkHttpClient> { every { newCall(capture(captured)) } returns call }
-        val network = mockk<NetworkHelper> { every { client } returns httpClient }
-        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
-        every { viewer.activity } returns activity
-        every { viewer getProperty "networkHelper" } returns network
-        every { viewer["interceptNetworkRequest"](any<WebResourceRequest>()) } answers { callOriginal() }
-        NovelWebViewViewer::class.java.getDeclaredField("activity").apply { isAccessible = true }.set(viewer, activity)
-
-        "image".toResponseBody("image/png".toMediaType()).use { body ->
-            every { call.execute() } answers {
-                Response.Builder().request(captured.captured).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("OK").body(body).build()
-            }
-            val interceptor = NovelWebViewViewer::class.java
-                .getDeclaredMethod("interceptNetworkRequest", WebResourceRequest::class.java)
-                .apply { isAccessible = true }
-            val result = interceptor.invoke(viewer, resourceRequest)
-            if (!captured.isCaptured) assertNull(result)
-        }
-        return if (captured.isCaptured) captured.captured else null
+        return result.request
     }
 }

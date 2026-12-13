@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.reader
 
 import eu.kanade.tachiyomi.source.model.Page
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
@@ -69,9 +70,9 @@ class ReaderViewModelReloadTest {
                 )
             }
             try {
-                fixture.model.reloadChapter()
+                assertTrue(fixture.model.reloadChapter())
                 fixture.awaitIo(started)
-                fixture.model.reloadChapter(fromSource = true)
+                assertTrue(fixture.model.reloadChapter(fromSource = true))
                 fixture.awaitIo(cancelled)
                 assertFalse(secondStarted.isCompleted, "Second load must wait for previous resource cleanup")
                 releaseCleanup.complete(Unit)
@@ -85,6 +86,7 @@ class ReaderViewModelReloadTest {
                 }
                 assertEquals("fresh", published.await())
                 assertEquals(2, calls.get())
+                coVerify(exactly = 2) { fixture.getManga.await(fixture.manga.id) }
                 verify(exactly = 1) { fixture.viewer.setChapters(any()) }
                 val automatic = withContext(kotlinx.coroutines.Dispatchers.Default) {
                     kotlinx.coroutines.withTimeout(10_000) { fixture.model.beginAutomaticChapterNavigation() }
@@ -121,6 +123,10 @@ class ReaderViewModelReloadTest {
             runCurrent()
             coEvery { fixture.source.getPageList(any()) } returns listOf(Page(0, "/one").apply { text = "fresh" })
             every { fixture.viewer.setChapters(any()) } answers {
+                assertEquals(
+                    "fresh",
+                    firstArg<eu.kanade.tachiyomi.ui.reader.model.ViewerChapters>().currChapter.pages?.single()?.text,
+                )
                 attempted.complete(Unit)
                 throw IllegalStateException("viewer boom")
             }

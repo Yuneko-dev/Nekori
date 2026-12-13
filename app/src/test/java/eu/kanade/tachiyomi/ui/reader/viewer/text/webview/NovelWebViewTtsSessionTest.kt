@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import eu.kanade.tachiyomi.data.database.models.Chapter
+import eu.kanade.tachiyomi.ui.reader.ChapterEditTarget
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
@@ -17,6 +18,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -328,11 +330,12 @@ class NovelWebViewTtsSessionTest {
     @Test
     fun `missing chapter loader is surfaced as a terminal load error`() = runTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
+        val loadError = slot<Throwable>()
         val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
         every { viewer.setChapters(any()) } answers { callOriginal() }
         every { viewer.isInfiniteScrollEnabled() } returns false
         every { viewer["showLoadingIndicator"](any<String>()) } returns Unit
-        every { viewer["displayError"](any<Throwable>()) } returns Unit
+        every { viewer["displayError"](capture(loadError)) } returns Unit
 
         val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
         val page = ReaderPage(0).apply { this.chapter = chapter }
@@ -345,10 +348,15 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("ttsController", mockk<TtsController>(relaxed = true))
         viewer.setField("readerBridge", mockk<NovelReaderBridge>(relaxed = true))
 
+        // This spy wraps a mock, so constructor-initialized fields must be supplied explicitly.
+        viewer.setField("editTargets", mutableMapOf<Long, ChapterEditTarget>())
+
         viewer.setChapters(chapters)
         runCurrent()
 
         verify(exactly = 1) { viewer["displayError"](any<Throwable>()) }
+        assertTrue(loadError.captured is IllegalStateException)
+        assertEquals("No page loader available", loadError.captured.message)
     }
 
     @Test

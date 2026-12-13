@@ -34,10 +34,15 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 internal class ReaderViewModelTestFixture(
     scheduler: TestCoroutineScheduler,
@@ -58,16 +63,21 @@ internal class ReaderViewModelTestFixture(
     val policy = mockk<SensitiveContentPolicy>()
     val source = mockk<CatalogueSource>(relaxed = true)
     val downloadProvider = mockk<DownloadProvider>(relaxed = true)
+    val getManga = mockk<GetManga>()
     val loader: ChapterLoader
     val viewer = mockk<Viewer>(relaxed = true)
     val domainChapter = Chapter.create().copy(id = 1, mangaId = 2, name = "One", url = "/one")
     val chapter = ReaderChapter(domainChapter)
     val manga = Manga.create().copy(id = 2, source = 3, title = "Novel", url = "/novel", isNovel = true)
     private val store = ViewModelStore()
+    private val previousInjekt = Injekt
     val model: ReaderViewModel
 
     init {
         Dispatchers.setMain(StandardTestDispatcher(scheduler))
+        // The real novel loader reads content hints before it asks the source for pages.
+        coEvery { getManga.await(manga.id) } returns manga
+        Injekt = InjektScope(DefaultRegistrar()).also { it.addSingleton(getManga) }
         every { downloads.statusFlow() } returns emptyFlow()
         every { downloads.getQueuedDownloadOrNull(any()) } returns null
         every { sourceManager.get(any()) } returns null
@@ -88,7 +98,7 @@ internal class ReaderViewModelTestFixture(
             trackPreferences = TrackPreferences(preferences),
             trackChapter = mockk(relaxed = true),
             sourceTrackerDispatcher = mockk(relaxed = true),
-            getManga = mockk(relaxed = true),
+            getManga = getManga,
             getChaptersByMangaId = chapters,
             getNextChapters = mockk(relaxed = true),
             upsertHistory = mockk(relaxed = true),
@@ -125,7 +135,11 @@ internal class ReaderViewModelTestFixture(
     }
 
     override fun close() {
-        store.clear()
-        Dispatchers.resetMain()
+        try {
+            store.clear()
+        } finally {
+            Injekt = previousInjekt
+            Dispatchers.resetMain()
+        }
     }
 }
