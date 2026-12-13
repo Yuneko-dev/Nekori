@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.source
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import tachiyomi.domain.source.service.SourceManager
@@ -24,6 +27,13 @@ suspend fun SourceManager.awaitInitialized(timeoutMillis: Long = DEFAULT_INIT_TI
 /** Read-only UI lookups may proceed on a partial registry. Never use for cleanup or backup. */
 suspend fun SourceManager.awaitUiReady(timeoutMillis: Long = DEFAULT_INIT_TIMEOUT_MILLIS): Boolean =
     isUiReady.awaitTrue(timeoutMillis)
+
+/** A pending scan or an unbound screen session does not mean the source was uninstalled. */
+internal fun SourceManager.observeMissingSource(sourceId: Long): Flow<Boolean> =
+    combine(isInitialized, sources) { _, _ ->
+        // These flows notify separately; confirm absence against the current registry, not a stale emission.
+        isInitialized.value && get(sourceId) == null
+    }.distinctUntilChanged()
 
 private suspend fun StateFlow<Boolean>.awaitTrue(timeoutMillis: Long): Boolean =
     value || withTimeoutOrNull(timeoutMillis) { first { it } } == true

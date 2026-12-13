@@ -71,7 +71,6 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.service.missingChaptersCount
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.TwoPanelBox
@@ -155,6 +154,7 @@ fun MangaScreen(
     onInvertSelection: () -> Unit,
 ) {
     val context = LocalContext.current
+    val sourceName = if (showSourceName) remember(state.source) { state.source.getNameForMangaInfo() } else ""
     val onCopyTagToClipboard: (tag: String) -> Unit = {
         if (it.isNotEmpty()) {
             context.copyToClipboard(it, it)
@@ -201,7 +201,7 @@ fun MangaScreen(
             onExportEpubClicked = onExportEpubClicked,
             onSearchChaptersClicked = onSearchChaptersClicked,
             onWordCountClicked = onWordCountClicked,
-            showSourceName = showSourceName,
+            sourceName = sourceName,
             onToggleSourceNameVisibility = onToggleSourceNameVisibility,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -256,7 +256,7 @@ fun MangaScreen(
             onExportEpubClicked = onExportEpubClicked,
             onSearchChaptersClicked = onSearchChaptersClicked,
             onWordCountClicked = onWordCountClicked,
-            showSourceName = showSourceName,
+            sourceName = sourceName,
             onToggleSourceNameVisibility = onToggleSourceNameVisibility,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -321,7 +321,7 @@ private fun MangaScreenSmallImpl(
     onExportEpubClicked: (() -> Unit)?,
     onSearchChaptersClicked: (() -> Unit)?,
     onWordCountClicked: (() -> Unit)?,
-    showSourceName: Boolean,
+    sourceName: String,
     onToggleSourceNameVisibility: (() -> Unit)?,
 
     // For bottom action menu
@@ -490,8 +490,8 @@ private fun MangaScreenSmallImpl(
                             isTabletUi = false,
                             appBarPadding = topPadding,
                             manga = state.manga,
-                            sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
-                            isStubSource = remember { state.source is StubSource },
+                            sourceName = sourceName,
+                            isSourceMissing = state.isSourceMissing,
                             categories = state.categories,
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,
@@ -642,7 +642,7 @@ fun MangaScreenLargeImpl(
     onExportEpubClicked: (() -> Unit)?,
     onSearchChaptersClicked: (() -> Unit)?,
     onWordCountClicked: (() -> Unit)?,
-    showSourceName: Boolean,
+    sourceName: String,
     onToggleSourceNameVisibility: (() -> Unit)?,
 
     // For bottom action menu
@@ -805,8 +805,8 @@ fun MangaScreenLargeImpl(
                             isTabletUi = true,
                             appBarPadding = contentPadding.calculateTopPadding(),
                             manga = state.manga,
-                            sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
-                            isStubSource = remember { state.source is StubSource },
+                            sourceName = sourceName,
+                            isSourceMissing = state.isSourceMissing,
                             categories = state.categories,
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,

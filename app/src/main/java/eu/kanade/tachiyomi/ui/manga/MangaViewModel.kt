@@ -50,6 +50,7 @@ import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
+import eu.kanade.tachiyomi.source.observeMissingSource
 import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
@@ -357,6 +358,12 @@ class MangaViewModel(
                     novelStructure = novelStructure,
                     selectedSection = defaultSection(novelStructure),
                 )
+            }
+
+            viewModelScope.launchIO {
+                sourceManager.observeMissingSource(manga.source).collect { missing ->
+                    updateSuccessState { it.copy(isSourceMissing = missing) }
+                }
             }
 
             // Start observe tracking since it only needs mangaId
@@ -2193,6 +2200,7 @@ class MangaViewModel(
             val similarNovels: List<MangaWithChapterCount> = emptyList(),
             val categories: List<Category> = emptyList(),
             val showSourceName: Boolean = true,
+            val isSourceMissing: Boolean = false,
             val novelStructure: NovelStructureSnapshot? = null,
             val selectedSection: String? = null,
             val loadingSection: String? = null,
