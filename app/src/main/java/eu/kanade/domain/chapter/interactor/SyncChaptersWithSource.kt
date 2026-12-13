@@ -152,9 +152,10 @@ class SyncChaptersWithSource(
             chapter = chapter.copy(chapterNumber = chapterNumber)
 
             val dbChapter = dbChapters.find { it.url == chapter.url }
+            val sourcePatch = SourceMetadata.chapter(chapter.memo)
 
             if (dbChapter == null) {
-                val toAddChapter = if (chapter.dateUpload == 0L) {
+                val toAddChapter = if (chapter.dateUpload == 0L && sourcePatch?.releaseLabel == null) {
                     val altDateUpload = if (maxSeenUploadDate == 0L) nowMillis else maxSeenUploadDate
                     chapter.copy(dateUpload = altDateUpload)
                 } else {
@@ -163,7 +164,6 @@ class SyncChaptersWithSource(
                 }
                 newChapters.add(toAddChapter)
             } else {
-                val sourcePatch = SourceMetadata.chapter(chapter.memo)
                 val sourceMetadataRow = sourcePatch != null || SourceMetadata.CHAPTER_KEY in dbChapter.memo
                 if (sourceMetadataRow) {
                     chapter = chapter.copy(
@@ -340,7 +340,8 @@ class SyncChaptersWithSource(
                         ),
                         sourceOrder = pagedSourceOrder(novelStructure.totalPages, pageNumber, index),
                         dateFetch = 0L,
-                        dateUpload = sourceChapter.date_upload.takeIf { it != 0L } ?: nowMillis,
+                        dateUpload = sourceChapter.date_upload.takeIf { it != 0L }
+                            ?: if (SourceMetadata.chapter(sourceChapter.memo)?.releaseLabel != null) 0L else nowMillis,
                     )
             }
         novelStructureRepository.reconcilePage(manga.id, page, chapters)

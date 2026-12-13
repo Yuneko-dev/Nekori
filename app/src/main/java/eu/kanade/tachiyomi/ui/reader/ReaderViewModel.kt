@@ -117,6 +117,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocalNovel
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Date
@@ -376,6 +377,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 id = chapter.id ?: return@mapNotNull null,
                 name = chapter.name,
                 dateUpload = chapter.date_upload,
+                releaseLabel = SourceMetadata.chapter(chapter.memo)?.releaseLabel,
                 read = chapter.read,
                 chapterNumber = chapter.chapter_number.toDouble(),
             )

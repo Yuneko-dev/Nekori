@@ -26,6 +26,7 @@ object SourceMetadata {
         val cover: String? = null,
         val summary: String? = null,
         val status: String? = null,
+        val statusLabel: String? = null,
         val alternativeNames: List<String>? = null,
         val authors: List<String>? = null,
         val artists: List<String>? = null,
@@ -46,6 +47,7 @@ object SourceMetadata {
         val title: String? = null,
         val cover: String? = null,
         val releasedAt: String? = null,
+        val releaseLabel: String? = null,
         val page: String? = null,
         val scanlators: List<String>? = null,
         val number: Double? = null,
@@ -72,7 +74,7 @@ object SourceMetadata {
         (memo[WORK_KEY] as? JsonObject)?.let { value ->
             requireShape(
                 value,
-                strings = setOf("title", "cover", "summary", "status", "contentType"),
+                strings = setOf("title", "cover", "summary", "status", "statusLabel", "contentType"),
                 arrays = setOf("alternativeNames", "authors", "artists", "genres"),
                 numbers = setOf("ratingOutOfFive"),
             )
@@ -88,7 +90,7 @@ object SourceMetadata {
         (memo[CHAPTER_KEY] as? JsonObject)?.let { value ->
             requireShape(
                 value,
-                strings = setOf("title", "cover", "releasedAt", "page", "contentType"),
+                strings = setOf("title", "cover", "releasedAt", "releaseLabel", "page", "contentType"),
                 arrays = setOf("scanlators"),
                 numbers = setOf("number"),
             )
@@ -102,10 +104,23 @@ object SourceMetadata {
 
     /** Null/omitted properties do not update. Empty arrays/strings and numeric zero are supplied values. */
     fun mergeWork(baseMemo: JsonObject, patch: Work): JsonObject =
-        merge(baseMemo, WORK_KEY, json.encodeToJsonElement(Work.serializer(), patch) as JsonObject)
+        merge(
+            baseMemo,
+            WORK_KEY,
+            json.encodeToJsonElement(Work.serializer(), patch) as JsonObject,
+            replace = "statusLabel".takeIf { patch.status != null },
+        )
 
-    fun mergeChapter(baseMemo: JsonObject, patch: Chapter): JsonObject =
-        merge(baseMemo, CHAPTER_KEY, json.encodeToJsonElement(Chapter.serializer(), patch) as JsonObject)
+    fun mergeChapter(baseMemo: JsonObject, patch: Chapter): JsonObject = merge(
+        baseMemo,
+        CHAPTER_KEY,
+        json.encodeToJsonElement(Chapter.serializer(), patch) as JsonObject,
+        replace = when {
+            patch.releasedAt != null -> "releaseLabel"
+            patch.releaseLabel != null -> "releasedAt"
+            else -> null
+        },
+    )
 
     /** Caller must supply hydrated owning rows; an unloaded lean row is not authoritative absence. */
     fun contentHints(workMemo: JsonObject, chapterMemo: JsonObject): ContentHints = ContentHints(
@@ -113,14 +128,14 @@ object SourceMetadata {
         chapterContentType = chapter(chapterMemo)?.contentType,
     )
 
-    private fun merge(base: JsonObject, key: String, patch: JsonObject): JsonObject {
+    private fun merge(base: JsonObject, key: String, patch: JsonObject, replace: String? = null): JsonObject {
         if (patch.isEmpty()) return base
         return buildJsonObject {
             base.forEach { (name, value) -> put(name, value) }
             put(
                 key,
                 buildJsonObject {
-                    (base[key] as? JsonObject)?.forEach { (name, value) -> put(name, value) }
+                    (base[key] as? JsonObject)?.forEach { (name, value) -> if (name != replace) put(name, value) }
                     patch.forEach { (name, value) -> put(name, value) }
                 },
             )

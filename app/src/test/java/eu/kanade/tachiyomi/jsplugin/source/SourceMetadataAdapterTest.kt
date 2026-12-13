@@ -52,6 +52,14 @@ class SourceMetadataAdapterTest {
     }
 
     @Test
+    fun `canonical chapter date label never becomes a timestamp`() {
+        val result = Json.parseToJsonElement("""{"title":"Chapter","releaseLabel":"Last winter"}""").jsonObject
+        val metadata = canonicalChapterMetadata(result)
+        assertEquals("Last winter", metadata.releaseLabel)
+        assertEquals(null, metadata.releasedAt)
+    }
+
+    @Test
     fun `malformed canonical values reject rather than becoming omission`() {
         for (raw in listOf(
             """{"authors":null}""",

@@ -112,6 +112,7 @@ import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.clickableNoIndication
 import tachiyomi.presentation.core.util.secondaryItemAlpha
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
@@ -393,6 +394,7 @@ private fun MangaAndSourceTitlesLarge(
             author = manga.author,
             artist = manga.artist,
             status = manga.status,
+            statusLabel = remember(manga.memo) { SourceMetadata.work(manga.memo)?.statusLabel },
             sourceName = sourceName,
             isSourceMissing = isSourceMissing,
             categories = categories,
@@ -439,6 +441,7 @@ private fun MangaAndSourceTitlesSmall(
                 author = manga.author,
                 artist = manga.artist,
                 status = manga.status,
+                statusLabel = remember(manga.memo) { SourceMetadata.work(manga.memo)?.statusLabel },
                 sourceName = sourceName,
                 isSourceMissing = isSourceMissing,
                 categories = categories,
@@ -455,6 +458,7 @@ private fun ColumnScope.MangaContentInfo(
     author: String?,
     artist: String?,
     status: Long,
+    statusLabel: String?,
     sourceName: String,
     isSourceMissing: Boolean,
     categories: List<Category>,
@@ -598,7 +602,7 @@ private fun ColumnScope.MangaContentInfo(
         )
         ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
             Text(
-                text = when (status) {
+                text = statusLabel ?: when (status) {
                     SManga.ONGOING.toLong() -> stringResource(MR.strings.ongoing)
                     SManga.COMPLETED.toLong() -> stringResource(MR.strings.completed)
                     SManga.LICENSED.toLong() -> stringResource(MR.strings.licensed)

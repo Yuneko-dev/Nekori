@@ -62,6 +62,7 @@ import tachiyomi.domain.novel.model.NovelSection
 import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
@@ -442,7 +443,14 @@ class JsSourceChapterPageSyncTest {
             val saved = db.chapter(work, RAW_CHAPTER)
             val secondPath = "$RAW_CHAPTER/new"
             val volume = "Volume 1".takeIf { layout == "volume" }
-            respond = { chapterDetails(layout, listOf(saved.url to volume, secondPath to volume), pages = 3) }
+            respond = {
+                chapterDetails(
+                    layout,
+                    listOf(saved.url to volume, secondPath to volume),
+                    pages = 3,
+                    releaseLabel = "Last winter",
+                )
+            }
             val sync = db.sync()
 
             repeat(2) {
@@ -454,6 +462,9 @@ class JsSourceChapterPageSyncTest {
                 assertEquals(saved.id, existing.id)
                 assertTrue(existing.read && existing.bookmark)
                 assertEquals(saved.lastPageRead, existing.lastPageRead)
+                val inserted = rows.single { it.url == secondPath }
+                assertEquals(0L, inserted.dateUpload)
+                assertEquals("Last winter", SourceMetadata.chapter(inserted.memo)?.releaseLabel)
 
                 val stored = requireNotNull(db.structure.get(work.id))
                 assertEquals(NovelLayout.valueOf(layout.uppercase()), stored.layout)
@@ -536,7 +547,12 @@ class JsSourceChapterPageSyncTest {
         }
     }
 
-    private fun chapterDetails(layout: String, paths: List<Pair<String, String?>>, pages: Int) = buildJsonObject {
+    private fun chapterDetails(
+        layout: String,
+        paths: List<Pair<String, String?>>,
+        pages: Int,
+        releaseLabel: String? = null,
+    ) = buildJsonObject {
         put("layout", layout)
         if (layout == "paged") put("totalPages", pages)
         put(
@@ -548,6 +564,7 @@ class JsSourceChapterPageSyncTest {
                         put("title", "Chapter ${index + 1}")
                         put("number", index + 1)
                         if (volume != null) put("page", volume)
+                        if (releaseLabel != null) put("releaseLabel", releaseLabel)
                     }
                 },
             ),

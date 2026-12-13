@@ -153,9 +153,9 @@ private fun NovelChapterDrawerContent(
                                         alpha = if (chapter.read && !selected) 0.6f else 1f,
                                     ),
                                 )
-                                if (chapter.dateUpload > 0) {
+                                if (chapter.releaseLabel != null || chapter.dateUpload > 0) {
                                     Text(
-                                        text = relativeDateText(chapter.dateUpload),
+                                        text = chapter.releaseLabel ?: relativeDateText(chapter.dateUpload),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,

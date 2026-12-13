@@ -81,6 +81,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.shouldExpandFAB
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Instant
@@ -1015,6 +1016,8 @@ private fun LazyListScope.sharedChapterItems(
                 MissingChapterCountListItem(count = item.count)
             }
             is ChapterList.Item -> {
+                val releaseLabel =
+                    remember(item.chapter.memo) { SourceMetadata.chapter(item.chapter.memo)?.releaseLabel }
                 MangaChapterListItem(
                     title = when (manga.displayMode) {
                         Manga.CHAPTER_DISPLAY_NUMBER -> context.chapterTitleOrNumber("", item.chapter.chapterNumber)
@@ -1040,7 +1043,7 @@ private fun LazyListScope.sharedChapterItems(
                             item.chapter.chapterNumber,
                         )
                     },
-                    date = relativeDateText(item.chapter.dateUpload),
+                    date = releaseLabel ?: relativeDateText(item.chapter.dateUpload),
                     readProgress = item.chapter.lastPageRead
                         .takeIf { !item.chapter.read && it > 0L }
                         ?.let {

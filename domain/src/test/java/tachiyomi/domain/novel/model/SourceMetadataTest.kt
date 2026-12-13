@@ -31,6 +31,21 @@ class SourceMetadataTest {
     }
 
     @Test
+    fun `a supplied status replaces its earlier custom label without changing other source fields`() {
+        val memo = SourceMetadata.mergeWork(
+            empty,
+            SourceMetadata.Work(title = "Title", status = "Unknown", statusLabel = "En curso"),
+        )
+        val first = SourceMetadata.work(memo)
+        assertEquals("Unknown", first?.status)
+        assertEquals("En curso", first?.statusLabel)
+        val updated = SourceMetadata.work(SourceMetadata.mergeWork(memo, SourceMetadata.Work(status = "Completed")))
+        assertEquals("Title", updated?.title)
+        assertEquals("Completed", updated?.status)
+        assertNull(updated?.statusLabel)
+    }
+
+    @Test
     fun `source chapter snapshot retains fractional number timezone spelling volume label and scanlators`() {
         val patch = SourceMetadata.Chapter(
             title = " title ",
@@ -43,6 +58,22 @@ class SourceMetadataTest {
         )
         val memo = SourceMetadata.mergeChapter(empty, patch)
         assertEquals(patch, SourceMetadata.chapter(Json.parseToJsonElement(memo.toString()).jsonObject))
+    }
+
+    @Test
+    fun `a date label and an instant replace one another without losing other metadata`() {
+        val date = "2026-12-12T01:02:03.004+07:00"
+        val initial = SourceMetadata.mergeChapter(empty, SourceMetadata.Chapter(title = "Chapter", releasedAt = date))
+        val labelled = SourceMetadata.mergeChapter(initial, SourceMetadata.Chapter(releaseLabel = "Last winter"))
+        assertEquals("Last winter", SourceMetadata.chapter(labelled)?.releaseLabel)
+        assertNull(SourceMetadata.chapter(labelled)?.releasedAt)
+        assertEquals(labelled, SourceMetadata.mergeChapter(labelled, SourceMetadata.Chapter()))
+        val restored = SourceMetadata.chapter(
+            SourceMetadata.mergeChapter(labelled, SourceMetadata.Chapter(releasedAt = date)),
+        )
+        assertEquals("Chapter", restored?.title)
+        assertEquals(date, restored?.releasedAt)
+        assertNull(restored?.releaseLabel)
     }
 
     @Test
