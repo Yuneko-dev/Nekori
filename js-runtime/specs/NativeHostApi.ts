@@ -53,6 +53,14 @@ export interface Spec extends TurboModule {
   ): Promise<void>;
 
   readonly onCommand: CodegenTypes.EventEmitter<JsCommand>;
+  webViewOpen(id: string, optionsJson: string): Promise<void>;
+  webViewCommand(id: string, commandJson: string): Promise<string | null>;
+  webViewClose(id: string): Promise<void>;
+  readonly onWebViewClosed: CodegenTypes.EventEmitter<{
+    id: string;
+    code: string;
+    message: string;
+  }>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativeHostApi');

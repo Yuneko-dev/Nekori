@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.jsruntime
 
+import android.app.Application
 import android.content.Context
 import okhttp3.OkHttpClient
 
@@ -87,7 +88,11 @@ class JsRuntime(
      */
     fun pendingCallCount(): Int = JsCallDispatcher.pendingCount()
 
-    private companion object {
-        const val READY_TIMEOUT_MILLIS = 15_000L
+    companion object {
+        private const val READY_TIMEOUT_MILLIS = 15_000L
+
+        fun initializeWebViewHost(application: Application) {
+            PluginWebViewActivities.install(application)
+        }
     }
 }

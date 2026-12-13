@@ -7,9 +7,11 @@ import {
 import { nativeCookieBindings } from './helpers/cookie';
 import { getUserAgent } from './helpers/nativeHost';
 import { pluginStorageBindings } from './helpers/storage';
+import { nativeWebViewBackend } from './helpers/webview';
 
 // Platform capabilities are provided here; evaluator, SDK, module surface and adapters live in @nekori/api.
 export const pluginRuntime = init({
+  webview: nativeWebViewBackend,
   core: runtimeIdentity,
   capabilities: {
     documentStartJavaScript: true,

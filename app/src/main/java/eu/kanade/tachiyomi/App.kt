@@ -86,6 +86,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @SuppressLint("LaunchActivityFromNotification")
     override fun onCreate() {
         super<Application>.onCreate()
+        eu.kanade.tachiyomi.jsruntime.JsRuntime.initializeWebViewHost(this)
         patchInjekt()
         TelemetryConfig.init(applicationContext)
 
