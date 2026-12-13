@@ -1,12 +1,10 @@
-<!--
-  Please include a summary of the change and which issue is fixed.
-  Also make sure you've tested your code and also done a self-review of it.
-  Don't forget to check all base themes and tablet mode for relevant changes.
-  
-  If your changes are visual, please provide images below:
+## Summary
 
-### Images
-| Image 1 | Image 2 |
-| ------- | ------- |
-| ![](https://github.githubassets.com/images/modules/logos_page/Octocat.png) | ![](https://github.githubassets.com/images/modules/logos_page/Octocat.png) |
--->
+<!-- Describe the problem, the change and any related issue. -->
+<!-- For user-facing changes, update Unreleased in NEKORI_CHANGELOG.md. CHANGELOG.md belongs to upstream. -->
+
+## Verification
+
+<!-- List checks run, results and any untested behavior. See CONTRIBUTING.md for commands. -->
+<!-- For reader changes, include the Android/WebView versions and reading modes tested, if applicable. -->
+<!-- For UI changes, include screenshots and note which themes and screen sizes you checked. -->

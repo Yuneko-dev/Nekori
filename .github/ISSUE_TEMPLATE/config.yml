@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: ❌ Help with Extensions
+  - name: JavaScript plugin help
     url: https://nekori.yuneko.dev/docs/faq/browse/extensions
-    about: For extension-related questions/issues
-  - name: 🖥️ Nekori website
-    url: https://nekori.yuneko.dev/
-    about: Guides, troubleshooting, and answers to common questions
+    about: Learn how to manage LNReader and Nekori plugins. Contact the plugin maintainer for individual source problems.
+  - name: Troubleshooting Nekori
+    url: https://nekori.yuneko.dev/docs/guides/troubleshooting/
+    about: Check common problems and diagnostic steps before submitting an app bug.

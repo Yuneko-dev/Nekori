@@ -43,23 +43,18 @@ real CDP implementation. Engine breakpoints remain unsupported.
 
 ## Building and updating the frontend
 
-`dist.lock.json` records the frontend repository and a full **dist commit SHA**.
+[dist.lock.json](dist.lock.json) records the frontend repository and a full **dist commit SHA**.
 Its `commit` pins a published distribution; updates require changing this lock explicitly.
 Android asset preparation fails before accessing Git when this pin is absent or invalid.
 There is no latest-version or checked-in-asset fallback. A `chii` source SHA is not
 a dist SHA and is rejected if it is outside dist history.
 
-In the frontend repository, pushes to `chii` trigger the release build and browser
-tests, then publish the tested, clean `release/` tree to `dist`. The first dist
-commit is an independent root with no source ancestry. Each later commit replaces
-the whole artifact tree, removes stale files and retains the previous dist commit
-as its parent. Publication uses an explicit `--force-with-lease`; a concurrent
-update fails instead of overwriting another release. PR builds do not publish.
-
-After that workflow succeeds, copy the resulting **dist** commit into
-`app/tools/devtools-lite/dist.lock.json` and review/commit that lock with the app
-changes. No frontend source checkout or depot_tools is needed to build Nekori.
-Git and Node must be on PATH. The normal Android build runs `:app:prepareDevToolsAssets`:
+After the frontend publishes a clean release to `dist`, update `commit` in the lock.
+The distribution's `manifest.json` separately records `sourceRevision` and must report
+`sourceDirty: false`. Do not use that source revision as the distribution pin. No frontend
+source checkout or depot_tools is needed to build Nekori. Git and Node must be on PATH.
+The shared [Gradle task](../../build.gradle.kts) `:app:prepareDevToolsAssets` invokes
+[prepare-assets.mjs](prepare-assets.mjs) and [import-assets.mjs](import-assets.mjs) to:
 
 1. Clone only `dist`, initially at depth 1, without tags or source branches.
 2. Deepen only dist history if needed to locate an older pin; check out that exact
@@ -77,27 +72,36 @@ the imported copies have been removed and that directory ignores other assets.
 Frontend dependency notices are maintained in its `scripts/chii/THIRD-PARTY-NOTICES.txt`
 and published with the distribution. Runtime still loads packaged assets entirely offline.
 
-Run the build-script checks without a published repository:
+## Verification
 
-```text
+From the Android repository root, run the fixture checks without a published repository:
+
+```sh
+node --test app/tools/devtools-lite/check-assets.test.mjs
 node app/tools/devtools-lite/test-dist.mjs
 ```
 
-This uses local Git fixtures to check pin enforcement, old pins, dist-only object
+The first command checks locale, license, exclusion and digest failures against synthetic
+assets. The second uses local Git fixtures to check pin enforcement, old pins, dist-only object
 downloads, wrong-branch rejection, offline reuse, stale-file removal and corrupt hashes.
 It prints a temporary lock usable with `-PdevToolsLockFile=ABSOLUTE_TEST_LOCK_PATH`
 to verify the real Gradle preparation task. That explicit override is for local
 verification; it does not alter the checked-in lock. Fixture assets are not a usable UI.
 
-After preparing a real pinned distribution, check its packaged closure with:
+With the Android project's Gradle prerequisites installed, check the real distribution
+(use `.\gradlew.bat` on Windows):
 
-```text
+```sh
+./gradlew :app:prepareDevToolsAssets
 node app/tools/devtools-lite/check-assets.mjs
 ```
 
-Device verification requires a real pinned frontend: `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin` and
-`DevToolsLiteTest` and `DevToolsLiteMenuTest` on a device. The tests deliberately disable
-Chrome remote debugging and check the Reader connection, absence from the ordinary
-WebView menu, genuine DOM rendering, native pane resizing, ratio limits, overlay,
-swap, rotation, repeated menu actions without duplicate sessions, backend reuse,
-Close/Back, and collection of frontend WebViews/the destroyed Reader Activity.
+[check-assets.mjs](check-assets.mjs) checks manifest digests, excluded asset paths, the
+en-US-only locale directory, `target.js` syntax and nonempty notices. The [JS license
+generator](../generate-shipped-js-licenses.mjs) also calls it. These checks do not open the UI.
+
+For native changes, compile `:app:compileDebugKotlin` and `:app:compileDebugAndroidTestKotlin`.
+Device verification with a real frontend covers offline connectivity and isolation
+(`DevToolsLiteTest`), menus, resizing, rotation and teardown (`DevToolsLiteMenuTest`),
+console typing and IME focus (`DevToolsLiteInputTest`), and key routing and modifier
+release (`DevToolsKeyPanelTest`). See the [instrumentation tests](../../src/androidTest/java/eu/kanade/tachiyomi/ui/webview/).
