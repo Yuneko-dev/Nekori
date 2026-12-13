@@ -57,6 +57,9 @@ data class Manga(
     val displayMode: Long
         get() = chapterFlags and CHAPTER_DISPLAY_MASK
 
+    val showChapterThumbnail: Boolean
+        get() = chapterFlags and CHAPTER_THUMBNAIL_MASK != 0L
+
     val unreadFilterRaw: Long
         get() = chapterFlags and CHAPTER_UNREAD_MASK
 
@@ -114,6 +117,9 @@ data class Manga(
         const val CHAPTER_DISPLAY_NUMBER = 0x00100000L
         const val CHAPTER_DISPLAY_BOTH = 0x00200000L
         const val CHAPTER_DISPLAY_MASK = 0x00300000L
+
+        // Mihon's bit overlaps this fork's display-both mode.
+        const val CHAPTER_THUMBNAIL_MASK = 0x00400000L
 
         fun create() = Manga(
             id = -1L,

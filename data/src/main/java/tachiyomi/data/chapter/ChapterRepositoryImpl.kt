@@ -11,6 +11,7 @@ import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.source.model.SourceMetadata
@@ -37,6 +38,7 @@ class ChapterRepositoryImpl(
                         chapter.dateUpload,
                         chapter.version,
                         chapter.memo,
+                        chapter.thumbnail,
                     ).awaitAsOne()
                     chapter.copy(id = lastInsertId)
                 }
@@ -81,6 +83,8 @@ class ChapterRepositoryImpl(
                     version = chapterUpdate.version,
                     isSyncing = 0,
                     memo = memo?.let(MemoColumnAdapter::encode),
+                    thumbnail = chapterUpdate.thumbnail,
+                    updateThumbnail = chapterUpdate.updateThumbnail,
                 )
             }
         }
@@ -179,6 +183,7 @@ class ChapterRepositoryImpl(
         @Suppress("UNUSED_PARAMETER")
         isSyncing: Long,
         memo: JsonObject,
+        thumbnail: ChapterThumbnail?,
     ): Chapter = Chapter(
         id = id,
         mangaId = mangaId,
@@ -195,6 +200,7 @@ class ChapterRepositoryImpl(
         lastModifiedAt = lastModifiedAt,
         version = version,
         memo = memo,
+        thumbnail = thumbnail,
     )
 
     companion object {

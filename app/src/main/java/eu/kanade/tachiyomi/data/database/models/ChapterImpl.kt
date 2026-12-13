@@ -2,6 +2,7 @@
 
 package eu.kanade.tachiyomi.data.database.models
 
+import eu.kanade.tachiyomi.source.model.SChapter
 import kotlinx.serialization.json.JsonObject
 
 class ChapterImpl : Chapter {
@@ -35,6 +36,8 @@ class ChapterImpl : Chapter {
     override var version: Long = 0
 
     override var locked: Boolean = false
+
+    override var thumbnail: SChapter.Thumbnail? = null
 
     override var memo: JsonObject = JsonObject(emptyMap())
 

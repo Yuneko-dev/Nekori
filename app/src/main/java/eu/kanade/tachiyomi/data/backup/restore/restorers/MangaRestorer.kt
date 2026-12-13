@@ -192,6 +192,7 @@ class MangaRestorer(
                         id = dbChapter.id,
                         bookmark = chapter.bookmark || dbChapter.bookmark,
                         version = max(chapter.version, dbChapter.version),
+                        thumbnail = dbChapter.thumbnail ?: chapter.thumbnail,
                     )
                 if (dbChapter.read && !updatedChapter.read) {
                     updatedChapter = updatedChapter.copy(
@@ -231,6 +232,7 @@ class MangaRestorer(
                     chapter.dateUpload,
                     chapter.version,
                     chapter.memo,
+                    chapter.thumbnail,
                 )
             }
         }
@@ -255,6 +257,8 @@ class MangaRestorer(
                     version = chapter.version,
                     isSyncing = 0,
                     memo = chapter.memo.let(MemoColumnAdapter::encode),
+                    thumbnail = chapter.thumbnail,
+                    updateThumbnail = chapter.thumbnail != null,
                 )
             }
         }

@@ -59,6 +59,7 @@ import eu.kanade.presentation.manga.components.MangaToolbar
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
 import eu.kanade.presentation.manga.components.NovelSectionNavigation
 import eu.kanade.presentation.util.formatChapterNumber
+import eu.kanade.tachiyomi.data.coil.ChapterThumbnailImage
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
@@ -581,6 +582,7 @@ private fun MangaScreenSmallImpl(
                         context = context,
                         manga = state.manga,
                         chapters = listItem,
+                        thumbnailRatio = state.chapterThumbnailRatio,
                         isAnyChapterSelected = chapters.fastAny { it.selected },
                         chapterSwipeStartAction = chapterSwipeStartAction,
                         chapterSwipeEndAction = chapterSwipeEndAction,
@@ -897,6 +899,7 @@ fun MangaScreenLargeImpl(
                                 context = context,
                                 manga = state.manga,
                                 chapters = listItem,
+                                thumbnailRatio = state.chapterThumbnailRatio,
                                 isAnyChapterSelected = chapters.fastAny { it.selected },
                                 chapterSwipeStartAction = chapterSwipeStartAction,
                                 chapterSwipeEndAction = chapterSwipeEndAction,
@@ -992,6 +995,7 @@ private fun LazyListScope.sharedChapterItems(
     context: Context,
     manga: Manga,
     chapters: List<ChapterList>,
+    thumbnailRatio: Float,
     isAnyChapterSelected: Boolean,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
@@ -1061,6 +1065,12 @@ private fun LazyListScope.sharedChapterItems(
                             }
                         },
                     scanlator = item.chapter.scanlator.takeIf { !it.isNullOrBlank() },
+                    thumbnailRatio = thumbnailRatio,
+                    thumbnail = if (manga.showChapterThumbnail) {
+                        item.chapter.thumbnail?.let { ChapterThumbnailImage(manga.source, it.url) } ?: manga
+                    } else {
+                        null
+                    },
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
                     hasTranslation = item.hasTranslation,

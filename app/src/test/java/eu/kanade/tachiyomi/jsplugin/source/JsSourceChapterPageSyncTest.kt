@@ -42,6 +42,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.ChapterThumbnailColumnAdapter
 import tachiyomi.data.Chapters
 import tachiyomi.data.Database
 import tachiyomi.data.DateColumnAdapter
@@ -132,6 +133,17 @@ class JsSourceChapterPageSyncTest {
     fun teardown() {
         applicationScope.cancel()
         Injekt = previousInjekt
+    }
+
+    @Test
+    fun `canonical thumbnail URL and aspect ratio are mapped without changing the chapter path`() = runBlocking {
+        respond = {
+            """{"chapters":[{"path":"$RAW_CHAPTER","title":"Chapter","cover":"/thumb.webp","coverAspectRatio":1.8}]}"""
+        }
+        val chapter = source.getPage(RAW_WORK, "2", forceRefresh = false).single()
+        assertEquals(RAW_CHAPTER, chapter.url)
+        assertEquals("https://source.example/base/thumb.webp", chapter.thumbnail?.url)
+        assertEquals(1.8, chapter.thumbnail?.aspectRatio)
     }
 
     @Test
@@ -730,7 +742,7 @@ class JsSourceChapterPageSyncTest {
                         driver,
                         Database(
                             driver,
-                            Chapters.Adapter(MemoColumnAdapter),
+                            Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
                             History.Adapter(DateColumnAdapter),
                             Mangas.Adapter(
                                 genreAdapter = StringListColumnAdapter,

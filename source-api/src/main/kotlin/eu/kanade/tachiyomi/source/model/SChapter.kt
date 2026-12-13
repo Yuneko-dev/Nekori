@@ -19,6 +19,11 @@ interface SChapter : Serializable {
 
     var locked: Boolean
 
+    // TODO(content-access): add canonical Open/Unlocked/Locked/Scheduled after thumbnail support.
+    var thumbnail: Thumbnail?
+
+    class Thumbnail(val url: String, val aspectRatio: Double = 1.0)
+
     /**
      * Local read state. Source implementations should NOT set this — it is populated
      * by the app only when delivering SChapter instances to [SourceTracker] callbacks.
@@ -56,6 +61,7 @@ interface SChapter : Serializable {
         scanlator = other.scanlator
         locked = other.locked
         memo = other.memo
+        thumbnail = other.thumbnail
     }
 
     companion object {

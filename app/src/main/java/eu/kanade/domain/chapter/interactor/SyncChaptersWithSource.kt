@@ -199,6 +199,7 @@ class SyncChaptersWithSource(
                         scanlator = chapter.scanlator,
                         sourceOrder = chapter.sourceOrder,
                         memo = chapter.memo,
+                        thumbnail = chapter.thumbnail,
                     )
 
                     if (chapter.dateUpload != 0L) {

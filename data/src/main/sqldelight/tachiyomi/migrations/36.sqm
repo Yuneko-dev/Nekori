@@ -1,0 +1,7 @@
+-- No backfill from chapter memo: thumbnails are populated only by fresh source data.
+ALTER TABLE chapters ADD COLUMN thumbnail TEXT;
+
+-- TODO(work-banner): activate this reserved URL column when banner support is implemented.
+ALTER TABLE mangas ADD COLUMN banner TEXT;
+
+-- TODO(content-access): add access state, unlock instant and note in a separate feature.

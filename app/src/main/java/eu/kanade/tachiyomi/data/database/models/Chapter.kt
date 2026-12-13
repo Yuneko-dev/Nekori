@@ -48,5 +48,6 @@ fun Chapter.toDomainChapter(): DomainChapter? {
         lastModifiedAt = last_modified,
         version = version,
         memo = memo,
+        thumbnail = thumbnail?.let { tachiyomi.domain.chapter.model.ChapterThumbnail.of(it.url, it.aspectRatio) },
     )
 }

@@ -19,6 +19,8 @@ data class ChapterUpdate(
     val version: Long? = null,
     val memo: JsonObject? = null,
     val sourceMetadata: SourceMetadata.Chapter? = null,
+    val thumbnail: ChapterThumbnail? = null,
+    val updateThumbnail: Boolean = false,
 )
 
 fun Chapter.toChapterUpdate(): ChapterUpdate {
@@ -37,5 +39,7 @@ fun Chapter.toChapterUpdate(): ChapterUpdate {
         scanlator,
         version,
         memo,
+        thumbnail = thumbnail,
+        updateThumbnail = true,
     )
 }

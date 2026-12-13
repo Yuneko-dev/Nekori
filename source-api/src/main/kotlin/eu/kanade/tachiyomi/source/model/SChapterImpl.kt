@@ -18,6 +18,8 @@ class SChapterImpl : SChapter {
 
     override var locked: Boolean = false
 
+    override var thumbnail: SChapter.Thumbnail? = null
+
     override var read: Boolean = false
 
     override var last_page_read: Int = 0

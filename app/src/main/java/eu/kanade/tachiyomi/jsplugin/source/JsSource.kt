@@ -44,6 +44,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -1396,6 +1397,10 @@ class JsSource private constructor(
                     memo = SourceMetadata.mergeChapter(memo, canonicalChapterMetadata(chapter))
                     name = chapter["title"].canonicalString().decodeEntities()
                     url = path
+                    thumbnail = normalizeCoverUrl(chapter["cover"]?.canonicalString())?.let {
+                        val ratio = (chapter["coverAspectRatio"] as? JsonPrimitive)?.doubleOrNull ?: 1.0
+                        SChapter.Thumbnail(it, ratio)
+                    }
                     (chapter["number"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toFloatOrNull()?.let {
                         chapter_number = it
                     }

@@ -59,7 +59,7 @@ class MangaCoverFetcher(
     private val isLibraryManga: Boolean,
     private val options: Options,
     private val coverFileLazy: Lazy<File?>,
-    private val customCoverFileLazy: Lazy<File>,
+    private val customCoverFileLazy: Lazy<File?>,
     private val diskCacheKeyLazy: Lazy<String>,
     private val sourceLazy: Lazy<ReaderSource?>,
     private val callFactoryLazy: Lazy<Call.Factory>,
@@ -74,7 +74,7 @@ class MangaCoverFetcher(
         val useCustomCover = options.extras.getOrDefault(USE_CUSTOM_COVER_KEY)
         if (useCustomCover) {
             val customCoverFile = customCoverFileLazy.value
-            if (customCoverFile.exists()) {
+            if (customCoverFile?.exists() == true) {
                 return fileLoader(customCoverFile)
             }
         }
@@ -375,6 +375,28 @@ class MangaCoverFetcher(
                 imageLoader = imageLoader,
             )
         }
+    }
+
+    class ChapterThumbnailFactory(
+        private val callFactoryLazy: Lazy<Call.Factory>,
+    ) : Fetcher.Factory<ChapterThumbnailImage> {
+        private val sourceManager: SourceManager by injectLazy()
+
+        override fun create(
+            data: ChapterThumbnailImage,
+            options: Options,
+            imageLoader: ImageLoader,
+        ): Fetcher = MangaCoverFetcher(
+            url = data.url,
+            isLibraryManga = false,
+            options = options,
+            coverFileLazy = lazy { null },
+            customCoverFileLazy = lazy { null },
+            diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
+            sourceLazy = lazy { sourceManager.get(data.sourceId) },
+            callFactoryLazy = callFactoryLazy,
+            imageLoader = imageLoader,
+        )
     }
 
     companion object {

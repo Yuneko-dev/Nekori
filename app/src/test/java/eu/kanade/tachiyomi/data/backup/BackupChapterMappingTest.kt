@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 
 class BackupChapterMappingTest {
 
@@ -31,12 +32,14 @@ class BackupChapterMappingTest {
             lastModifiedAt = 51,
             version = 61,
             memo = memo,
+            thumbnail = ChapterThumbnail("https://example.org/chapter.webp", 1.5),
         )
         val decoded = backupChapterMapper(
-            101, 102, path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, 103, memo,
+            101, 102, path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, 103,
+            memo, expected.thumbnail,
         )
         val raw = backupChapterRawMemoMapper(
-            path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, rawMemo,
+            path, "Interlude", "Volume A", false, true, 17, 3.25, 21, 31, 41, 51, 61, rawMemo, expected.thumbnail,
         )
 
         assertArrayEquals(rawMemo, raw.memo)
@@ -46,7 +49,8 @@ class BackupChapterMappingTest {
 
     @Test
     fun `absent raw memo restores as an empty object`() {
-        val backup = backupChapterRawMemoMapper("chapter", "Chapter", null, true, false, 0, 1.0, 0, 0, 0, 0, 0, null)
+        val backup =
+            backupChapterRawMemoMapper("chapter", "Chapter", null, true, false, 0, 1.0, 0, 0, 0, 0, 0, null, null)
 
         assertEquals(JsonObject(emptyMap()), backup.toChapterImpl().memo)
     }

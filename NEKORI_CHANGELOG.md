@@ -20,6 +20,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ## [Unreleased]
 
 ### Added
+- Show optional chapter thumbnails beside chapter titles, with a per-entry display setting and source-provided aspect ratios. Keep thumbnail changes through chapter refresh and backups.
 - Add the Nekori API 3 plugin subset through an extractable shared SDK/runtime with frozen canonical source handles and detached metadata. LNReader and Nekori v1/v2 adapters privately preserve receivers, paths, settings keys, paged chapter groups and chapter policies while returning only V3 data. Native homepage actions, search filters, plugin settings, scoped cookies and chapter origins, and request cancellation use the same V3 contract. Keep healthy sources and downloaded chapters usable when a source fails, and allow retrying failed filter loads or requests. Show progress while plugin filters and settings load, and keep long checkbox groups collapsible and searchable. Extension rows show the repository, 18+ warning when applicable, and confirmed orphaned status. Extensions and Sources both label non-novel content types. Ask before uninstalling a JS plugin.
 - Reader themes expose `--nekori-reader-background` and `--nekori-reader-text` with matching JavaScript color keys; existing theme snippets remain compatible.
 - Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.

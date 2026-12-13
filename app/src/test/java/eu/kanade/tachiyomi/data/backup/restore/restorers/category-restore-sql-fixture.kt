@@ -10,6 +10,7 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.ChapterThumbnailColumnAdapter
 import tachiyomi.data.Chapters
 import tachiyomi.data.Database
 import tachiyomi.data.DateColumnAdapter
@@ -77,7 +78,7 @@ internal class CategoryRestoreSqlFixture private constructor(
                     driver,
                     Database(
                         driver,
-                        Chapters.Adapter(MemoColumnAdapter),
+                        Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
                         History.Adapter(DateColumnAdapter),
                         Mangas.Adapter(
                             genreAdapter = StringListColumnAdapter,

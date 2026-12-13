@@ -48,6 +48,7 @@ import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.storage.AndroidStorageFolderProvider
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.ChapterThumbnailColumnAdapter
 import tachiyomi.data.Chapters
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseMaintenance
@@ -110,6 +111,7 @@ class AppModule(val app: Application) : InjektModule {
                 ),
                 chaptersAdapter = Chapters.Adapter(
                     memoAdapter = MemoColumnAdapter,
+                    thumbnailAdapter = ChapterThumbnailColumnAdapter,
                 ),
             )
         }

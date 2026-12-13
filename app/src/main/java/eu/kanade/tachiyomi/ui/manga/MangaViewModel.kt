@@ -1500,6 +1500,16 @@ class MangaViewModel(
         }
     }
 
+    fun setChapterThumbnail(enabled: Boolean) {
+        val manga = successState?.manga ?: return
+        viewModelScope.launchNonCancellable {
+            setMangaChapterFlags.awaitSetChapterThumbnail(
+                manga,
+                if (enabled) Manga.CHAPTER_THUMBNAIL_MASK else 0L,
+            )
+        }
+    }
+
     fun resetToDefaultSettings() {
         val manga = successState?.manga ?: return
         viewModelScope.launchNonCancellable {
@@ -2208,6 +2218,11 @@ class MangaViewModel(
         ) : State {
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()
+            }
+
+            val chapterThumbnailRatio by lazy {
+                val ratios = chapters.mapNotNull { it.chapter.thumbnail?.aspectRatio }.sorted()
+                ratios.getOrNull(ratios.size / 2)?.coerceIn(0.5, 2.0)?.toFloat() ?: 1f
             }
 
             /** One scope for the offline tools and their menu visibility. */

@@ -1583,4 +1583,5 @@
     <string name="plugin_input_invalid_number">Hãy nhập số phù hợp với trường này.</string>
     <string name="plugin_input_edit_token">Nhấn + hoặc Xong để xác nhận. Nhấn lại mục đang sửa để hủy.</string>
     <string name="plugin_input_add_token">Nhấn + hoặc Xong để thêm mục này.</string>
+    <string name="show_chapter_thumbnail">Hiển thị ảnh thu nhỏ chương</string>
 </resources>

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelSection
 import tachiyomi.domain.novel.model.NovelStructure
@@ -201,6 +202,7 @@ class NovelStructureRepositoryImpl(
                         dateUpload = chapter.dateUpload,
                         version = chapter.version,
                         memo = chapter.memo,
+                        thumbnail = chapter.thumbnail,
                     ).awaitAsOne()
                 } else {
                     database.chaptersQueries.update(
@@ -218,6 +220,8 @@ class NovelStructureRepositoryImpl(
                         chapterId = existing.id,
                         version = null,
                         isSyncing = 0,
+                        thumbnail = chapter.thumbnail,
+                        updateThumbnail = true,
                         memo = SourceMetadata.chapter(chapter.memo)?.let {
                             MemoColumnAdapter.encode(SourceMetadata.mergeChapter(existing.memo, it))
                         },
@@ -268,6 +272,7 @@ class NovelStructureRepositoryImpl(
         version: Long,
         @Suppress("UNUSED_PARAMETER") isSyncing: Long,
         memo: JsonObject,
+        thumbnail: ChapterThumbnail?,
     ) = Chapter(
         id = id,
         mangaId = mangaId,
@@ -284,6 +289,7 @@ class NovelStructureRepositoryImpl(
         lastModifiedAt = lastModifiedAt,
         version = version,
         memo = memo,
+        thumbnail = thumbnail,
     )
 
     private val NovelLayout.sectionKind: Long

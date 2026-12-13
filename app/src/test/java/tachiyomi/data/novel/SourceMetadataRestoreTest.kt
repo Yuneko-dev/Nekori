@@ -170,7 +170,7 @@ class SourceMetadataRestoreTest {
             val bytes = """{ "nekori.source.chapter.v1" : { "title" : "$title", "contentType" : "image" } }"""
                 .encodeToByteArray()
             val raw = backupChapterRawMemoMapper(
-                chapter.url, chapter.name, null, true, true, 37L, 1.0, 0L, 0L, 100L, 0L, 0L, bytes,
+                chapter.url, chapter.name, null, true, true, 37L, 1.0, 0L, 0L, 100L, 0L, 0L, bytes, null,
             )
             assertArrayEquals(bytes, raw.memo)
             assertEquals("image", SourceMetadata.chapter(raw.toChapterImpl().memo)?.contentType)

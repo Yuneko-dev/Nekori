@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.source.model.RefreshContext
 import eu.kanade.tachiyomi.source.model.SChapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterThumbnail
 import eu.kanade.tachiyomi.data.database.models.Chapter as DbChapter
 
 /**
@@ -24,6 +25,7 @@ fun Chapter.toSChapter(): SChapter {
         it.read = read
         it.last_page_read = lastPageRead.toInt()
         it.memo = memo
+        it.thumbnail = thumbnail?.let { image -> SChapter.Thumbnail(image.url, image.aspectRatio) }
     }
 }
 
@@ -36,6 +38,7 @@ fun Chapter.copyFromSChapter(sChapter: SChapter): Chapter {
         scanlator = sChapter.scanlator?.ifBlank { null }?.trim(),
         locked = sChapter.locked,
         memo = sChapter.memo,
+        thumbnail = sChapter.thumbnail?.let { ChapterThumbnail.of(it.url, it.aspectRatio) },
     )
 }
 
@@ -53,4 +56,5 @@ fun Chapter.toDbChapter(): DbChapter = ChapterImpl().also {
     it.chapter_number = chapterNumber.toFloat()
     it.source_order = sourceOrder.toInt()
     it.memo = memo
+    it.thumbnail = thumbnail?.let { image -> SChapter.Thumbnail(image.url, image.aspectRatio) }
 }

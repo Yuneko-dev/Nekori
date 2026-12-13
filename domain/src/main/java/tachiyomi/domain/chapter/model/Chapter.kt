@@ -20,6 +20,7 @@ data class Chapter(
     val version: Long,
     val locked: Boolean = false,
     val memo: JsonObject,
+    val thumbnail: ChapterThumbnail? = null,
 ) {
     val isRecognizedNumber: Boolean
         get() = chapterNumber >= 0f
@@ -32,6 +33,7 @@ data class Chapter(
             chapterNumber = other.chapterNumber,
             scanlator = other.scanlator?.ifBlank { null },
             locked = other.locked,
+            thumbnail = other.thumbnail,
         )
     }
 

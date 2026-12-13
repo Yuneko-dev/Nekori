@@ -1587,4 +1587,5 @@
     <string name="plugin_input_invalid_number">Enter a number that fits this field.</string>
     <string name="plugin_input_edit_token">Tap + or Done to confirm. Tap the selected entry to cancel.</string>
     <string name="plugin_input_add_token">Tap + or Done to add this entry.</string>
+    <string name="show_chapter_thumbnail">Show chapter thumbnails</string>
 </resources>
