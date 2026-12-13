@@ -148,7 +148,11 @@ test(
       baseUrl:'https://base.invalid', assets:{icon:'icon.png'}, hostPermissions:[],
       async resolveBaseUrl(){ log('resolve'); return 'https://active.invalid'; },
       renderHomepage(){return [{type:'popular'}]},
-      getSettings(){return [{type:'text', key:'choice', label:'Choice', defaultValue:'off', persistence:'session'}]},
+      getFilters(){return [{type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}]},
+      getSettings(){return [
+        {type:'text', key:'choice', label:'Choice', defaultValue:'off', persistence:'session'},
+        {type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}
+      ]},
       details(){return {title:'Test', path:'a', layout:'flat', chapters:[]}},
       async chapter({ctx,path}){
         if(path === 'deny') await cookie.get('https://other.invalid/');
@@ -160,6 +164,7 @@ test(
       }
     }, events => {
       events.handle(NekoriEvents.HomepageAction, () => ({ items:[], hasNextPage:false }));
+      events.handle(NekoriEvents.InputAutocomplete, ({kind,query}) => [{label:kind+':'+query,value:'found'}]);
       events.on(NekoriEvents.Ready, ({ctx}) => { log('ready:'+ctx.baseUrl); });
     });
   `;
@@ -179,6 +184,21 @@ test(
     await call('plugin.load', first);
     await tick();
     assert.deepEqual(events, ['resolve', 'ready:https://active.invalid']);
+    await t.test(
+      'installed SDK accepts current autocomplete for filters and settings',
+      async () => {
+        for (const kind of ['filter', 'setting']) {
+          const result = await call('plugin.filterSuggestions', {
+            kind,
+            filterKey: 'lookup',
+            query: 'word',
+          });
+          assert.deepEqual(result, {
+            suggestions: [{ label: kind + ':word', value: 'found' }],
+          });
+        }
+      },
+    );
     const { sessionId } = await call('host.sessionBegin');
     await call(
       'plugin.settingSet',
