@@ -11,7 +11,12 @@ import { pluginStorageBindings } from './helpers/storage';
 // Platform capabilities are provided here; evaluator, SDK, module surface and adapters live in @nekori/api.
 export const pluginRuntime = init({
   core: runtimeIdentity,
-  capabilities: { documentStartJavaScript: true },
+  capabilities: {
+    documentStartJavaScript: true,
+    // TODO(hostPermissions): wire a writable Advanced opt-in once the optional checks are ready.
+    // Ordinary fetch/browser networking is not sandboxed by this policy.
+    enforceHostPermissions: false,
+  },
   fetch: (...args) => fetch(...args),
   getUserAgent,
   modules: scope =>

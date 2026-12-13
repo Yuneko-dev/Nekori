@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pref_plugin_host_permissions">Control plugin APIs using hostPermissions</string>
+    <string name="pref_plugin_host_permissions_summary">Off and unavailable for now, preserving previous plugin behavior. When available, this option will check some APIs and behaviors against hostPermissions; it will not control all network activity.</string>
     <!-- Common actions (In MR)
     ext_update: Update
     ext_uninstall: Uninstall

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pref_plugin_host_permissions">Kiểm soát API plugin theo hostPermissions</string>
+    <string name="pref_plugin_host_permissions_summary">Hiện luôn tắt và chưa thể bật, giữ hành vi plugin như trước. Khi khả dụng, tùy chọn này sẽ kiểm tra một số API và hành vi theo hostPermissions; không kiểm soát toàn bộ hoạt động mạng.</string>
     <!-- Common actions (In MR)
     ext_update: Update
     ext_uninstall: Uninstall

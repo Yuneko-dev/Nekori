@@ -34,6 +34,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Credit Tsundoku and Mihon in the About screen.
 
 ### Changed
+- Keep optional `hostPermissions` controls off for compatibility with existing plugins. Advanced settings shows a read-only, disabled switch describing the limited API/origin checks and their incomplete network coverage.
 - Move the shared `@nekori/api` SDK/runtime, pure JavaScript libraries and legacy catalog/cache normalization into NekoriAPI; Android installs public package exports from a pinned Git commit without a sibling checkout. Its public boundary removes raw plugin objects, evaluation, legacy RPC aliases, helper deep imports and compatibility fields. Android maps canonical results into native models/widgets, keeps download URLs separate from source asset paths, and retains native networking, cookies, storage and installation bookkeeping.
 - Package the Android WebView reader from the same pinned @nekori/reader distribution used by the Electron developer client.
 - Increase the scrolling speed of app bar subtitles.

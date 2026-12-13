@@ -156,7 +156,7 @@ test(
         await cookie.get(ctx.baseUrl+'/');
         await ctx.fetch('https://other.invalid/a');
         await fetchApi('https://other.invalid/b');
-        return {state:'ready', html:'<p>Test</p>', origin:ctx.baseUrl, injectDocumentStartJavaScript:'void 0'};
+        return {state:'ready', html:'<p>Test</p>', origin:'https://other.invalid', injectDocumentStartJavaScript:'void 0'};
       }
     }, events => {
       events.handle(NekoriEvents.HomepageAction, () => ({ items:[], hasNextPage:false }));
@@ -191,18 +191,22 @@ test(
     );
     assert.equal((await call('plugin.settings')).values.choice, 'off');
     await call('host.sessionEnd', { sessionId });
-    await assert.rejects(
-      call('plugin.chapter', { path: 'deny', work: 'a' }),
-      /permission|permitted/i,
-    );
+    // Advanced currently locks permission controls off. An undeclared cookie/document origin
+    // must work through the actual installed package, just as it does for older plugins.
+    await call('plugin.chapter', { path: 'deny', work: 'a' });
     const chapter = await call('plugin.chapter', { path: 'ok', work: 'a' });
-    assert.equal(chapter.origin, 'https://active.invalid');
+    assert.equal(chapter.origin, 'https://other.invalid');
     assert.equal(chapter.injectDocumentStartJavaScript, 'void 0');
     assert.deepEqual(cookies, [
+      'https://other.invalid/',
+      'https://base.invalid/',
+      'https://active.invalid/',
       'https://base.invalid/',
       'https://active.invalid/',
     ]);
     assert.deepEqual(requests, [
+      'https://other.invalid/a',
+      'https://other.invalid/b',
       'https://other.invalid/a',
       'https://other.invalid/b',
     ]);
