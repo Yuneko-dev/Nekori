@@ -53,6 +53,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep submitted Library searches paired with their own metadata and chapter matches, avoid waiting for chapter-name results on explicit non-chapter searches, and avoid repeated category rows from duplicate memberships.
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
+### Removed
+- Remove Quick Migrate, including direct source swaps, the Manga/Novel target picker and its background jobs. Standard source migration with Copy/Migrate remains available.
+
 ### Fixed
 - Keep missing app-owned reader URLs from falling through to network requests or browser navigation.
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.

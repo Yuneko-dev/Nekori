@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
-import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -34,7 +33,6 @@ import mihon.feature.common.utils.getLabel
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.material.padding
@@ -138,7 +136,6 @@ class MigrateDialogViewModel(
     private val coverCache: CoverCache = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
 ) : StateViewModel<MigrateDialogViewModel.State>(State()) {
 
     fun init(current: Manga, target: Manga) {
@@ -183,26 +180,6 @@ class MigrateDialogViewModel(
         sourcePreference.migrationFlags.set(state.selectedFlags)
         mutableState.update { it.copy(isMigrating = true) }
         migrateManga(current, target, replace)
-        mutableState.update { it.copy(isMigrating = false, isMigrated = true) }
-    }
-
-    /**
-     * Quick migrate: just update the source ID and URL in the database.
-     * Useful when an extension changed name/URL but content stayed the same.
-     */
-    suspend fun quickMigrate() {
-        val state = state.value
-        val current = state.current ?: return
-        val target = state.target ?: return
-        mutableState.update { it.copy(isMigrating = true) }
-        updateManga.await(
-            MangaUpdate(
-                id = current.id,
-                source = target.source,
-                url = target.url,
-                thumbnailUrl = target.thumbnailUrl,
-            ),
-        )
         mutableState.update { it.copy(isMigrating = false, isMigrated = true) }
     }
 

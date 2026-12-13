@@ -670,12 +670,6 @@
     <string name="db_maintenance_already_running">Database maintenance is already running</string>
     <string name="db_maintenance_started">Database maintenance started &#8212; check notifications for progress</string>
 
-    <string name="quick_migrate_remove_skipped">Remove skipped entries</string>
-    <string name="quick_migrate_remove_skipped_summary">Their downloads, translations and quotes move to the copy that stays</string>
-    <string name="quick_migrate_complete_removed">Quick migrated %1$d entries, removed %2$d</string>
-    <string name="quick_migrate_already_running">A quick migrate is already running</string>
-    <string name="quick_migrate_notification_result">Migrated %1$d/%2$d, removed %3$d</string>
-    <string name="quick_migrate_notification_failed">Quick migrate failed</string>
     <string name="migrate_notification_result">Migrated %1$d/%2$d entries</string>
     <string name="migrate_notification_failed">Migration failed</string>
 
@@ -939,7 +933,6 @@
     <string name="action_clear_category">Clear category…</string>
     <string name="action_collapse">Collapse</string>
     <string name="action_expand">Expand</string>
-    <string name="action_quick_migrate">Quick</string>
     <string name="batch_updating_entries">Updating %d entries…</string>
     <string name="download_incomplete_error">Download incomplete: %1$d of %2$d pages failed</string>
     <string name="duplicate_blank_exclude">Exclude</string>
@@ -1066,10 +1059,6 @@
     <string name="pref_translation_testing">Testing…</string>
     <string name="pref_translation_translate_tags">Translate tags</string>
     <string name="pref_translation_translate_tags_desc">Translate genre tags and merge with original tags</string>
-    <string name="quick_migrate_complete">Quick migrated %1$d entries</string>
-    <string name="quick_migrate_confirm_message">Update source to \"%1$s\" for %2$d entries?</string>
-    <string name="quick_migrate_select_source">Select target source</string>
-    <string name="quick_migrate_skip_message">%1$d entries will be skipped (already exist in target)</string>
     <string name="translation_all_downloaded_already_translated">All downloaded chapters are already translated</string>
     <string name="translation_selected_already_translated">Selected chapters are already translated</string>
 
@@ -1185,7 +1174,7 @@
     <string name="settings_tracking_sync_reading_list_ranobedb">Keep reading list status in sync with RanobeDB</string>
     <string name="settings_tracking_source_defined_group">Source-defined trackers</string>
     <string name="settings_tracking_run_source_trackers_title">Run source trackers on migration</string>
-    <string name="settings_tracking_run_source_trackers_summary">Fire source-defined tracker events when migrating or quick-migrating an entry</string>
+    <string name="settings_tracking_run_source_trackers_summary">Fire source-defined tracker events when migrating an entry</string>
     <string name="settings_tracking_login_to">Login to %1$s</string>
     <string name="settings_tracking_token_cookies_label">Token / Cookies</string>
     <string name="settings_tracking_login_failed">Login failed</string>
@@ -1331,11 +1320,6 @@
     <string name="source_pref_reverse_chapter_list_title">Reverse chapter list</string>
     <string name="source_pref_reverse_chapter_list_summary">Reverse the order of chapters fetched from this source</string>
 
-    <!-- Browse: quick migrate -->
-    <string name="quick_migrate_source_picker_description">This option is for migrating between the same URL/extension, or when moving from JS to KT extensions. Cannot be used to migrate to completely different extensions.</string>
-    <string name="quick_migrate_no_sources_available">No sources available</string>
-    <string name="quick_migrate_add_to_new_category">Add to new category</string>
-    <string name="quick_migrate_category_name_label">Category name</string>
 
     <!-- Browse: source browsing -->
     <string name="browse_source_page_load_finished">Finished loading pages up to %1$d</string>

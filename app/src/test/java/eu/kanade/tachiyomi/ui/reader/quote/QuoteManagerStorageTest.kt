@@ -66,18 +66,17 @@ class QuoteManagerStorageTest {
     }
 
     @Test
-    fun `cross source move preserves both collections on collision and keeps quote order on success`() {
-        val second = quote.copy(id = "q2", content = "Later")
-        val original = listOf(second, quote)
-        assertTrue(manager.saveQuotes("Old", "Book", original))
-        assertTrue(manager.saveQuotes("New", "Book", listOf(quote)))
+    fun `same source rename preserves collisions and quote order`() {
+        val original = listOf(quote.copy(id = "q2", content = "Later"), quote)
+        assertTrue(manager.saveQuotes("Source", "Book", original))
+        assertTrue(manager.saveQuotes("Source", "Existing", listOf(quote)))
 
-        assertFalse(manager.moveNovel("Old", "Book", "New", "Book"))
-        assertEquals(original, manager.getQuotes("Old", "Book"))
-        assertEquals(listOf(quote), manager.getQuotes("New", "Book"))
+        assertFalse(manager.renameNovel("Source", "Book", "Existing"))
+        assertEquals(original, manager.getQuotes("Source", "Book"))
+        assertEquals(listOf(quote), manager.getQuotes("Source", "Existing"))
 
-        assertTrue(manager.moveNovel("Old", "Book", "New", "Renamed"))
-        assertEquals(original, manager.getQuotes("New", "Renamed"))
-        assertFalse(root.resolve("Old/Book.json").exists())
+        assertTrue(manager.renameNovel("Source", "Book", "Renamed"))
+        assertEquals(original, manager.getQuotes("Source", "Renamed"))
+        assertFalse(root.resolve("Source/Book.json").exists())
     }
 }

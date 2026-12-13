@@ -639,9 +639,6 @@
     <string name="db_maintenance_already_running">Bảo trì cơ sở dữ liệu đang chạy</string>
     <string name="db_maintenance_started">Đã bắt đầu bảo trì cơ sở dữ liệu — xem thông báo để theo dõi tiến trình</string>
 
-    <string name="quick_migrate_remove_skipped">Xóa các mục đã bỏ qua</string>
-    <string name="quick_migrate_remove_skipped_summary">Các chương đã tải, bản dịch và trích dẫn sẽ được chuyển sang bản sao được giữ lại</string>
-    <string name="quick_migrate_complete_removed">Đã chuyển nhanh %1$d mục, xóa %2$d mục</string>
 
     <string name="action_sort_source_name">Tên nguồn</string>
     <string name="pref_duplicate_sort_mode">Thứ tự gợi ý trùng lặp</string>
@@ -1170,11 +1167,6 @@
     <string name="source_pref_reverse_chapter_list_title">Đảo ngược danh sách chương</string>
     <string name="source_pref_reverse_chapter_list_summary">Đảo ngược thứ tự chương được lấy từ nguồn này</string>
 
-    <!-- Browse: quick migrate -->
-    <string name="quick_migrate_source_picker_description">Tùy chọn này dùng để chuyển giữa cùng URL/tiện ích mở rộng, hoặc khi chuyển từ tiện ích JS sang KT. Không thể dùng để chuyển sang tiện ích mở rộng hoàn toàn khác.</string>
-    <string name="quick_migrate_no_sources_available">Không có nguồn khả dụng</string>
-    <string name="quick_migrate_add_to_new_category">Thêm vào danh mục mới</string>
-    <string name="quick_migrate_category_name_label">Tên danh mục</string>
 
     <!-- Browse: source browsing -->
     <string name="browse_source_page_load_finished">Đã tải xong các trang đến %1$d</string>
@@ -1314,15 +1306,11 @@
     <string name="duplicate_apply_library_filters">Bộ lọc thư viện</string>
     <string name="duplicate_full_urls_short">URL đầy đủ</string>
     <string name="duplicate_checking_progress">Đang kiểm tra %1$d trên %2$d mục…</string>
-    <string name="quick_migrate_already_running">Đã có một tiến trình di chuyển nhanh đang chạy</string>
-    <string name="quick_migrate_notification_result">Đã di chuyển %1$d/%2$d, đã xóa %3$d</string>
-    <string name="quick_migrate_notification_failed">Di chuyển nhanh thất bại</string>
     <string name="migrate_notification_result">Đã di chuyển %1$d/%2$d truyện</string>
     <string name="migrate_notification_failed">Di chuyển thất bại</string>
     <string name="action_clear_category">Xóa danh mục…</string>
     <string name="action_collapse">Thu gọn</string>
     <string name="action_expand">Mở rộng</string>
-    <string name="action_quick_migrate">Nhanh</string>
     <string name="batch_updating_entries">Đang cập nhật %d truyện…</string>
     <string name="download_incomplete_error">Tải xuống chưa hoàn tất: %1$d trên %2$d trang bị lỗi</string>
     <string name="duplicate_blank_exclude">Loại trừ</string>
@@ -1437,10 +1425,6 @@
     <string name="pref_translation_testing">Đang kiểm tra…</string>
     <string name="pref_translation_translate_tags">Dịch thẻ</string>
     <string name="pref_translation_translate_tags_desc">Dịch các thẻ thể loại và gộp với thẻ gốc</string>
-    <string name="quick_migrate_complete">Đã di chuyển nhanh %1$d truyện</string>
-    <string name="quick_migrate_confirm_message">Cập nhật nguồn thành \"%1$s\" cho %2$d truyện?</string>
-    <string name="quick_migrate_select_source">Chọn nguồn đích</string>
-    <string name="quick_migrate_skip_message">%1$d truyện sẽ bị bỏ qua (đã tồn tại ở nguồn đích)</string>
     <string name="translation_all_downloaded_already_translated">Tất cả chương đã tải đều đã được dịch</string>
     <string name="translation_selected_already_translated">Các chương đã chọn đều đã được dịch</string>
     <!-- Cài đặt nâng cao: khởi động lại ứng dụng -->
