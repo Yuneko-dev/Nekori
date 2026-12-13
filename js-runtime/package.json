@@ -24,13 +24,14 @@
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",
+    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#2c42e875ef979b44fd229586cb610c99fc43ba0f&path:/packages/api",
     "react": "19.2.8",
     "react-native": "0.87.0",
     "react-native-nitro-buffer": "^0.2.2",
     "react-native-nitro-modules": "^0.37.1",
     "react-native-quick-base64": "3.0.1",
     "react-native-quick-crypto": "^1.1.7",
-    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#8445ff12c39fa4c1db3ec3c58c508f9019756939&path:/packages/api"
+    "react-native-url-polyfill": "3.0.0"
   },
   "//hermes-compiler": [
     "Transitive dependency of react-native, promoted to a direct one because pnpm's isolated",

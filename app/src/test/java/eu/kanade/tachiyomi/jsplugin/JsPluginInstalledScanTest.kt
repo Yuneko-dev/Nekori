@@ -883,6 +883,36 @@ class JsPluginInstalledScanTest {
         return JsPluginManager(context, scope)
     }
 
+    @Test
+    fun `repository requests start together and only successful stores establish orphan status`() = runTest {
+        val otherRepository = "https://other.invalid/plugins.json"
+        repositoryPreferences = Json.encodeToString(
+            listOf(JsPluginRepository("Configured", REPOSITORY), JsPluginRepository("Other", otherRepository)),
+        )
+        val started = CountDownLatch(2)
+        every { network.client } returns OkHttpClient.Builder().addInterceptor { chain ->
+            started.countDown()
+            check(started.await(5, TimeUnit.SECONDS)) { "Repository requests were serialized" }
+            val status = if (chain.request().url.host == "repo.invalid") 200 else 503
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(status).message("Test response").body("[]".toResponseBody()).build()
+        }.build()
+        val listing = metadata(version = "1.2.3").toPlugin().copy(
+            url = "https://repo.invalid/plugin.js",
+            assets = JsPluginAssets(iconUrl = "https://repo.invalid/icon.png"),
+        )
+        coEvery { runtime.call("pluginCatalog.normalize", any()) } returns
+            Json.encodeToString(JsPluginCatalogCache(1, listOf(listing)))
+        val manager = createManager()
+        advanceUntilIdle()
+
+        manager.refreshAvailablePlugins(forceRefresh = true)
+
+        assertEquals(listOf(listing.copy(repositoryUrl = REPOSITORY)), manager.availableCatalog.value.plugins)
+        assertEquals(setOf(REPOSITORY), manager.availableCatalog.value.refreshedRepositories)
+        assertFalse(manager.isLoading.value)
+    }
+
     private fun writePlugin(sidecar: String): File {
         // No metadata can be derived from these bytes; the runtime transport owns inspection.
         File(pluginsDirectory, "scan.source.js").writeText("opaque installed source bytes")

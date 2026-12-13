@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -411,25 +413,32 @@ class JsPluginManager(
                 return@withLock
             }
 
-            val allPlugins = mutableListOf<JsPlugin>()
-            val refreshed = mutableSetOf<String>()
             val repositories = _repositories.value
-
-            for (repo in repositories.filter { it.enabled }) {
-                try {
-                    val plugins = fetchPluginList(repo.url, allowEmpty = true, forceRefresh = forceRefresh)
-                    plugins.forEach { it.repositoryUrl = repo.url }
-                    allPlugins.addAll(plugins)
-                    if (forceRefresh) refreshed += normalizeRepositoryUrl(repo.url)
-                    logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from ${repo.name}" }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logcat(LogPriority.ERROR, e) { "Failed to fetch plugins from ${repo.name}" }
-                }
+            // Like Mihon's store loader, repositories are independent: one slow store must not
+            // delay starting every other request. Only successful listings establish orphan status.
+            val results = coroutineScope {
+                repositories.filter { it.enabled }.map { repo ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val plugins = fetchPluginList(repo.url, allowEmpty = true, forceRefresh = forceRefresh)
+                            plugins.forEach { it.repositoryUrl = repo.url }
+                            logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from ${repo.name}" }
+                            repo to plugins
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to fetch plugins from ${repo.name}" }
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
-
-            val dedupedPlugins = deduplicatePlugins(allPlugins)
+            val refreshed = if (forceRefresh) {
+                results.mapTo(mutableSetOf()) { normalizeRepositoryUrl(it.first.url) }
+            } else {
+                emptySet()
+            }
+            val dedupedPlugins = deduplicatePlugins(results.flatMap { it.second })
             catalogState.update {
                 if (repositories != _repositories.value) return@withLock
                 AvailableCatalog(dedupedPlugins, refreshed)

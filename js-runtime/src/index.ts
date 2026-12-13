@@ -13,6 +13,8 @@ import 'react-native/setup-env';
 import './polyfills/secureRandom';
 import './polyfills/nodeGlobals';
 import './polyfills/textEncoding';
+// Use the same URL implementation as LNReader, including writable pathname/searchParams.
+import 'react-native-url-polyfill/auto';
 
 import { AppRegistry } from 'react-native/Libraries/ReactNative/AppRegistry';
 

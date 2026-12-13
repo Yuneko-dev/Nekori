@@ -95,7 +95,12 @@ test(
           return next('node:buffer', context);
         if (name === 'react-native-quick-crypto')
           return next('node:crypto', context);
-        if (name === 'react-native/setup-env')
+        // Node supplies its own URL; the RN polyfill and bundle startup are exercised on-device
+        // by JsRuntimeUrlTest, not by replacing Node's globals in this bridge test.
+        if (
+          name === 'react-native/setup-env' ||
+          name === 'react-native-url-polyfill/auto'
+        )
           return { url: 'data:text/javascript,export{}', shortCircuit: true };
         if (name.endsWith('/ReactNative/AppRegistry'))
           return {
