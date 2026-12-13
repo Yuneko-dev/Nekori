@@ -32,8 +32,8 @@ internal class PluginStorage(private val preferences: SharedPreferences) {
                     }
                 },
             )
-            put("localStorage", all["${pluginId}_LocalStorage"] as? String ?: "{}")
-            put("sessionStorage", all["${pluginId}_SessionStorage"] as? String ?: "{}")
+            (all["${pluginId}_LocalStorage"] as? String)?.let { put("localStorage", it) }
+            (all["${pluginId}_SessionStorage"] as? String)?.let { put("sessionStorage", it) }
             val hostKey = hostStateKey(pluginId)
             if (all.containsKey(hostKey)) {
                 val raw = checkNotNull(all[hostKey] as? String) { "Invalid protected host state" }

@@ -30,6 +30,19 @@ class PluginStorageHostStateTest {
     }
 
     @Test
+    fun `uncaptured web storage remains distinct from an empty capture and is per plugin`() {
+        assertFalse(snapshot().containsKey("localStorage"))
+        assertFalse(snapshot().containsKey("sessionStorage"))
+        preferences.values["other_LocalStorage"] = """{"token":"other"}"""
+        preferences.values["plugin_SessionStorage"] = "{}"
+        assertFalse(snapshot().containsKey("localStorage"))
+        assertEquals(JsonPrimitive("{}"), snapshot()["sessionStorage"])
+        storage.apply("plugin", """[{"type":"webStorage","localStorage":"{}","sessionStorage":"{}"}]""")
+        assertEquals(JsonPrimitive("{}"), snapshot()["localStorage"])
+        assertEquals(JsonPrimitive("""{"token":"other"}"""), snapshot("other")["localStorage"])
+    }
+
+    @Test
     fun `hostState and ordinary values share exactly one editor commit`() {
         storage.apply(
             "plugin",

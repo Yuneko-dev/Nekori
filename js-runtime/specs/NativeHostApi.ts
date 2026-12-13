@@ -43,7 +43,7 @@ export interface Spec extends TurboModule {
   /** Current value of Settings > Advanced > Default user agent string. */
   getUserAgent(): string;
 
-  /** JSON {database,localStorage,sessionStorage,hostState?}; hostState is actual protected JSON. */
+  /** JSON {database,localStorage?,sessionStorage?,hostState?}; uncaptured document storage is omitted. */
   loadPluginStorage(pluginId: string): Promise<string>;
 
   /** Ordered mutation array, including {type:'hostState',value:JsonValue}; one native commit. */
