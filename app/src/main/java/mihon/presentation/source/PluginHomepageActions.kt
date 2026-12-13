@@ -1,27 +1,19 @@
 package mihon.presentation.source
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import mihon.source.model.PluginHomepage
 import mihon.source.model.PluginHomepageAction
@@ -38,62 +30,25 @@ internal fun PluginHomepageActions(
 ) {
     homepage.entries.forEach { entry ->
         key(entry.action) {
-            when (entry) {
-                is PluginHomepageEntry.Custom -> OutlinedCard(
-                    onClick = { onClick(entry.action) },
-                    modifier = Modifier.semantics { selected = entry.action == selectedAction },
-                    enabled = enabled,
-                    colors = CardDefaults.outlinedCardColors(
-                        containerColor = if (entry.action ==
-                            selectedAction
-                        ) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                    ),
-                ) {
-                    Row(
-                        Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(FilterChipDefaults.IconSize))
-                        Text(entry.title, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-                else -> FilterChip(
-                    selected = entry.action == selectedAction,
-                    enabled = enabled,
-                    onClick = { onClick(entry.action) },
-                    leadingIcon = {
-                        Icon(
-                            if (entry ==
-                                PluginHomepageEntry.Popular
-                            ) {
-                                Icons.Outlined.Favorite
-                            } else {
-                                Icons.Outlined.NewReleases
-                            },
-                            null,
-                            Modifier.size(FilterChipDefaults.IconSize),
-                        )
-                    },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (entry ==
-                                    PluginHomepageEntry.Popular
-                                ) {
-                                    MR.strings.popular
-                                } else {
-                                    MR.strings.latest
-                                },
-                            ),
-                        )
-                    },
-                )
+            val (title, icon) = when (entry) {
+                PluginHomepageEntry.Popular -> stringResource(MR.strings.popular) to Icons.Filled.Favorite
+                PluginHomepageEntry.Latest -> stringResource(MR.strings.latest) to Icons.Outlined.NewReleases
+                is PluginHomepageEntry.Custom -> entry.title to Icons.AutoMirrored.Outlined.Label
             }
+            FilterChip(
+                selected = entry.action == selectedAction,
+                onClick = { onClick(entry.action) },
+                modifier = Modifier.widthIn(max = 240.dp),
+                enabled = enabled,
+                leadingIcon = {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    )
+                },
+                label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
         }
     }
 }

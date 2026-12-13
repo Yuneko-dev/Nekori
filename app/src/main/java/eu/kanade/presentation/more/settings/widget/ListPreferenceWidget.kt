@@ -16,12 +16,13 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.MR
@@ -38,22 +39,23 @@ fun <T> ListPreferenceWidget(
     preferenceContent: @Composable ((onClick: () -> Unit) -> Unit)? = null,
     entryTextStyle: @Composable (T) -> TextStyle = { MaterialTheme.typography.bodyLarge },
     isEntryEnabled: (T) -> Boolean = { true },
+    enabled: Boolean = true,
     onValueChange: (T) -> Unit,
 ) {
-    var isDialogShown by remember { mutableStateOf(false) }
+    var isDialogShown by rememberSaveable { mutableStateOf(false) }
 
     if (preferenceContent != null) {
-        preferenceContent { isDialogShown = true }
+        preferenceContent { if (enabled) isDialogShown = true }
     } else {
         TextPreferenceWidget(
             title = title,
             subtitle = subtitle,
             icon = icon,
-            onPreferenceClick = { isDialogShown = true },
+            onPreferenceClick = if (enabled) ({ isDialogShown = true }) else null,
         )
     }
 
-    if (isDialogShown) {
+    if (isDialogShown && enabled) {
         AlertDialog(
             onDismissRequest = { isDialogShown = false },
             title = { Text(text = title) },
@@ -70,7 +72,7 @@ fun <T> ListPreferenceWidget(
                                     textStyle = entryTextStyle(current.key),
                                     enabled = isEntryEnabled(current.key),
                                     onSelected = {
-                                        onValueChange(current.key!!)
+                                        if (!isSelected) onValueChange(current.key!!)
                                         isDialogShown = false
                                     },
                                 )
@@ -105,7 +107,8 @@ private fun DialogRow(
             .selectable(
                 selected = isSelected,
                 enabled = enabled,
-                onClick = { if (!isSelected) onSelected() },
+                role = Role.RadioButton,
+                onClick = onSelected,
             )
             .fillMaxWidth()
             .minimumInteractiveComponentSize(),

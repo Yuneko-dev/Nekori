@@ -33,6 +33,7 @@ import mihon.source.model.PluginHomepageAction
 import mihon.source.model.PluginHomepageEntry
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
+import mihon.source.model.PluginPendingText
 import mihon.source.model.SubmittedPluginListing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -83,6 +84,48 @@ class PluginBrowseInitializationTest {
             manageFilterPresets = ManageFilterPresets(preferences), translationEngineManager = mockk(),
             translationPreferences = TranslationPreferences(store), workflowSessions = sessions,
         )
+    }
+
+    @Test
+    fun `unfinished filter text survives the preset sheet and cannot be applied or saved`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val form = CanonicalPluginMapper.decodeInputs(
+            """{"definitions":[{"type":"number","key":"n","label":"Number","defaultValue":3},
+               {"type":"multitext","key":"tags","label":"Tags","defaultValue":[]}],
+               "values":{"n":3,"tags":[]}}""",
+            PluginInputSchemaKind.FILTER,
+        )
+        coEvery { source.readHomepage("workflow") } returns PluginHomepage(persistentListOf())
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns form
+        val model = model()
+        try {
+            awaitIo { model.state.first { it.pluginInputsReady } }
+            model.openFilterDialog()
+            model.setPluginUncommittedText("n", PluginPendingText("-"))
+            model.setPluginUncommittedText("tags", PluginPendingText("unfinished"))
+            model.openPresetSheet()
+            model.closePresetSheet()
+            model.applyFilters()
+            model.saveFilterPreset("not valid", false, false)
+            assertEquals(BrowseSourceViewModel.Dialog.Filter, model.state.value.dialog)
+            assertEquals(
+                mapOf("n" to PluginPendingText("-"), "tags" to PluginPendingText("unfinished")),
+                model.state.value.pluginUncommittedText,
+            )
+            assertTrue(ManageFilterPresets(preferences).getPresets(42).presets.isEmpty())
+            model.resetFilters()
+            assertTrue(model.state.value.pluginUncommittedText.isEmpty())
+            model.updatePluginDraft("tags", PluginInputValue.StringList(persistentListOf("confirmed")))
+            model.applyFilters()
+            assertNull(model.state.value.dialog)
+            val submitted = model.state.value.pluginBrowse!!.request as SubmittedPluginListing.Search
+            assertEquals("", submitted.query)
+            assertEquals(PluginInputValue.NumberValue(3.0), submitted.filters?.get("n"))
+            assertEquals(PluginInputValue.StringList(persistentListOf("confirmed")), submitted.filters?.get("tags"))
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

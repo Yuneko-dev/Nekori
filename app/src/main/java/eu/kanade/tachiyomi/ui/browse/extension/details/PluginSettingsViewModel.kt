@@ -16,6 +16,7 @@ import mihon.source.model.CanonicalPluginInputs
 import mihon.source.model.PluginInputNode
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
+import mihon.source.model.inputFields
 import tachiyomi.core.common.util.lang.withIOContext
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -31,15 +32,28 @@ internal class PluginSettingsViewModel(
         val valid: Boolean = true,
         val error: Boolean = false,
     )
+    data class Choice(val field: PluginInputNode.Field, val value: PluginInputValue)
+
     data class State(
         val inputs: CanonicalPluginInputs? = null,
         val loading: Boolean = true,
         val loadError: Boolean = false,
         val draft: Draft? = null,
         val saving: Boolean = false,
+        val choices: Map<String, Choice> = emptyMap(),
+        val choiceErrorKey: String? = null,
         val savedRefreshFailed: Boolean = false,
         val baseUrl: String? = null,
-    )
+    ) {
+        val canEdit: Boolean get() = !loading && !loadError && !saving && !savedRefreshFailed
+        val canChoose: Boolean get() = inputs != null && draft == null && !loadError && !savedRefreshFailed
+
+        fun displayed(field: PluginInputNode.Field): PluginInputValue =
+            choices[field.key]?.takeIf { it.field == field }?.value ?: requireNotNull(inputs).values.getValue(field.key)
+
+        fun remainingChoices(key: String, attempted: PluginInputValue): Map<String, Choice> =
+            if (choices[key]?.value == attempted) choices - key else choices
+    }
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
@@ -75,6 +89,7 @@ internal class PluginSettingsViewModel(
                     }
                 }
                 readAfterAck(active.sessionId)
+                writeNextChoice()
             } catch (_: Exception) {
                 // A cancelled plugin operation is recoverable only while the screen is still active.
                 currentCoroutineContext().ensureActive()
@@ -101,6 +116,7 @@ internal class PluginSettingsViewModel(
                 loading = false,
                 loadError = false,
                 savedRefreshFailed = false,
+                choiceErrorKey = it.choiceErrorKey?.takeIf(inputs.values::containsKey),
                 draft = null,
                 baseUrl = url,
             )
@@ -108,18 +124,62 @@ internal class PluginSettingsViewModel(
         // Forwarding uses the same workflow's resolved URL, never a different session's last result.
     }
 
+    private fun editableValue(field: PluginInputNode.Field): PluginInputValue? {
+        val current = state.value
+        if (!current.canEdit || current.draft != null) return null
+        val inputs = current.inputs ?: return null
+        if (field !in inputs.definitions.inputFields()) return null
+        return inputs.values[field.key]
+    }
+
+    fun commitChoice(field: PluginInputNode.Field, value: PluginInputValue) {
+        val current = state.value
+        if (!current.canChoose || field !in requireNotNull(current.inputs).definitions.inputFields()) return
+        if (value == current.displayed(field)) return
+        // Display each tap now; serialize writes against freshly resolved definitions.
+        mutableState.update {
+            it.copy(
+                choices = (it.choices - field.key) + (field.key to Choice(field, value)),
+                choiceErrorKey = it.choiceErrorKey.takeUnless { key -> key == field.key },
+            )
+        }
+        writeNextChoice()
+    }
+
+    private fun writeNextChoice() {
+        while (state.value.canEdit && state.value.draft == null) {
+            val current = state.value
+            val (field, value) = current.choices.values.firstOrNull() ?: return
+            val inputs = requireNotNull(current.inputs)
+            val stillAvailable = field in inputs.definitions.inputFields()
+            if (stillAvailable && inputs.values[field.key] != value) {
+                write(field.key, value)
+                return
+            }
+            // A newer setting can remove a field or change its allowed options. Never write the stale choice.
+            mutableState.update {
+                it.copy(
+                    choices = it.choices - field.key,
+                    choiceErrorKey = if (stillAvailable) it.choiceErrorKey else field.key,
+                )
+            }
+        }
+    }
+
     fun edit(field: PluginInputNode.Field) {
-        val value = state.value.inputs?.values?.get(field.key) ?: return
+        val value = editableValue(field) ?: return
         suggestionController?.clear()
-        mutableState.update { it.copy(draft = Draft(field.key, value)) }
+        mutableState.update { it.copy(draft = Draft(field.key, value), choiceErrorKey = null) }
     }
 
     fun change(value: PluginInputValue) {
+        if (state.value.saving) return
         suggestionController?.cancelPending()
         mutableState.update { it.copy(draft = it.draft?.copy(value = value, error = false)) }
     }
 
     fun valid(valid: Boolean) {
+        if (state.value.saving) return
         mutableState.update { it.copy(draft = it.draft?.copy(valid = valid)) }
     }
 
@@ -137,22 +197,38 @@ internal class PluginSettingsViewModel(
 
     fun save() {
         val draft = state.value.draft?.takeIf { it.valid } ?: return
+        if (state.value.inputs?.values?.get(draft.key) == draft.value) return
+        write(draft.key, draft.value)
+    }
+
+    private fun write(key: String, value: PluginInputValue) {
         val active = lease ?: return
-        if (state.value.saving) return
+        if (!state.value.canEdit) return
+        mutableState.update { it.copy(saving = true, draft = it.draft?.copy(error = false)) }
         job = viewModelScope.launch {
-            mutableState.update { it.copy(saving = true, draft = draft.copy(error = false)) }
             try {
-                source.setSetting(draft.key, draft.value, active.sessionId)
+                source.setSetting(key, value, active.sessionId)
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                mutableState.update { it.copy(saving = false, draft = draft.copy(error = true)) }
+                mutableState.update {
+                    val remaining = it.remainingChoices(key, value)
+                    it.copy(
+                        saving = false,
+                        draft = it.draft?.copy(error = true),
+                        choices = remaining,
+                        choiceErrorKey = if (it.draft == null && key !in remaining) key else it.choiceErrorKey,
+                    )
+                }
+                writeNextChoice()
                 return@launch
             }
             // Ack is terminal. Later reads fail independently and must never send this Save again.
             mutableState.update {
                 val inputs = it.inputs
                 it.copy(
-                    inputs = inputs?.copy(values = inputs.values.put(draft.key, draft.value)),
+                    inputs = inputs?.copy(values = inputs.values.put(key, value)),
+                    choices = it.remainingChoices(key, value),
+                    choiceErrorKey = it.choiceErrorKey.takeUnless { failed -> failed == key },
                     draft = null,
                     saving = false,
                     loading = true,
@@ -160,9 +236,10 @@ internal class PluginSettingsViewModel(
             }
             try {
                 readAfterAck(active.sessionId)
+                writeNextChoice()
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                mutableState.update { it.copy(loading = false, savedRefreshFailed = true) }
+                mutableState.update { it.copy(loading = false, savedRefreshFailed = true, choices = emptyMap()) }
             }
         }
     }

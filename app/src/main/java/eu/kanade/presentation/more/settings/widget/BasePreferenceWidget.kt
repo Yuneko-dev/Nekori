@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,6 +34,8 @@ import eu.kanade.presentation.more.settings.LocalPreferenceHighlighted
 import eu.kanade.presentation.more.settings.LocalPreferenceMinHeight
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
+
+internal val LocalPreferenceWrapText = staticCompositionLocalOf { false }
 
 @Composable
 internal fun BasePreferenceWidget(
@@ -69,7 +72,7 @@ internal fun BasePreferenceWidget(
                     modifier = Modifier.padding(horizontal = PrefsHorizontalPadding),
                     text = title,
                     overflow = TextOverflow.Ellipsis,
-                    maxLines = 2,
+                    maxLines = if (LocalPreferenceWrapText.current) Int.MAX_VALUE else 2,
                     style = MaterialTheme.typography.titleLarge,
                     fontSize = TitleFontSize,
                 )

@@ -814,6 +814,8 @@
     <string name="plugin_type_mixed">Mixed media</string>
     <string name="plugin_uninstall_failed">Could not uninstall the plugin. Try again.</string>
     <string name="plugin_filters_changed">This source changed its filters. Review them or clear the filters to continue.</string>
+    <string name="plugin_setting_save_failed">Could not save the setting. Try again.</string>
+    <string name="plugin_setting_refresh_failed">The setting was saved, but the list could not be refreshed.</string>
     <string name="sensitive_content_mixed">Mixed sources</string>
     <string name="sensitive_content_nsfw">NSFW sources</string>
     <string name="sensitive_block_reading_progress">Block saving reading progress</string>
@@ -1594,4 +1596,9 @@
     <string name="manga_no_unread_chapter">No unread chapter in this list</string>
     <string name="pref_manga_scroll_actions_in_overflow">Scroll actions in overflow menu</string>
     <string name="pref_manga_scroll_actions_in_overflow_summary">Show scroll to top, next unread and bottom in the overflow menu instead of the top bar</string>
+    <string name="plugin_filter_edit_failed">Could not use these filter values or this preset. Check your choices and try again.</string>
+    <string name="plugin_input_range_unavailable">The source hasn’t specified a usable slider range.</string>
+    <string name="plugin_input_invalid_number">Enter a number that fits this field.</string>
+    <string name="plugin_input_edit_token">Tap + or Done to confirm. Tap the selected entry to cancel.</string>
+    <string name="plugin_input_add_token">Tap + or Done to add this entry.</string>
 </resources>

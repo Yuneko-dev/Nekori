@@ -425,6 +425,8 @@ fun BaseSliderItem(
     titleStyle: TextStyle = MaterialTheme.typography.titleLarge,
     subtitleStyle: TextStyle = MaterialTheme.typography.bodySmall,
     pillColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val view = LocalView.current
     Column(
@@ -456,8 +458,12 @@ fun BaseSliderItem(
                 color = pillColor,
             )
         }
+        // Without selectable positions the existing title and value pill form a read-only row.
+        if (valueRange.isEmpty()) return@Column
         Slider(
             value = value,
+            enabled = enabled,
+            onValueChangeFinished = onValueChangeFinished,
             onValueChange = f@{
                 if (it == value) return@f
                 onChange(it)

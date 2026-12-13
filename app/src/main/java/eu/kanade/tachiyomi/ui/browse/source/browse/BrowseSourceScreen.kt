@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Autorenew
@@ -59,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -465,6 +467,7 @@ data class BrowseSourceScreen(
                                 selected = activeFilterPresetId == preset.id,
                                 enabled = source !is JsSource || state.pluginInputsReady,
                                 onClick = { viewModel.applyFilterPreset(preset.id) },
+                                modifier = Modifier.widthIn(max = 240.dp),
                                 leadingIcon = {
                                     Icon(
                                         imageVector = filterPresetIcons.getOrElse(index) { Icons.Outlined.Filter9Plus },
@@ -472,7 +475,7 @@ data class BrowseSourceScreen(
                                         modifier = Modifier.size(FilterChipDefaults.IconSize),
                                     )
                                 },
-                                label = { Text(text = preset.name) },
+                                label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             )
                         }
                         // Translation chip
@@ -704,7 +707,8 @@ data class BrowseSourceScreen(
                     state.pluginBrowse?.let { plugin ->
                         PluginFilterDialog(
                             state = plugin, suggestions = pluginSuggestions,
-                            canSubmit = state.pluginInputsReady && state.pluginDraftInvalidKeys.isEmpty(),
+                            uncommittedText = state.pluginUncommittedText,
+                            canSubmit = state.pluginInputsReady && state.pluginUncommittedText.isEmpty(),
                             error = state.pluginFormError,
                             onDismiss = viewModel::dismissFilterDialog,
                             onReset = {
@@ -712,7 +716,7 @@ data class BrowseSourceScreen(
                                 !viewModel.state.value.pluginFormError
                             },
                             onApply = viewModel::applyFilters, onChange = viewModel::updatePluginDraft,
-                            onDraftValidity = viewModel::setPluginDraftValidity,
+                            onUncommittedTextChange = viewModel::setPluginUncommittedText,
                             onSuggestionQuery = viewModel::queryPluginSuggestions,
                             onOpenPresets = viewModel::openPresetSheet, onSavePreset = viewModel::saveFilterPreset,
                         )
@@ -739,7 +743,11 @@ data class BrowseSourceScreen(
                     presets = presets,
                     currentSearchQuery = state.pendingQuery,
                     autoApplyEnabled = autoApplyEnabled,
-                    canSave = source !is JsSource || state.pluginBrowse?.inputs?.values?.isNotEmpty() == true,
+                    canSave =
+                    source !is JsSource || (
+                        state.pluginInputsReady && state.pluginUncommittedText.isEmpty() &&
+                            state.pluginBrowse?.inputs?.values?.isNotEmpty() == true
+                        ),
                     onSavePreset = viewModel::saveFilterPreset,
                     onLoadPreset = { presetId ->
                         viewModel.loadFilterPreset(presetId)

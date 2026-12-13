@@ -1,5 +1,6 @@
 package mihon.presentation.source
 
+import eu.kanade.tachiyomi.ui.browse.source.browse.pluginFilterRows
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.json.Json
 import mihon.source.model.CanonicalPluginMapper
@@ -13,6 +14,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class PluginFilterGroupTest {
+    @Test
+    fun `layout groups and separators remain sections in authored order, never nested offsets or extra controls`() {
+        val field = PluginInputNode.Field(
+            "id",
+            "Title",
+            PluginInputKind.TEXT,
+            mihon.source.model.PluginInputValue.StringValue(""),
+        )
+        val inner = PluginInputNode.Group("Inner", persistentListOf(field))
+        val outer = PluginInputNode.Group("Outer", persistentListOf(PluginInputNode.Separator, inner))
+        assertEquals(listOf(outer, PluginInputNode.Separator, inner, field), pluginFilterRows(listOf(outer)))
+    }
+
     @Test
     fun `only checkbox and exclusion filters are collapsible choice groups`() {
         assertEquals(

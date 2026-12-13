@@ -66,6 +66,7 @@ import mihon.source.model.PluginInputKind
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
 import mihon.source.model.PluginInputValues
+import mihon.source.model.PluginPendingText
 import mihon.source.model.SubmittedPluginListing
 import mihon.source.model.inputFields
 import tachiyomi.core.common.preference.CheckboxState
@@ -234,7 +235,7 @@ class BrowseSourceViewModel(
             it.copy(
                 dialog = it.dialog.takeUnless { dialog -> dialog == Dialog.Filter || dialog == Dialog.FilterPresets },
                 pluginBrowse = it.pluginBrowse?.dismiss(),
-                pluginDraftInvalidKeys = emptySet(),
+                pluginUncommittedText = emptyMap(),
                 pluginFormError = false,
                 filtersInitialized = false,
                 pluginLoading = retry == null || retry.request?.filters != null || retry.filtersNeedReview,
@@ -429,14 +430,14 @@ class BrowseSourceViewModel(
         updatePluginState { it.copy(draftValues = it.draftValues.put(key, value)) }
     }
 
-    internal fun setPluginDraftValidity(key: String, valid: Boolean) {
-        mutableState.update {
-            it.copy(
-                pluginDraftInvalidKeys = if (valid) {
-                    it.pluginDraftInvalidKeys - key
+    /** Only editor text, never sent to a source or stored in a preset. Includes off-screen fields. */
+    internal fun setPluginUncommittedText(key: String, text: PluginPendingText?) {
+        mutableState.update { state ->
+            state.copy(
+                pluginUncommittedText = if (text == null) {
+                    state.pluginUncommittedText - key
                 } else {
-                    it.pluginDraftInvalidKeys +
-                        key
+                    state.pluginUncommittedText + (key to text)
                 },
             )
         }
@@ -678,7 +679,7 @@ class BrowseSourceViewModel(
 
         if (source is JsSource) {
             updatePluginState { plugin -> plugin.reset(pluginPresetValues(plugin, presetState)) }
-            if (!state.value.pluginFormError) mutableState.update { it.copy(pluginDraftInvalidKeys = emptySet()) }
+            if (!state.value.pluginFormError) mutableState.update { it.copy(pluginUncommittedText = emptyMap()) }
             return
         }
 
@@ -739,7 +740,7 @@ class BrowseSourceViewModel(
         if (source is JsSource) {
             if (!state.value.pluginInputsReady) return
             updatePluginState(PluginBrowseState::openFilters)
-            mutableState.update { it.copy(dialog = Dialog.Filter, pluginDraftInvalidKeys = emptySet()) }
+            mutableState.update { it.copy(dialog = Dialog.Filter, pluginUncommittedText = emptyMap()) }
             return
         }
 
@@ -792,7 +793,7 @@ class BrowseSourceViewModel(
         if (source is JsSource) {
             val current = state.value
             if (current.dialog != Dialog.Filter || !current.pluginInputsReady ||
-                current.pluginDraftInvalidKeys.isNotEmpty()
+                current.pluginUncommittedText.isNotEmpty()
             ) {
                 return
             }
@@ -812,7 +813,7 @@ class BrowseSourceViewModel(
     fun dismissFilterDialog() {
         if (source is JsSource) {
             updatePluginState(PluginBrowseState::dismiss)
-            mutableState.update { it.copy(dialog = null, pluginDraftInvalidKeys = emptySet()) }
+            mutableState.update { it.copy(dialog = null, pluginUncommittedText = emptyMap()) }
             return
         }
         updateFilterState { BrowseSourcePresetState.dismiss(it) }
@@ -1044,7 +1045,7 @@ class BrowseSourceViewModel(
 
         if (source is JsSource) {
             val plugin = state.value.pluginBrowse ?: return
-            if (state.value.pluginDraftInvalidKeys.isNotEmpty()) return
+            if (state.value.pluginUncommittedText.isNotEmpty()) return
             val result = runCatching { CanonicalPluginPresets.encode(plugin.inputs, plugin.draftValues) }
                 .mapCatching { snapshot ->
                     manageFilterPresets.savePresetState(
@@ -1084,7 +1085,12 @@ class BrowseSourceViewModel(
         val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
         if (source is JsSource) {
             updatePluginState { it.stage(preset.id, preset.searchQuery, pluginPresetValues(it, preset.filterState)) }
-            mutableState.update { it.copy(dialog = Dialog.Filter, pluginDraftInvalidKeys = emptySet()) }
+            mutableState.update {
+                it.copy(
+                    dialog = Dialog.Filter,
+                    pluginUncommittedText = if (it.pluginFormError) it.pluginUncommittedText else emptyMap(),
+                )
+            }
             return
         }
         updateFilterState { BrowseSourcePresetState.stage(it, preset, filtersWithState(preset.filterState)) }
@@ -1506,7 +1512,7 @@ class BrowseSourceViewModel(
         val pluginLoadError: Boolean = false,
         val pluginFilterError: Boolean = false,
         val pluginFormError: Boolean = false,
-        val pluginDraftInvalidKeys: Set<String> = emptySet(),
+        internal val pluginUncommittedText: Map<String, PluginPendingText> = emptyMap(),
     ) {
         val pluginFiltersLoading get() = pluginLoading ||
             (pluginBrowse != null && !filtersInitialized && !pluginLoadError)

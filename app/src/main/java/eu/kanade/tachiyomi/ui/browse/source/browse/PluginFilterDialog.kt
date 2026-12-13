@@ -1,113 +1,102 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AdaptiveSheet
-import mihon.presentation.source.PluginInputForm
+import mihon.presentation.source.PluginInputField
 import mihon.presentation.source.PluginInputSuggestions
 import mihon.source.model.PluginBrowseState
+import mihon.source.model.PluginInputNode
+import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
-import tachiyomi.i18n.MR
+import mihon.source.model.PluginPendingText
 import tachiyomi.i18n.novel.TDMR
-import tachiyomi.presentation.core.components.material.Button
+import tachiyomi.presentation.core.components.HeadingItem
+import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 internal fun PluginFilterDialog(
     state: PluginBrowseState,
     suggestions: Map<String, PluginInputSuggestions>,
+    uncommittedText: Map<String, PluginPendingText>,
     canSubmit: Boolean,
     error: Boolean,
     onDismiss: () -> Unit,
     onReset: () -> Boolean,
     onApply: () -> Unit,
     onChange: (String, PluginInputValue) -> Unit,
-    onDraftValidity: (String, Boolean) -> Unit,
+    onUncommittedTextChange: (String, PluginPendingText?) -> Unit,
     onSuggestionQuery: (String, String) -> Unit,
     onOpenPresets: () -> Unit,
     onSavePreset: (String, Boolean, Boolean) -> Unit,
 ) {
     if (state.inputs.values.isEmpty()) {
         AdaptiveSheet(onDismissRequest = onDismiss) {
-            TextButton(onClick = onOpenPresets, modifier = Modifier.padding(16.dp)) {
+            TextButton(onClick = onOpenPresets, modifier = Modifier.padding(SettingsItemsPaddings.Horizontal)) {
                 Text(stringResource(TDMR.strings.browse_filter_presets_title))
             }
         }
         return
     }
-    var reset by remember { mutableIntStateOf(0) }
-    var save by remember { mutableStateOf(false) }
-    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
-    AdaptiveSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.heightIn(max = maxHeight)) {
-            Row(Modifier.padding(8.dp)) {
-                TextButton(onClick = {
-                    if (onReset()) reset++
-                }) { Text(stringResource(MR.strings.action_reset)) }
-                IconButton(onClick = { save = true }, enabled = canSubmit) {
-                    Icon(Icons.Default.Save, stringResource(TDMR.strings.browse_filter_save_preset_cd))
-                }
-                IconButton(onClick = onOpenPresets) {
-                    Icon(Icons.Outlined.BookmarkBorder, stringResource(TDMR.strings.browse_filter_presets_cd))
-                }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = onApply, enabled = canSubmit) { Text(stringResource(MR.strings.action_filter)) }
-            }
-            HorizontalDivider()
-            if (error) {
+    val rows = remember(state.inputs.definitions) { pluginFilterRows(state.inputs.definitions) }
+    SourceFilterSheet(
+        onDismiss = onDismiss,
+        onReset = onReset,
+        onApply = onApply,
+        onOpenPresets = onOpenPresets,
+        onSavePreset = onSavePreset,
+        currentQuery = state.pendingQuery,
+        canSubmit = canSubmit,
+    ) { reset ->
+        if (error) {
+            item {
                 Text(
-                    stringResource(MR.strings.chapter_error),
+                    stringResource(TDMR.strings.plugin_filter_edit_failed),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(SettingsItemsPaddings.Horizontal),
                 )
             }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                key(reset, state.inputs.definitions) {
-                    PluginInputForm(
-                        inputs = state.inputs,
-                        values = state.draftValues,
-                        onValueChange = onChange,
-                        resetKey = reset,
-                        suggestions = suggestions,
-                        onSuggestionQuery = onSuggestionQuery,
-                        onDraftValidityChange = onDraftValidity,
-                    )
-                }
+        }
+        itemsIndexed(
+            rows,
+            key = { index, node ->
+                if (node is PluginInputNode.Field) "$reset:field:${node.key}" else "$reset:layout:$index"
+            },
+        ) { _, node ->
+            when (node) {
+                is PluginInputNode.Group -> HeadingItem(node.label)
+                PluginInputNode.Separator -> HorizontalDivider()
+                is PluginInputNode.Field -> PluginInputField(
+                    field = node,
+                    schema = PluginInputSchemaKind.FILTER,
+                    value = state.draftValues.getValue(node.key),
+                    onChange = { onChange(node.key, it) },
+                    resetKey = reset,
+                    suggestions = suggestions[node.key],
+                    onSuggestionQuery = { onSuggestionQuery(node.key, it) },
+                    uncommittedText = uncommittedText[node.key],
+                    onUncommittedTextChange = { onUncommittedTextChange(node.key, it) },
+                )
             }
         }
     }
-    if (save) {
-        SavePresetDialog(
-            hasSearchText = !state.pendingQuery.isNullOrBlank(),
-            onDismiss = { save = false },
-            onSave = { name, default, query ->
-                onSavePreset(name, default, query)
-                save = false
-            },
-        )
+}
+
+/** Layout groups are section headings, not nested margins or extra field values. */
+internal fun pluginFilterRows(nodes: List<PluginInputNode>): List<PluginInputNode> = buildList {
+    fun append(rows: List<PluginInputNode>) {
+        for (row in rows) {
+            add(row)
+            if (row is PluginInputNode.Group) append(row.children)
+        }
     }
+    append(nodes)
 }
