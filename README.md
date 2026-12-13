@@ -2,10 +2,10 @@
 
 <img src="./.github/assets/logo.png" alt="Nekori logo" title="Nekori logo" width="80"/>
 
-# Nekori [App](#)
+# Nekori
 
-### Novel reader for LNReader plugins
-A personal fork of [Tsundoku](https://github.com/tsundoku-otaku/tsundoku), built around the LNReader plugin ecosystem.
+An Android novel reader for local books and LNReader or Nekori JavaScript plugins.
+A personal fork of [Tsundoku](https://github.com/tsundoku-otaku/tsundoku).
 
 [![GitHub downloads](https://img.shields.io/github/downloads/Yuneko-dev/Nekori/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://github.com/Yuneko-dev/Nekori/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/Yuneko-dev/Nekori/build.yml?labelColor=27303D)](https://github.com/Yuneko-dev/Nekori/actions/workflows/build.yml)
@@ -23,38 +23,51 @@ A personal fork of [Tsundoku](https://github.com/tsundoku-otaku/tsundoku), built
 > This is a personal fork, made for my own use. It is not a community project and is not recommended for production
 > use. Expect breaking changes without notice.
 
-> [!NOTE]  
+> [!NOTE]
 > This fork uses AI slop.
 
 ## Download
 
 [![Nekori Stable](https://img.shields.io/github/release/Yuneko-dev/Nekori.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://github.com/Yuneko-dev/Nekori/releases/latest)
 
-*Requires Android 8.0 or higher and Android System WebView 138.0.7204.181 or newer.*
+Requires Android 8.0 or higher. The reader needs Android System WebView **138.0.7204.181** or newer
+with web messaging support.
 
-Nekori installs alongside Tsundoku rather than upgrading it — the application id is `app.yuneko.nekori`. Moving your
-library across is a backup and a restore.
+Stable (`app.yuneko.nekori`) installs alongside Tsundoku. [Nightly builds](https://github.com/Yuneko-dev/Nekori-nightly/releases)
+use `app.yuneko.nekori.nightly` and have their own library.
+
+## Getting started
+
+* **Local books:** Open the local source in Browse to import an EPUB. The local source also reads TXT and HTML files.
+* **Online sources:** Add a JavaScript plugin repository under **Extension stores**, then install a plugin
+  in **Browse → Extensions** and open it in **Sources**. Plugins run code in the app. Only install plugins
+  you trust; the `hostPermissions` switch in Advanced settings is currently off and unavailable.
+* **Moving from Tsundoku:** Restore a `.tachibk` backup to bring over novel entries and selected settings.
+  Reinstall compatible plugins or use **Copy** or **Migrate** to match entries to another source.
+  Keep a separate copy of local books, downloads and translations. Native backups don't include these files or plugin code.
 
 ## Features
 
-Most of this comes from Tsundoku and, before it, Mihon. Nekori keeps it rather than rebuilds it — the list below is
-what the app does, not what this fork added. For the fork's own changes, see
-[NEKORI_CHANGELOG.md](./NEKORI_CHANGELOG.md).
+This list describes the current source tree, including unreleased work. See the
+[Nekori changelog](./NEKORI_CHANGELOG.md) for changes by release.
 
 <div align="left">
 
 **Sources**
 
-* LNReader plugins, run by a headless React Native + Hermes runtime, against standard `fetch`.
-* Nekori API 3 plugins through a reusable SDK/runtime package. LNReader and Nekori v1/v2 plugins normalize privately into the same V3 operations and data. Richer native plugin UI, permissions, new setting lifetimes and native cancellation remain TODO.
-* Plugins share the app's user agent and cookie jar, so logins and Cloudflare clearances carry over.
-* Install, update and remove plugins from repositories, with plugin details and install state.
-* Local reading of content, including EPUB, TXT and HTML.
+* Nekori API 3 plugins and compatibility with LNReader and Nekori v1/v2 plugins.
+* Native controls for plugin homepages, search filters and settings. Save filter presets with optional search text.
+* Plugin updates, repository details, content type labels and optional chapter thumbnails where provided.
+* Plugins can use the app's user agent and cookies, standard `fetch` and a dedicated Android WebView.
 
 **Reader**
 
-* Paged and volume novel navigation, a chapter drawer, native find in page, and a font preview in settings.
-* Configurable reading margins, volume-key scroll distance and WebView network handling.
+* Scroll continuously or turn pages. Browse chapter lists by volume or source page, and open the chapter drawer while reading.
+* Find text in the current page, or search across local and downloaded chapters by text, pattern and chapter range.
+* Text-to-speech with paragraph highlighting, voice selection and background playback controls.
+* Custom fonts, backgrounds, margins, tap zones, volume-key scrolling and per-novel CSS and JavaScript snippets.
+* Image and video chapters in the WebView reader. Direct video and supported HLS streams can be downloaded;
+  DASH, DRM and iframe playback are online only.
 * Embedded JavaScript can be disabled independently of reader/plugin scripts. This also blocks embedded
   chapter documents (such as HTML iframes); app-managed video directives keep their own player path.
 * Vertical text with right-to-left page turns for EPUB, TXT and source chapters, in any language.
@@ -64,15 +77,16 @@ what the app does, not what this fork added. For the fork's own changes, see
 
 **Translation and AI**
 
-* Multiple AI providers, per-provider models, custom headers and user guidelines.
+* Multiple AI providers, per-provider models, custom headers and per-novel guidelines for translation and summaries.
 * A separate engine per purpose — chapter text, entry metadata and browse titles can each use a different one.
-* Chapter chunking by word or paragraph count, with optional contextual anchoring across a chunk seam.
-* Parallel chunk translation under a shared requests-per-minute ceiling.
+* Split chapters by word or paragraph count. Translate chunks in parallel, or use the previous translation
+  for context and process chunks in order. AI requests share a rate limit.
 * Background pre-translation of the next chapter, and chapter summaries.
 
 **Network**
 
-* DNS over HTTPS and DPI bypass, applied locally.
+* DNS over HTTPS and DPI bypass for requests routed through the app's network client. Ordinary WebView traffic
+  does not automatically use those settings.
 * Domain forwarding rules, and request throttling scoped to plugin traffic so covers, trackers and translation are
   not paced by source settings.
 * Optional download-only throttling reuses the same per-source settings to pace chapters instead of individual
@@ -85,12 +99,12 @@ what the app does, not what this fork added. For the fork's own changes, see
   [MyAnimeList](https://myanimelist.net/), [AniList](https://anilist.co/), [Kitsu](https://kitsu.app/),
   [MangaUpdates](https://mangaupdates.com), [Shikimori](https://shikimori.one), [Bangumi](https://bgm.tv/) and
   [Hikka](https://hikka.io/).
-* Categories, light and dark themes, and scheduled library updates.
-* Read-ahead chapter downloads for offline reading.
-* Novel-only backup and restore, plus LNReader backup import.
-  AI provider definitions (including custom headers and endpoints) require **Include sensitive settings** in
-  backups and sync. Dedicated API keys are private too; task provider references still travel with app settings.
-* WebDAV and Google Drive sync for library progress and selected settings.
+* Categories, light and dark themes, scheduled updates, bulk URL import and duplicate detection by title.
+* Read-ahead downloads and EPUB export from local or downloaded chapters.
+* Novel-only backup and restore, plus a separate importer for LNReader backups from version 2.0.2 or newer.
+* Sync progress and selected settings via WebDAV or, in builds configured with an OAuth client ID, Google Drive.
+  Keep backups and sync data private. AI provider definitions and translation API keys require **Include sensitive settings**,
+  but WebDAV credentials can be included with ordinary app settings.
 * Reading statistics: session tracking, publication status and storage breakdowns, and a reading heatmap.
 * Discord Rich Presence.
 
@@ -98,61 +112,33 @@ what the app does, not what this fork added. For the fork's own changes, see
 
 ## Differences from Tsundoku
 
-Tsundoku is a Mihon fork that added novel support while keeping the manga side intact. Nekori drops that side entirely:
+Tsundoku added novel support to Mihon. Nekori retains some inherited manga models and database names for
+upstream compatibility, but only supports the novel library and reader:
 
 * The manga page viewer, the native image decoder and the Fresco stack are gone.
 * Kotlin extension discovery and the Shizuku extension installer are gone.
-* Firebase configuration is gone, and release telemetry is disabled.
+* Telemetry is off by default, including in normal release builds.
 * React Native is the plugin runtime only — the reader itself is a native WebView plus Compose.
 
-Everything else stays. The library, categories, trackers, themes, backups, downloads, statistics and the whole
-settings surface are Tsundoku's, and Nekori follows upstream rather than diverging from it — this fork is a narrowing,
-not a rewrite.
+[CHANGELOG.md](./CHANGELOG.md) records Tsundoku releases at the last upstream sync. It includes changes
+that Nekori does not adopt.
 
-The full list lives in [NEKORI_CHANGELOG.md](./NEKORI_CHANGELOG.md). [CHANGELOG.md](./CHANGELOG.md) is Tsundoku's own
-release record and is kept identical to upstream so it merges cleanly.
+## Shared components
 
-The WebView frontend is maintained in [NekoriReader](https://github.com/Yuneko-dev/NekoriReader).
-The [Android host](./app/tools/reader-runtime/README.md) pins its Git commit and packed checksum.
-Gradle packages the shared reader assets without compiling the old in-tree TypeScript.
-
-The plugin SDK/core lives in [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI/tree/main/packages/api).
-`js-runtime/package.json` pins its Git commit and package subdirectory; the lockfile records the
-resolved dependency. From this repository root, install it together with the Android host:
-
-```sh
-pnpm --dir js-runtime install --frozen-lockfile
-npm --prefix app/tools/reader-runtime run setup
-```
-
-The allowlisted package preparation builds its ESM/declarations automatically; no sibling checkout
-or separate API build is required. Its optional RN entry requires matching native dependencies;
-the Android host retains its own patches and pinned RN installation. The portable core alone does
-not provide a Windows/Electron host. Source links above show the package repository; use the app
-manifest and lockfile for the exact revision installed by local and CI builds.
-The pinned revision must be available in that repository before a clean remote install can succeed.
-
-The shared runtime normalizes legacy plugins at load and runs one V3 operation pipeline. Android
-maps its canonical results and settings/filter definitions into native models and widgets. The
-host keeps native fetch, cookies, user-agent and storage bindings; pure JavaScript libraries belong
-to the API package. Its public entries are the root runtime, `/plugin` SDK, `/react-native` factories
-and `/react-native/storage`; legacy helper deep imports are not public APIs. The V3-only boundary
-exposes frozen canonical source handles and detached metadata, not raw objects, evaluation, legacy
-RPC aliases or compatibility fields. Runtime metadata is not an authored manifest: legacy identity
-labels and base URLs are preserved without fabricated assets or permissions. Catalog/cache conversion,
-receiver state and initial legacy page groups stay package-private; Android receives canonical
-catalog/cache envelopes with separate download URLs and installed-file references. Existing raw
-paths, settings keys and chapter policies remain supported. This refactor checkpoint still awaits
-final native validation; package and JS host checks do not establish device compatibility.
+* [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI) supplies `@nekori/api`, the plugin SDK and runtime.
+  It adapts older plugins to API 3. The [Android plugin host](./js-runtime/package.json) runs on headless
+  React Native and Hermes and provides networking, cookies, storage and WebView access.
+* [NekoriReader](https://github.com/Yuneko-dev/NekoriReader) supplies `@nekori/reader`, the WebView frontend.
+  The [Android reader host](./app/tools/reader-runtime/README.md) packages its scripts and styles.
+  [DevTools (Lite)](./app/tools/devtools-lite/README.md) is bundled separately for offline inspection.
 
 ## Contributing
 
 [Code of conduct](./CODE_OF_CONDUCT.md) · [Contributing guide](./CONTRIBUTING.md)
 
-This is a personal project rather than a community fork, so it does not have a dedicated Discord server or
-translation project yet. Questions and bug reports are welcome in
-[Discussions](https://github.com/Yuneko-dev/Nekori/discussions) or
-[Issues](https://github.com/Yuneko-dev/Nekori/issues); I will try to respond as soon as I can.
+See the [website](https://nekori.yuneko.dev/) for guides. Report app bugs and request features in
+[Issues](https://github.com/Yuneko-dev/Nekori/issues). Contact the plugin maintainer for problems specific
+to one source. Nekori has no dedicated Discord server or translation project.
 
 ### Credits
 
@@ -166,8 +152,7 @@ Nekori exists because of work done elsewhere:
 
 ### Disclaimer
 
-The developer(s) of this application does not have any affiliation with the content providers available, and this
-application hosts zero content.
+Nekori hosts no books. Its developers are not affiliated with third-party content providers.
 
 ### License
 
