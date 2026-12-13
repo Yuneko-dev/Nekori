@@ -46,6 +46,7 @@ class ChapterImageEmbedder(
         baseUrl: String?,
         tmpDir: UniFile,
         imageRequestInit: JsImageRequestInit? = null,
+        requestScope: ChapterRequestScope? = null,
         onProgress: ((completed: Int, total: Int) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
         if (!novelDownloadPreferences.downloadChapterImages().get()) {
@@ -61,7 +62,8 @@ class ChapterImageEmbedder(
         for ((index, imageUrl) in imageUrls.withIndex()) {
             try {
                 val absoluteUrl = resolveUrl(imageUrl, baseUrl)
-                val imageResponse = loadImage(absoluteUrl, imageRequestInit)
+                requestScope?.authorize(absoluteUrl)
+                val imageResponse = loadImage(absoluteUrl, imageRequestInit, requestScope)
 
                 if (imageResponse != null) {
                     val (imageBytes, mimeType) = imageResponse
@@ -86,7 +88,7 @@ class ChapterImageEmbedder(
                     logcat { "ChapterImageEmbedder: Embedded image $imageUrl" }
                 }
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
+                if (e is CancellationException || e is ChapterRequestDeniedException) throw e
                 logcat(LogPriority.WARN, e) { "ChapterImageEmbedder: Failed to process image $imageUrl" }
             }
             onProgress?.invoke(index + 1, imageUrls.size)
@@ -131,8 +133,10 @@ class ChapterImageEmbedder(
     private suspend fun loadImage(
         url: String,
         imageRequestInit: JsImageRequestInit?,
+        requestScope: ChapterRequestScope?,
     ): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
         try {
+            requestScope?.authorize(url)
             var imageBytes: ByteArray? = null
             var mimeType = "image/jpeg"
 
@@ -174,24 +178,26 @@ class ChapterImageEmbedder(
                     }
                 }.build()
 
-                val response = client.newCall(request).await()
-                response.use { resp ->
-                    if (!resp.isSuccessful) {
-                        logcat(LogPriority.WARN) { "ChapterImageEmbedder: Failed to download $url - ${resp.code}" }
-                        return@withContext null
+                val call = requestScope?.newCall(networkHelper.jsPluginClient, request) ?: client.newCall(request)
+                try {
+                    call.await().use { resp ->
+                        if (!resp.isSuccessful) {
+                            logcat(LogPriority.WARN) { "ChapterImageEmbedder: Failed to download $url - ${resp.code}" }
+                            return@withContext null
+                        }
+                        val contentType = resp.header("Content-Type") ?: "image/jpeg"
+                        mimeType = when {
+                            contentType.contains("png") -> "image/png"
+                            contentType.contains("gif") -> "image/gif"
+                            contentType.contains("webp") -> "image/webp"
+                            contentType.contains("svg") -> "image/svg+xml"
+                            contentType.contains("avif") -> "image/avif"
+                            else -> "image/jpeg"
+                        }
+                        imageBytes = resp.body.bytes()
                     }
-
-                    val contentType = resp.header("Content-Type") ?: "image/jpeg"
-                    mimeType = when {
-                        contentType.contains("png") -> "image/png"
-                        contentType.contains("gif") -> "image/gif"
-                        contentType.contains("webp") -> "image/webp"
-                        contentType.contains("svg") -> "image/svg+xml"
-                        contentType.contains("avif") -> "image/avif"
-                        else -> "image/jpeg"
-                    }
-
-                    imageBytes = resp.body.bytes()
+                } finally {
+                    requestScope?.release(call)
                 }
             }
 
@@ -213,7 +219,7 @@ class ChapterImageEmbedder(
 
             Pair(finalBytes, finalMimeType)
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
+            if (e is CancellationException || e is ChapterRequestDeniedException) throw e
             logcat(LogPriority.WARN, e) { "ChapterImageEmbedder: Error downloading image $url" }
             null
         }

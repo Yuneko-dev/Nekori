@@ -3,6 +3,7 @@
 package eu.kanade.tachiyomi.jsplugin.model
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -46,7 +47,7 @@ internal fun decodeCanonicalPluginMetadataCache(body: String): JsPluginMetadataC
 private fun validateRuntimeMetadata(metadata: JsonObject) {
     metadata.onlyKeys(
         "apiVersion", "id", "name", "version", "lang", "baseUrl", "defaultContentType",
-        "contentWarning", "imageRequestInit", "assets",
+        "contentWarning", "imageRequestInit", "assets", "hostPermissions",
     )
     require(metadata["apiVersion"].canonicalInt() == 3) { "Unsupported plugin API version" }
     val id = metadata["id"].canonicalText()
@@ -56,6 +57,10 @@ private fun validateRuntimeMetadata(metadata: JsonObject) {
         "Missing plugin identity"
     }
     metadata["lang"]?.canonicalText()
+    metadata["hostPermissions"]?.let { value ->
+        require(value is JsonArray) { "Expected canonical host permissions" }
+        value.forEach { require(it.canonicalText().isNotEmpty()) { "Empty host permission" } }
+    }
     // Runtime metadata is not an authored Manifest: historical non-HTTP URLs remain exact.
     metadata["baseUrl"].canonicalText()
     require(metadata["defaultContentType"].canonicalText() in setOf("novel", "mixed", "image", "video")) {

@@ -6,13 +6,12 @@ import eu.kanade.domain.source.interactor.ManageFilterPresets
 import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.domain.source.model.FilterPresetList
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Dialog
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.State
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -112,16 +111,19 @@ class BrowseSourceInitializationTest {
         preferences.autoApplyFilterPresets.set(autoDefault)
         definitionsAvailable.set(cachedDefinitions)
         fun definitions() = if (emptyDefinitions) FilterList() else filters()
-        val source = mockk<JsSource>(relaxed = true)
+        // Preserve the historical FilterList hydration/replay contract for the non-JS path.
+        // Canonical JS initialization has its own value-map/session tests, never a live widget mirror.
+        val source = mockk<CatalogueSource>(relaxed = true)
+        val firstLookup = AtomicBoolean(true)
         every { source.id } returns 42L
         every { source.getFilterList() } answers {
+            if (firstLookup.compareAndSet(true, false)) {
+                entered.complete(Unit)
+                runBlocking { release.await() }
+                definitionsAvailable.set(true)
+                return@answers definitions()
+            }
             if (definitionsAvailable.get()) definitions() else FilterList()
-        }
-        coEvery { source.getFilterListAsync() } coAnswers {
-            entered.complete(Unit)
-            release.await()
-            definitionsAvailable.set(true)
-            definitions()
         }
         val sources = mockk<SourceManager> { every { getOrStub(42) } returns source }
         val categories = mockk<GetCategories> { every { subscribe() } returns flowOf(emptyList()) }

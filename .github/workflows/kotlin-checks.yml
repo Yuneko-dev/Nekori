@@ -48,7 +48,7 @@ jobs:
 
       - name: Install reader runtime dependencies
         if: matrix.check == 'tests'
-        run: npm ci --prefix app/tools/reader-runtime
+        run: npm --prefix app/tools/reader-runtime run setup
 
       - name: Check Kotlin style
         if: matrix.check == 'style'

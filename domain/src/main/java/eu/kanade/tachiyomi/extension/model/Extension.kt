@@ -84,12 +84,18 @@ sealed class Extension {
         override val versionCode: Long,
         override val libVersion: Double,
         override val lang: String,
-        override val isNsfw: Boolean,
+        val contentWarning: Int,
+        val defaultContentType: String,
         override val isNovel: Boolean,
         val sources: List<Available.Source>,
         val iconUrl: String,
         val repoUrl: String,
+        val repoName: String?,
+        val isObsolete: Boolean,
         val isInstalled: Boolean,
         val hasUpdate: Boolean,
-    ) : Extension()
+    ) : Extension() {
+        val isMixedRating: Boolean get() = contentWarning == 2
+        override val isNsfw: Boolean get() = isMixedRating || contentWarning == 3
+    }
 }

@@ -64,8 +64,15 @@ class ExtensionDetailsViewModel(
         }
     }
 
-    private val _events: Channel<ExtensionDetailsEvent> = Channel()
+    private val _events = Channel<ExtensionDetailsEvent>(Channel.BUFFERED)
     val events: Flow<ExtensionDetailsEvent> = _events.receiveAsFlow()
+    private var uninstallReported = false
+
+    private fun notifyUninstalled() {
+        if (!uninstallReported) {
+            uninstallReported = _events.trySend(ExtensionDetailsEvent.Uninstalled).isSuccess
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -73,15 +80,12 @@ class ExtensionDetailsViewModel(
                 if (pkgName.startsWith(JsPlugin.PKG_PREFIX)) {
                     combine(
                         jsPluginManager.installedPlugins,
-                        jsPluginManager.isInitialized,
-                    ) { installed, initialized ->
-                        if (!initialized) return@combine null
-                        installed.firstOrNull { it.plugin.pkgName() == pkgName }
-                    }.collectLatest { installed ->
+                        jsPluginManager.registration,
+                    ) { installed, registration ->
+                        installed.firstOrNull { it.plugin.pkgName() == pkgName } to (registration != null)
+                    }.collectLatest { (installed, scanned) ->
                         if (installed == null) {
-                            if (jsPluginManager.isInitialized.value) {
-                                _events.send(ExtensionDetailsEvent.Uninstalled)
-                            }
+                            if (scanned) notifyUninstalled()
                         } else {
                             mutableState.update { state ->
                                 state.copy(
@@ -98,7 +102,7 @@ class ExtensionDetailsViewModel(
                         .map { it.firstOrNull { extension -> extension.pkgName == pkgName } }
                         .collectLatest { extension ->
                             if (extension == null) {
-                                _events.send(ExtensionDetailsEvent.Uninstalled)
+                                notifyUninstalled()
                                 return@collectLatest
                             }
                             mutableState.update { state ->
@@ -177,7 +181,11 @@ class ExtensionDetailsViewModel(
         when (extension) {
             is Extension.Installed -> extensionManager.uninstallExtension(extension)
             is Extension.JsPlugin -> viewModelScope.launch {
-                jsPluginManager.uninstallPlugin(extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX))
+                if (jsPluginManager.uninstallPlugin(extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX))) {
+                    notifyUninstalled()
+                } else {
+                    _events.send(ExtensionDetailsEvent.UninstallFailed)
+                }
             }
             else -> Unit
         }
@@ -223,4 +231,5 @@ class ExtensionDetailsViewModel(
 
 sealed interface ExtensionDetailsEvent {
     data object Uninstalled : ExtensionDetailsEvent
+    data object UninstallFailed : ExtensionDetailsEvent
 }

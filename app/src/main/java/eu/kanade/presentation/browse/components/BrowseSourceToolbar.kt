@@ -52,7 +52,7 @@ fun BrowseSourceToolbar(
     onWebViewClick: () -> Unit,
     onHelpClick: () -> Unit,
     onImportEpubClick: () -> Unit,
-    onSettingsClick: () -> Unit,
+    onSettingsClick: (() -> Unit)?,
     onSearch: (String) -> Unit,
     scrollBehavior: TopAppBarScrollBehavior? = null,
     showPageNumber: Boolean = false,
@@ -123,7 +123,7 @@ fun BrowseSourceToolbar(
                             ),
                         )
                     }
-                    if (isConfigurableSource) {
+                    if (isConfigurableSource && onSettingsClick != null) {
                         add(
                             AppBar.OverflowAction(
                                 title = stringResource(MR.strings.action_settings),

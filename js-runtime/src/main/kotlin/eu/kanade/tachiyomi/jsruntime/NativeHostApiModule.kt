@@ -75,7 +75,7 @@ internal class NativeHostApiModule(
     fun loadPluginStorage(pluginId: String, promise: Promise) {
         runCatching { pluginStorage.load(pluginId) }
             .onSuccess { promise.resolve(it) }
-            .onFailure { promise.reject("PLUGIN_STORAGE_LOAD", it.message, it) }
+            .onFailure { promise.reject("PLUGIN_STORAGE_LOAD", "Could not load plugin storage") }
     }
 
     @ReactMethod
@@ -83,7 +83,7 @@ internal class NativeHostApiModule(
     fun applyPluginStorageMutation(pluginId: String, mutationJson: String, promise: Promise) {
         runCatching { pluginStorage.apply(pluginId, mutationJson) }
             .onSuccess { promise.resolve(null) }
-            .onFailure { promise.reject("PLUGIN_STORAGE_WRITE", it.message, it) }
+            .onFailure { promise.reject("PLUGIN_STORAGE_WRITE", "Could not persist plugin storage") }
     }
 
     override fun invalidate() {

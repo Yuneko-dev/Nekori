@@ -19,6 +19,7 @@ import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.model.toChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
@@ -30,6 +31,7 @@ import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.isLocal
+import tachiyomi.source.model.SourceMetadata
 import java.lang.Long.max
 import java.util.TreeSet
 import kotlin.time.Clock
@@ -119,7 +121,7 @@ class SyncChaptersWithSource(
         }
 
         val newChapters = mutableListOf<Chapter>()
-        val updatedChapters = mutableListOf<Chapter>()
+        val updatedChapters = mutableListOf<ChapterUpdate>()
         val removedChapters = dbChapters.filterNot { dbChapter ->
             val returned = sourceChapters.any { sourceChapter ->
                 dbChapter.url == sourceChapter.url
@@ -158,6 +160,13 @@ class SyncChaptersWithSource(
                 }
                 newChapters.add(toAddChapter)
             } else {
+                val sourcePatch = SourceMetadata.chapter(chapter.memo)
+                val sourceMetadataRow = sourcePatch != null || SourceMetadata.CHAPTER_KEY in dbChapter.memo
+                if (sourceMetadataRow) {
+                    chapter = chapter.copy(
+                        memo = sourcePatch?.let { SourceMetadata.mergeChapter(dbChapter.memo, it) } ?: dbChapter.memo,
+                    )
+                }
                 if (shouldUpdateDbChapter.await(dbChapter, chapter)) {
                     val shouldRenameChapter = downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
                         downloadManager.isChapterDownloaded(
@@ -192,7 +201,10 @@ class SyncChaptersWithSource(
                     if (chapter.dateUpload != 0L) {
                         toChangeChapter = toChangeChapter.copy(dateUpload = chapter.dateUpload)
                     }
-                    updatedChapters.add(toChangeChapter)
+                    val update = toChangeChapter.toChapterUpdate()
+                    updatedChapters.add(
+                        if (sourceMetadataRow) update.copy(memo = null, sourceMetadata = sourcePatch) else update,
+                    )
                 }
             }
         }
@@ -273,8 +285,7 @@ class SyncChaptersWithSource(
         }
 
         if (updatedChapters.isNotEmpty()) {
-            val chapterUpdates = updatedChapters.map { it.toChapterUpdate() }
-            updateChapter.awaitAll(chapterUpdates)
+            updateChapter.awaitAll(updatedChapters)
         }
         replaceNovelStructure(
             mangaId = manga.id,

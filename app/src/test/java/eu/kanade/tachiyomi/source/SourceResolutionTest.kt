@@ -26,7 +26,10 @@ class SourceResolutionTest {
         private val _isInitialized = MutableStateFlow(false)
         override val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+        override val isUiReady = MutableStateFlow(false)
+
         fun markInitialized() {
+            isUiReady.value = true
             _isInitialized.value = true
         }
 
@@ -48,6 +51,18 @@ class SourceResolutionTest {
         }
 
         assertTrue(sourceManager.awaitInitialized(timeoutMillis = 30_000))
+    }
+
+    @Test
+    fun `partial registration releases readers but not destructive jobs`() = runTest {
+        val sourceManager = FakeSourceManager()
+        launch {
+            delay(100)
+            sourceManager.isUiReady.value = true
+        }
+
+        assertTrue(sourceManager.awaitUiReady(timeoutMillis = 500))
+        assertFalse(sourceManager.awaitInitialized(timeoutMillis = 500))
     }
 
     @Test

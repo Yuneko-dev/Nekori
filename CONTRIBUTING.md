@@ -34,10 +34,9 @@ Before you start, please note that the ability to use following technologies is 
   and native-binding tests independently. Locally, run `pnpm run check` and
   `pnpm test` from `js-runtime/`. Pure JavaScript helper and plugin-contract tests belong
   to the pinned `@nekori/api` package in NekoriAPI, not duplicate app wrappers.
-- `.github/workflows/reader-checks.yml` runs `npm run check` from `app/tools/reader-runtime/`:
-  TypeScript checking, ESLint (including whitespace style checks), build and Node tests.
-  Chromium acceptance tests are excluded from `npm test` and Ubuntu CI; `npm run browser`
-  remains an explicit local command. See the [reader README](app/tools/reader-runtime/README.md).
+- `.github/workflows/reader-checks.yml` runs `npm run setup` and `npm run check` from
+  `app/tools/reader-runtime/` to verify the pinned package and Android assets. Reader source
+  and Chromium tests live in NekoriReader. See the [reader README](app/tools/reader-runtime/README.md).
 
 The JS and reader workflows run on relevant PR changes, pushes to `main`, `v*` tags and
 manual dispatch. Checks report failures without automatically rewriting source files.

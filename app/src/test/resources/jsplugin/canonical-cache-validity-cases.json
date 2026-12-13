@@ -25,6 +25,12 @@
   },
   "cases": [
     { "name": "valid complete envelope", "valid": true, "patches": [] },
+    { "name": "valid explicit empty host permissions", "valid": true, "patches": [{ "path": ["metadata", "hostPermissions"], "value": [] }] },
+    { "name": "valid declared host permissions", "valid": true, "patches": [{ "path": ["metadata", "hostPermissions"], "value": ["https://example.org:8443/*", "*://*.example.net/*"] }] },
+    { "name": "invalid null host permissions", "valid": false, "patches": [{ "path": ["metadata", "hostPermissions"], "value": null }] },
+    { "name": "invalid host permission object", "valid": false, "patches": [{ "path": ["metadata", "hostPermissions"], "value": {} }] },
+    { "name": "invalid host permission number", "valid": false, "patches": [{ "path": ["metadata", "hostPermissions"], "value": [4] }] },
+    { "name": "invalid empty host permission", "valid": false, "patches": [{ "path": ["metadata", "hostPermissions"], "value": [""] }] },
     { "name": "valid non HTTP runtime base URL", "valid": true, "patches": [{ "path": ["metadata", "baseUrl"], "value": "historical non HTTP URL //# " }] },
     { "name": "valid credential text in opaque runtime base URL", "valid": true, "patches": [{ "path": ["metadata", "baseUrl"], "value": "https://user:pass@legacy.invalid//" }] },
     { "name": "valid omitted optional runtime language", "valid": true, "patches": [{ "path": ["metadata", "lang"], "remove": true }] },

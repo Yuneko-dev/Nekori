@@ -22,6 +22,7 @@ import eu.kanade.presentation.reader.appbars.deserializeBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.download.model.Download
@@ -29,9 +30,11 @@ import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.translation.TranslationRequestTracker
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
+import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
+import eu.kanade.tachiyomi.jsplugin.ScreenPluginWorkflow
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.awaitInitialized
+import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
@@ -52,6 +55,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ReaderChapterPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
@@ -108,6 +112,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.service.TranslationPreferences
@@ -119,7 +124,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.getValue
 import kotlin.time.Clock
-import tachiyomi.domain.chapter.model.Chapter as DomainChapter
 
 /**
  * Presenter used by the activity to perform background operations.
@@ -175,6 +179,11 @@ class ReaderViewModel @JvmOverloads constructor(
 
     /** Background translation of the chapter after the current one. Dies with [viewModelScope]. */
     private val nextChapterPrefetch = ChapterPrefetch(viewModelScope)
+    private val pluginWorkflow = ScreenPluginWorkflow { plugin ->
+        Injekt.get<PluginWorkflowSessions>().acquire(plugin, savedState.get<String>(ReaderActivity.PLUGIN_SESSION_ID))
+    }
+    val pluginSessionId: String? get() = pluginWorkflow.sessionId
+    private var capturedSource: Source? = null
 
     private val contentPipeline = ContentPipeline(readerPreferences)
 
@@ -474,6 +483,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        pluginWorkflow.close()
         val currentChapters = state.value.viewerChapters
         if (currentChapters != null) {
             currentChapters.unref()
@@ -507,13 +517,21 @@ class ReaderViewModel @JvmOverloads constructor(
                     return@withIOContext
                 }
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
-                sourceManager.awaitInitialized()
                 mutableState.update { it.copy(manga = manga) }
                 if (chapterId == -1L) chapterId = initialChapterId
 
                 val context = Injekt.get<Application>()
                 val source = sourceManager.getOrStub(manga.source)
-                loader = ChapterLoader(context, downloadManager, downloadProvider, manga, source)
+                capturedSource = source
+                loader =
+                    ChapterLoader(
+                        context,
+                        downloadManager,
+                        downloadProvider,
+                        manga,
+                        source,
+                        bindPlugin = pluginWorkflow::bind,
+                    )
 
                 loadChapter(loader!!, chapterList.first { chapterId == it.chapter.id })
             } catch (e: Throwable) {
@@ -661,7 +679,8 @@ class ReaderViewModel @JvmOverloads constructor(
             )
             if (pagesToLoad.isEmpty()) return@withLock chapterPages
 
-            val source = sourceManager.getOrStub(currentManga.source)
+            val source = getSource() ?: return@withLock chapterPages
+            if (source is JsSource && pluginWorkflow.source == null) return@withLock chapterPages
             val pagedSource = source as? PagedNovelSource ?: return@withLock chapterPages
             var changed = false
             pagesToLoad.forEach { page ->
@@ -1040,19 +1059,18 @@ class ReaderViewModel @JvmOverloads constructor(
     internal suspend fun translateChapterAhead(chapter: ReaderChapter, chapterId: Long) {
         // The viewer retains policy after noCache clears the page payload.
         if ((state.value.viewer as? NovelWebViewViewer)?.currentDocumentNoPrefetch == true ||
-            getCurrentChapter()?.pages?.firstOrNull()?.chapterContent?.noPrefetch == true
+            getCurrentChapter()?.pages?.firstOrNull()?.chapterPolicy?.noPrefetch == true
         ) {
             return
         }
-        if (hasCachedTranslation(chapterId)) return
-
         preloadChapterPages(chapter)
         val page = chapter.pages?.firstOrNull() ?: return
         val loader = page.chapter.pageLoader ?: return
         if (page.text.isNullOrBlank()) {
             NovelPageLoader.awaitPageText("ReaderViewModel", page, loader, PREFETCH_TEXT_TIMEOUT_MS, viewModelScope)
         }
-        if (page.chapterContent?.let { it.isCheckpoint || it.noPrefetch } == true) return
+        if (!ReaderChapterPolicy.translationAheadAllowed(page.chapterPolicy)) return
+        if (hasCachedTranslation(chapterId)) return
         val raw = page.text?.takeUnless { it.isBlank() } ?: return
 
         // Translate what the reader would have sent, not the raw file: the cache is keyed by chapter,
@@ -1595,7 +1613,14 @@ class ReaderViewModel @JvmOverloads constructor(
         return state.value.currentChapter
     }
 
-    fun getSource() = manga?.source?.let { sourceManager.getOrStub(it) }
+    fun getSource() = pluginWorkflow.source ?: capturedSource ?: manga?.source?.let { sourceManager.getOrStub(it) }
+
+    /** Ordinary downloaded HTML needs no runtime. Explicit origins and early scripts still do. */
+    internal suspend fun requirePluginSource(): JsSource = withIOContext {
+        val current = checkNotNull(getSource()) { "Missing reader source" }
+        val plugin = current as? JsSource ?: sourceManager.awaitSource(current.id) as? JsSource
+        pluginWorkflow.bind(checkNotNull(plugin) { "Plugin source unavailable" })
+    }
 
     fun getMangaUrl(): String? {
         val manga = manga ?: return null
@@ -1618,7 +1643,8 @@ class ReaderViewModel @JvmOverloads constructor(
 
         return try {
             when (source) {
-                is JsSource -> source.resolveUrl(sChapter.url)
+                // Assist/Discord updates must not start a plugin just to read a download.
+                is JsSource -> pluginWorkflow.source?.resolveUrl(sChapter.url)
                 is HttpSource -> source.getChapterUrl(sChapter)
                 else -> sChapter.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             }
@@ -1756,7 +1782,8 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     /** Whether a cached translation exists for [chapterId] in the current target language. */
-    suspend fun hasCachedTranslation(chapterId: Long): Boolean {
+    suspend fun hasCachedTranslation(chapterId: Long, cacheAllowed: Boolean = true): Boolean {
+        if (!cacheAllowed || !chapterTranslationCacheAllowed(chapterId)) return false
         val locator = buildTranslationLocator(chapterId) ?: return false
         return translationService.hasTranslation(locator)
     }
@@ -1779,10 +1806,20 @@ class ReaderViewModel @JvmOverloads constructor(
         )
     }
 
+    private fun chapterTranslationCacheAllowed(chapterId: Long?): Boolean {
+        val chapter = chapterId?.let { id -> chapterList.firstOrNull { it.chapter.id == id } }
+            ?: getCurrentChapter()
+        return ReaderChapterPolicy.translationCacheAllowed(chapter?.pages?.firstOrNull()?.chapterPolicy)
+    }
+
     /**
      * Translate text content using the translation service.
      */
-    suspend fun translateContent(content: String, overrideChapterId: Long? = null): String {
+    suspend fun translateContent(
+        content: String,
+        overrideChapterId: Long? = null,
+        cacheAllowed: Boolean = true,
+    ): String {
         val chapter = getCurrentChapter()
         val chapterId = overrideChapterId ?: chapter?.chapter?.id
         val mangaId = manga?.id
@@ -1807,7 +1844,8 @@ class ReaderViewModel @JvmOverloads constructor(
                 return content
             }
         }
-        val locator = buildTranslationLocator(chapterId)
+        val allowCache = cacheAllowed && chapterTranslationCacheAllowed(chapterId)
+        val locator = buildTranslationLocator(chapterId).takeIf { allowCache }
         val isCurrentChapter = chapterId == getCurrentChapter()?.chapter?.id
         val requestGeneration = if (isCurrentChapter) {
             translationRequests.begin()
@@ -1841,6 +1879,7 @@ class ReaderViewModel @JvmOverloads constructor(
                         mutableState.update { it.copy(translationProgress = progress.coerceIn(0f, 1f)) }
                     }
                 },
+                cacheAllowed = allowCache,
             )
             if (
                 isCurrentChapter &&
@@ -2054,37 +2093,65 @@ class ReaderViewModel @JvmOverloads constructor(
         readerPreferences.novelBottomBarItems.set(items.serialize())
     }
 
-    fun saveEditedChapterContent(json: String) {
-        viewModelScope.launchIO {
-            try {
-                val array = kotlinx.serialization.json.Json.decodeFromString<kotlinx.serialization.json.JsonArray>(json)
-                val m = manga ?: return@launchIO
-                val s = sourceManager.getOrStub(m.source)
-
-                for (item in array) {
-                    val jsonObj = item as? kotlinx.serialization.json.JsonObject ?: continue
-                    val idStr = (jsonObj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-                    if (idStr == "-1") continue
-                    val id = idStr?.toLongOrNull() ?: continue
-                    val htmlContent =
-                        (jsonObj["content"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
-
-                    preview?.let { sample ->
-                        if (id == sample.chapter.chapter.id) sample.editedText = htmlContent
-                    }
-                    if (isPreview) continue
-                    val chapter = chapterList.find { it.chapter.id == id }?.chapter?.toDomainChapter() ?: continue
-                    saveSingleChapterEdits(m, chapter, s, htmlContent)
-                }
-                setHasUnsavedChanges(false)
+    internal fun saveEditedChapterContent(
+        json: String,
+        targets: Map<Long, ChapterEditTarget> = emptyMap(),
+        sourceContext: JsSource.DocumentContext? = null,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val saved = try {
+                persistEditedChapterContent(json, targets, sourceContext)
+                true
             } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Failed to decode edited content json" }
-                Injekt.get<Application>().let { app ->
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        app.toast(tachiyomi.i18n.novel.TDMR.strings.error_decoding_edits)
-                    }
-                }
+                ensureActive()
+                logcat(LogPriority.ERROR, e) { "Failed to save edited chapter" }
+                false
             }
+            onComplete(saved)
+        }
+    }
+
+    private suspend fun persistEditedChapterContent(
+        json: String,
+        targets: Map<Long, ChapterEditTarget>,
+        sourceContext: JsSource.DocumentContext?,
+    ) = withIOContext {
+        val array = kotlinx.serialization.json.Json.decodeFromString<kotlinx.serialization.json.JsonArray>(json)
+        val contents = array.associate { item ->
+            val jsonObj = item as kotlinx.serialization.json.JsonObject
+            val id = (jsonObj["id"] as kotlinx.serialization.json.JsonPrimitive).content.toLong()
+            id to (jsonObj["content"] as kotlinx.serialization.json.JsonPrimitive).content
+        }
+        check(contents.size == array.size)
+        preview?.let { sample ->
+            sample.editedText = contents.getValue(checkNotNull(sample.chapter.chapter.id))
+            return@withIOContext
+        }
+        val edits = preflightChapterEdits(targets, contents)
+        val m = checkNotNull(manga)
+        val source = checkNotNull(getSource())
+        val s = if (source is JsSource || (source is StubSource && !m.isLocalNovel())) {
+            requirePluginSource()
+        } else {
+            source
+        }
+        val documentContext = sourceContext ?: (s as? JsSource)?.captureDocumentContext()
+        check(
+            documentContext == null ||
+                (s is JsSource && s.id == documentContext.source.id && s.isCurrent(documentContext)),
+        ) {
+            "Plugin document context expired"
+        }
+        val context: Application = Injekt.get()
+        // The editor submits the whole document but renders only the first page of each chapter.
+        val originals = edits.map { (chapter, _) ->
+            downloadProvider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, m.title, s)?.also {
+                it.requireEditableChapterLayout(context)
+            }
+        }
+        edits.forEachIndexed { index, (chapter, html) ->
+            saveSingleChapterEdits(m, chapter, s, html, documentContext, originals[index])
         }
     }
 
@@ -2094,51 +2161,37 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private suspend fun saveSingleChapterEdits(
         m: Manga,
-        chapter: DomainChapter,
+        chapter: ChapterEditTarget,
         s: Source,
         htmlContent: String,
+        documentContext: JsSource.DocumentContext?,
+        existingDir: com.hippo.unifile.UniFile?,
     ) {
-        val isDownloaded = downloadManager.isChapterDownloaded(
-            chapter.name,
-            chapter.scanlator,
-            chapter.url,
-            m.title,
-            m.source,
-        )
-        val mangaDir = downloadProvider.getMangaDir(m.title, s).getOrNull() ?: return
+        val policy = chapter.policy
+        val mangaDir = downloadProvider.getMangaDir(m.title, s).getOrThrow()
         val validName = downloadProvider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).first()
-
+        val stage = "edit-${java.util.UUID.randomUUID()}"
+        val tmpDir = checkNotNull(mangaDir.createDirectory("${stage}_tmp"))
         try {
-            val tmpDir = mangaDir.createDirectory(validName + "_tmp") ?: return
-            val existingDir = if (isDownloaded) {
-                downloadProvider.findChapterDir(
-                    chapter.name,
-                    chapter.scanlator,
-                    chapter.url,
-                    m.title,
-                    s,
-                )
-            } else {
-                null
-            }
             val context: android.app.Application = uy.kohesive.injekt.Injekt.get()
 
             if (existingDir != null) {
                 if (existingDir.isFile) {
                     existingDir.archiveReader(context).use { archiveReader ->
                         archiveReader.useEntries { entries ->
-                            entries.filter { it.isFile && !it.name.endsWith(".html") }.forEach { entry ->
-                                tmpDir.createFile(entry.name)?.openOutputStream()?.use { os ->
-                                    archiveReader.getInputStream(entry.name)?.use { it.copyTo(os) }
+                            entries.filter { it.isFile && it.name.isEditedChapterAsset() }.forEach { entry ->
+                                checkNotNull(tmpDir.createFile(entry.name)).openOutputStream().use { os ->
+                                    checkNotNull(archiveReader.getInputStream(entry.name)).use { it.copyTo(os) }
                                 }
                             }
                         }
                     }
-                } else if (existingDir.isDirectory) {
-                    existingDir.listFiles()?.filter {
-                        it.isFile && it.name?.endsWith(".html") == false
-                    }?.forEach { file ->
-                        tmpDir.createFile(file.name!!)?.openOutputStream()?.use { os ->
+                } else {
+                    check(existingDir.isDirectory)
+                    checkNotNull(existingDir.listFiles()).filter {
+                        it.isFile && checkNotNull(it.name).isEditedChapterAsset()
+                    }.forEach { file ->
+                        checkNotNull(tmpDir.createFile(file.name!!)).openOutputStream().use { os ->
                             file.openInputStream().use { it.copyTo(os) }
                         }
                     }
@@ -2147,41 +2200,53 @@ class ReaderViewModel @JvmOverloads constructor(
 
             // Process HTML to include images
             val embedder = eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder()
-            val baseUrl =
-                (s as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
-                    ?: (s as? eu.kanade.tachiyomi.jsplugin.source.JsSource)?.baseUrl
-                    ?: chapter.url.takeIf { it.startsWith("http") }
-            val imageRequestInit =
-                (s as? eu.kanade.tachiyomi.jsplugin.source.JsSource)?.getImageRequestInit()
-            val processedHtml = embedder.processHtml(htmlContent, baseUrl, tmpDir, imageRequestInit)
-
-            val targetFile = tmpDir.createFile("001.html") ?: return
-            targetFile.openOutputStream().bufferedWriter().use { it.write(processedHtml) }
-
-            val zip = mangaDir.createFile(validName + ".zip.tmp")!!
-            val compressionLevel = novelDownloadPreferences.zipCompressionLevel().get()
-            mihon.core.archive.ZipWriter(context, zip, compressionLevel).use { writer ->
-                tmpDir.listFiles()?.forEach { file ->
-                    writer.write(file)
-                }
+            val network: eu.kanade.tachiyomi.network.NetworkHelper = Injekt.get()
+            val requestPolicy = documentContext?.let {
+                eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(it, network)
+            }
+            val resolvedBase = documentContext?.let {
+                eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(it, chapter.url, m.url)
+            } ?: eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.resolveWebViewBaseUrl(
+                chapter.url,
+                m.url,
+                (s as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl,
+            ) ?: eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
+            val baseUrl = eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy.prepare(
+                resolvedBase,
+                policy,
+                { requestPolicy?.allowsOrigin(it) ?: false },
+            ).baseUrl
+            val requestScope = requestPolicy?.newRequestScope()
+            val processedHtml = try {
+                embedder.processHtml(htmlContent, baseUrl, tmpDir, documentContext?.imageRequestInit, requestScope)
+            } finally {
+                requestScope?.close()
             }
 
-            existingDir?.delete()
-            mangaDir.findFile(validName + ".zip")?.delete()
-            zip.renameTo(validName + ".zip")
-            tmpDir.delete()
+            val targetFile = checkNotNull(tmpDir.createFile("001.html"))
+            check(targetFile.name == "001.html")
+            targetFile.openOutputStream().bufferedWriter().use { it.write(processedHtml) }
+            ChapterPolicySidecar.write(
+                tmpDir,
+                listOf(ChapterPolicySidecar.Entry("001.html", policy)),
+            )
 
-            if (!isDownloaded) {
+            val files = checkNotNull(tmpDir.listFiles())
+            check(files.any { it.name == "001.html" } && files.any { it.name == ChapterPolicySidecar.FILE_NAME })
+            val zip = checkNotNull(mangaDir.createFile("$stage.zip.tmp"))
+            val compressionLevel = novelDownloadPreferences.zipCompressionLevel().get()
+            mihon.core.archive.ZipWriter(context, zip, compressionLevel).use { writer ->
+                files.forEach(writer::write)
+            }
+
+            publishEditedChapter(mangaDir, existingDir, zip, "$validName.zip", "$stage.bak")
+            if (existingDir == null) {
                 val dlCache: eu.kanade.tachiyomi.data.download.DownloadCache = uy.kohesive.injekt.Injekt.get()
                 dlCache.addChapter(validName, mangaDir, m)
             }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to save edited chapter" }
-            Injekt.get<Application>().let { app ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    app.toast(tachiyomi.i18n.novel.TDMR.strings.error_saving_edits)
-                }
-            }
+        } finally {
+            tmpDir.delete()
+            mangaDir.findFile("$stage.zip.tmp")?.delete()
         }
     }
 

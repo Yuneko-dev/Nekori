@@ -30,21 +30,9 @@ data class JsPlugin(
         /** Package name prefix for novel JS plugins */
         const val PKG_PREFIX = "app.tsundoku.jsplugin."
 
-        const val CONTENT_WARNING_SAFE = 1
-
-        private const val CONTENT_TYPE_IMAGE = "image"
         private const val CONTENT_TYPE_VIDEO = "video"
         private const val CONTENT_TYPE_MIXED = "mixed"
     }
-
-    fun displayName(): String = when (defaultContentType) {
-        CONTENT_TYPE_VIDEO -> "📺 $name"
-        CONTENT_TYPE_IMAGE -> "🖼️ $name"
-        CONTENT_TYPE_MIXED -> "🧭 $name"
-        else -> name
-    }
-
-    fun hasAdultContentWarning(): Boolean = contentWarning in (CONTENT_WARNING_SAFE + 1)..3
 
     fun allowsInfiniteScroll(): Boolean =
         defaultContentType != CONTENT_TYPE_VIDEO && defaultContentType != CONTENT_TYPE_MIXED
@@ -129,4 +117,8 @@ data class InstalledJsPlugin(
     val repositoryUrl: String,
     val customCSS: String = "",
     val customJS: String = "",
+    /** Native verified artifact attachment, never authored metadata or restorable settings. */
+    val artifactId: String? = null,
+    /** Canonical-cache registration may complete offline without executable activation evidence. */
+    val executionVerified: Boolean = true,
 )

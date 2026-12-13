@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.DownloadProvider
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -14,9 +16,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.model.StubSource
+import tachiyomi.domain.source.service.SourceManager
 
 class ChapterLoaderSourceRoutingTest {
     private val path = "chapter//1/#part"
@@ -32,6 +38,68 @@ class ChapterLoaderSourceRoutingTest {
         mockk(),
         mockk(),
     )
+
+    @Test
+    fun `download opens before registration and forced reload uses the leased source`() = runBlocking {
+        val stub = StubSource(42L, "en", "Book", isNovelSource = true, isJsSource = true)
+        val registered = mockk<JsSource>()
+        val leased = mockk<JsSource> { every { isNovelSource } returns true }
+        val registry = mockk<SourceManager>()
+        every { registry.get(42L) } returnsMany listOf(null, registered)
+        val provider = mockk<DownloadProvider>()
+        every { provider.findChapterDir("One", null, path, "Book", stub) } returns null
+        every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns true
+        every { downloads.buildPageList(stub, any(), any(), any()) } returns listOf(Page(0, path))
+        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Online" })
+        var binds = 0
+        val reader = ChapterLoader(
+            mockk(),
+            downloads,
+            provider,
+            Manga.create().copy(title = "Book", source = 42L),
+            stub,
+            mockk(),
+            registry,
+        ) {
+            assertSame(registered, it)
+            binds++
+            leased
+        }
+        reader.loadChapter(chapter)
+        assertTrue(chapter.pageLoader is DownloadPageLoader)
+        assertEquals(0, binds)
+        reader.loadChapter(chapter, forceFromSource = true)
+        assertEquals(1, binds)
+        assertEquals("Online", chapter.pages!!.single().text)
+        coVerify(exactly = 0) { registered.getPageList(any()) }
+    }
+
+    @Test
+    fun `failed session never falls back to unscoped online fetch and retry can recover`() = runBlocking {
+        val plugin = mockk<JsSource>()
+        val leased = mockk<JsSource> { every { isNovelSource } returns true }
+        every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns false
+        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Retry" })
+        var unavailable = true
+        val reader = ChapterLoader(
+            mockk(),
+            downloads,
+            mockk(),
+            Manga.create().copy(title = "Book", source = 42L),
+            plugin,
+            mockk(),
+            mockk(),
+        ) {
+            check(!unavailable) { "Runtime down" }
+            leased
+        }
+        assertThrows<IllegalStateException> { reader.loadChapter(chapter) }
+        assertTrue(chapter.state is ReaderChapter.State.Error)
+        unavailable = false
+        reader.loadChapter(chapter)
+        assertEquals("Retry", chapter.pages!!.single().text)
+        coVerify(exactly = 0) { plugin.getPageList(any()) }
+    }
 
     @Test
     fun `reopen reuses the page and checks the exact chapter identity once`() = runBlocking {

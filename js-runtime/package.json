@@ -30,7 +30,7 @@
     "react-native-nitro-modules": "^0.37.1",
     "react-native-quick-base64": "3.0.1",
     "react-native-quick-crypto": "^1.1.7",
-    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#dbd10695ca893a28343284006d00a9ae11f2e9ca&path:/packages/api"
+    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#8445ff12c39fa4c1db3ec3c58c508f9019756939&path:/packages/api"
   },
   "//hermes-compiler": [
     "Transitive dependency of react-native, promoted to a direct one because pnpm's isolated",

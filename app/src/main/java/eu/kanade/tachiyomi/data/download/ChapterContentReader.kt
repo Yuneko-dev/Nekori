@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.data.download
 import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.ChapterContent
+import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
@@ -42,6 +44,7 @@ class ChapterContentReader(
     data class ExportContent(
         val content: String,
         val images: Map<String, ByteArray>,
+        val policy: ChapterContentPolicy = ChapterContentPolicy(),
     )
 
     // ── Public API ──────────────────────────────────────────────────
@@ -144,6 +147,29 @@ class ChapterContentReader(
         }
     }
 
+    /**
+     * Non-executing typed text read for persistent translation admission. A recognized invalid sidecar
+     * throws rather than silently downgrading to legacy HTML or discarding no-cache policy.
+     */
+    fun readDownloadedChapterContent(manga: Manga, chapter: Chapter, source: Source): ChapterContent? {
+        val file = downloadProvider.findChapterDir(
+            chapter.name,
+            chapter.scanlator,
+            chapter.url,
+            manga.title,
+            source,
+        ) ?: return null
+        val result = if (file.isFile && file.name.isArchiveFile()) {
+            val descriptor = context.contentResolver.openFileDescriptor(file.uri, "r") ?: return null
+            descriptor.use {
+                ArchiveReader(it).use { archive -> readExportContentFromArchive(archive, false, forExport = false) }
+            }
+        } else {
+            readExportContentFromDirectory(file, includeImages = false, forExport = false)
+        } ?: return null
+        return result.policy.withHtml(result.content)
+    }
+
     /** Read a location from [DownloadProvider.findChapterDirs] without repeating SAF lookups. */
     fun readDownloadedContent(resolvedFile: UniFile): String? = try {
         if (resolvedFile.name.isArchiveFile()) {
@@ -223,16 +249,21 @@ class ChapterContentReader(
 
     // ── Image reading ───────────────────────────────────────────────
 
-    private fun readExportContentFromDirectory(dir: UniFile): ExportContent? {
+    private fun readExportContentFromDirectory(
+        dir: UniFile,
+        includeImages: Boolean = true,
+        forExport: Boolean = true,
+    ): ExportContent? {
         val allFiles = dir.listFiles()?.toList() ?: return null
         val fileNames = allFiles.mapNotNull { it.name }.toSet()
-        val content = readContentFromFiles(allFiles, fileNames::contains) ?: return null
-        val images = if (content.contains(NOVEL_IMAGE_SCHEME)) {
+        val content = readTypedContentFromFiles(allFiles, fileNames::contains) ?: return null
+        if (forExport) content.requireDownloadable()
+        val images = if (includeImages && content.html.contains(NOVEL_IMAGE_SCHEME)) {
             readImagesFromFiles(allFiles)
         } else {
             emptyMap()
         }
-        return ExportContent(content, images)
+        return ExportContent(content.html, images, content.policy)
     }
 
     private fun readExportContentFromArchive(cbzFile: UniFile): ExportContent? {
@@ -242,16 +273,26 @@ class ChapterContentReader(
         }
     }
 
-    internal fun readExportContentFromArchive(reader: ArchiveReader, includeImages: Boolean = true): ExportContent? {
+    internal fun readExportContentFromArchive(
+        reader: ArchiveReader,
+        includeImages: Boolean = true,
+        forExport: Boolean = true,
+    ): ExportContent? {
         val contentEntries = mutableListOf<Pair<String, String>>()
         val images = linkedMapOf<String, ByteArray>()
         val entryBaseNames = mutableSetOf<String>()
+        var policyText: String? = null
 
         reader.forEachEntry { entry, input ->
             if (!entry.isFile) return@forEachEntry
 
             val baseName = entry.name.substringAfterLast('/')
             entryBaseNames += baseName
+            if (entry.name == ChapterPolicySidecar.FILE_NAME) {
+                require(policyText == null) { "Duplicate offline chapter policy" }
+                policyText = input.bufferedReader().readText()
+                return@forEachEntry
+            }
             try {
                 when {
                     entry.name.lowercase().isContentFile() -> {
@@ -264,16 +305,21 @@ class ChapterContentReader(
             }
         }
 
-        val content = contentEntries
+        val policies = policyText?.let(ChapterPolicySidecar::decode)
+        require(policies == null || policies.keys == contentEntries.map { it.first }.toSet()) {
+            "Offline chapter policy does not match archive pages"
+        }
+        val chapters = contentEntries
             .sortedBy { it.first }
-            .joinToString("\n\n") { it.second }
-            .ifBlank { null }
-            ?.let { rewriteResolvedAssetRefs(it, entryBaseNames::contains) }
-            ?: return null
+            .map { (file, html) -> ChapterPolicySidecar.content(file, html, policies) }
+        val content = combineTextContent(chapters) ?: return null
+        if (forExport) content.requireDownloadable()
+        val html = rewriteResolvedAssetRefs(content.html, entryBaseNames::contains)
 
         return ExportContent(
-            content = content,
-            images = images.takeIf { content.contains(NOVEL_IMAGE_SCHEME) }.orEmpty(),
+            content = html,
+            images = images.takeIf { html.contains(NOVEL_IMAGE_SCHEME) }.orEmpty(),
+            policy = content.policy,
         )
     }
 
@@ -289,7 +335,7 @@ class ChapterContentReader(
     private fun readContentFromDirectory(dir: UniFile): String? {
         val allFiles = dir.listFiles() ?: return null
         val fileNames = allFiles.mapNotNull { it.name }.toSet()
-        return readContentFromFiles(allFiles.asList(), fileNames::contains)
+        return readTypedContentFromFiles(allFiles.asList(), fileNames::contains)?.html
     }
 
     /**
@@ -305,7 +351,7 @@ class ChapterContentReader(
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
             pfd.use { descriptor ->
                 ArchiveReader(descriptor).use { reader ->
-                    readExportContentFromArchive(reader, includeImages = false)?.content
+                    readExportContentFromArchive(reader, includeImages = false, forExport = false)?.content
                 }
             }
         } catch (e: Exception) {
@@ -314,19 +360,47 @@ class ChapterContentReader(
         }
     }
 
-    private fun readContentFromFiles(
+    private fun readTypedContentFromFiles(
         allFiles: List<UniFile>,
         fileExists: (String) -> Boolean,
-    ): String? {
-        val htmlFiles = allFiles.filter { it.isFile && it.name?.endsWith(".html") == true }.sortedBy { it.name }
-        val txtFiles = allFiles.filter { it.isFile && it.name?.endsWith(".txt") == true }.sortedBy { it.name }
+    ): ChapterContent? {
+        val htmlFiles = allFiles.filter {
+            it.isFile && it.name?.lowercase()?.let { name ->
+                name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".xhtml")
+            } == true
+        }.sortedBy { it.name }
+        val txtFiles = allFiles.filter { it.isFile && it.name?.endsWith(".txt", true) == true }.sortedBy { it.name }
         val files = htmlFiles.ifEmpty { txtFiles }
+        val policies = ChapterPolicySidecar.read(allFiles)
+        require(policies == null || policies.keys == files.mapNotNull { it.name }.toSet()) {
+            "Offline chapter policy does not match directory pages"
+        }
         if (files.isEmpty()) return null
 
-        val content = files.joinToString("\n\n") { file ->
-            context.contentResolver.openInputStream(file.uri)?.use { it.bufferedReader().readText() }.orEmpty()
+        val content = files.map { file ->
+            val html = context.contentResolver.openInputStream(file.uri)?.use {
+                it.bufferedReader().readText()
+            }.orEmpty()
+            ChapterPolicySidecar.content(requireNotNull(file.name), html, policies)
         }
-        return content.ifBlank { null }?.let { rewriteResolvedAssetRefs(it, fileExists) }
+        return combineTextContent(content)?.let { it.copy(html = rewriteResolvedAssetRefs(it.html, fileExists)) }
+    }
+
+    /** Multiple pages are combined for text tools only, never as an executable reader document. */
+    private fun combineTextContent(pages: List<ChapterContent>): ChapterContent? {
+        if (pages.isEmpty()) return null
+        val html = pages.joinToString("\n\n") { it.html }.takeIf(String::isNotBlank) ?: return null
+        val checkpoint = pages.firstOrNull { it.isCheckpoint }
+        return pages.first().copy(
+            html = html,
+            state = if (checkpoint == null) "ready" else "checkpoint",
+            type = pages.map { it.type }.distinct().singleOrNull() ?: "mixed",
+            noCache = pages.any { it.noCache },
+            noPrefetch = pages.any { it.noPrefetch },
+            checkpointMessage = checkpoint?.checkpointMessage,
+            origin = pages.map { it.origin }.distinct().singleOrNull(),
+            injectDocumentStartJavaScript = pages.singleOrNull()?.injectDocumentStartJavaScript,
+        )
     }
 
     private fun readImagesFromFiles(allFiles: List<UniFile>): Map<String, ByteArray> {

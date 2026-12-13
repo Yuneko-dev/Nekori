@@ -91,6 +91,7 @@ import uy.kohesive.injekt.api.get
 class MangaScreen(
     private val mangaId: Long,
     val fromSource: Boolean = false,
+    private val pluginSessionId: String? = null,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -113,6 +114,7 @@ class MangaScreen(
             extras = CreationExtras {
                 set(MangaViewModel.MANGA_ID_KEY, mangaId)
                 set(MangaViewModel.IS_FROM_SOURCE_KEY, fromSource)
+                pluginSessionId?.let { set(MangaViewModel.PLUGIN_SESSION_KEY, it) }
             },
         )
 
@@ -124,7 +126,7 @@ class MangaScreen(
         }
 
         val successState = state as MangaViewModel.State.Success
-        val hasWebViewSupport = remember { successState.source is HttpSource || successState.source is JsSource }
+        val hasWebViewSupport = successState.source is HttpSource || successState.source is JsSource
         val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
 
         LaunchedEffect(successState.manga, viewModel.source) {
@@ -158,7 +160,7 @@ class MangaScreen(
                 chapterSwipeStartAction = viewModel.chapterSwipeStartAction.withoutDownloadFor(successState.manga),
                 chapterSwipeEndAction = viewModel.chapterSwipeEndAction.withoutDownloadFor(successState.manga),
                 navigateUp = navigator::pop,
-                onChapterClicked = { openChapter(context, it) },
+                onChapterClicked = { openChapter(context, it, viewModel.pluginSessionId) },
                 onDownloadChapter = viewModel::runChapterDownloadActions.takeIf {
                     !successState.source.isLocalOrStub()
                 },
@@ -199,7 +201,9 @@ class MangaScreen(
                 onRetrySection = viewModel::retrySelectedPage,
                 onRefresh = viewModel::fetchAllFromSource,
                 onForceRefresh = viewModel::forceRefresh,
-                onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter()) },
+                onContinueReading = {
+                    continueReading(context, viewModel.getNextUnreadChapter(), viewModel.pluginSessionId)
+                },
                 onSearch = { query, global ->
                     scope.launch {
                         val source = viewModel.source
@@ -541,12 +545,14 @@ class MangaScreen(
         }
     }
 
-    private fun continueReading(context: Context, unreadChapter: Chapter?) {
-        if (unreadChapter != null) openChapter(context, unreadChapter)
+    private fun continueReading(context: Context, unreadChapter: Chapter?, sessionId: String?) {
+        if (unreadChapter != null) openChapter(context, unreadChapter, sessionId)
     }
 
-    private fun openChapter(context: Context, chapter: Chapter) {
-        context.startActivity(ReaderActivity.newIntent(context, chapter.mangaId, chapter.id))
+    private fun openChapter(context: Context, chapter: Chapter, sessionId: String?) {
+        context.startActivity(
+            ReaderActivity.newIntent(context, chapter.mangaId, chapter.id, pluginSessionId = sessionId),
+        )
     }
 
     private suspend fun getMangaUrl(manga_: Manga?, source_: Source?): String? {

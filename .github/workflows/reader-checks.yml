@@ -44,10 +44,10 @@ jobs:
           cache-dependency-path: app/tools/reader-runtime/package-lock.json
 
       - name: Install reader runtime dependencies
-        run: npm ci
+        run: npm run setup
 
       # Chromium acceptance tests remain opt-in via npm run browser.
-      - name: Check reader types, lint, style, build and Node tests
+      - name: Check packaged reader assets and dependency metadata
         run: npm run check
 
       - name: Check pinned DevTools distribution preparation

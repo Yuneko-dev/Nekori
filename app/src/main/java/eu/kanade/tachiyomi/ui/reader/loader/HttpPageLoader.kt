@@ -87,7 +87,7 @@ internal class HttpPageLoader(
         }
         return pages.mapIndexed { index, page ->
             // Don't trust sources and use our own indexing
-            ReaderPage(index, page.url, page.imageUrl, page.text).apply { chapterContent = page.chapterContent }
+            ReaderPage(index, page.url, page.imageUrl).apply { copyChapterContentFrom(page) }
         }
     }
 

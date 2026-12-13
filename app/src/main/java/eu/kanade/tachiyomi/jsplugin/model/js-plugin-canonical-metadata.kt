@@ -41,6 +41,7 @@ data class JsRuntimeMetadata(
     val contentWarning: Int,
     val imageRequestInit: JsRuntimeImageRequestInit,
     val assets: JsRuntimeAssets? = null,
+    val hostPermissions: List<String>? = null,
 ) {
     fun toPlugin(): JsPlugin = JsPlugin(
         id = id,

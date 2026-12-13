@@ -52,6 +52,8 @@ test('plugin storage hydrates legacy values and retries writes in order', async 
   assert.equal(batches.length, 2);
   await setPluginWebStorage(key, { theme: 'dark' }, {});
   assert.deepEqual(localStorage.get(), { theme: 'dark' });
+  assert.equal(batches.length, 2); // Journal stages the mutation until the host operation commits.
+  await flushPluginStorage(key);
   assert.deepEqual(batches[2], [{ type: 'webStorage', localStorage: '{"theme":"dark"}', sessionStorage: '{}' }]);
   removePluginStorageContext(key);
   assert.throws(() => storageModule(key), /not hydrated/);

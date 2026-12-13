@@ -131,6 +131,10 @@ class JsPluginManagerTest {
     fun `canonical catalog wire retains exact identity and nested download URLs`() {
         val plugin = JsPluginManager.decodeCanonicalCatalog(CATALOG).single()
         assertEquals("https://source.example/", plugin.baseUrl)
+        val unresolved = JsPluginManager.decodeCanonicalCatalog(CATALOG.replace("https://source.example/", "")).single()
+        assertEquals("", unresolved.baseUrl)
+        val cached = JsPluginManager.encodeAvailablePluginCache(listOf(unresolved))
+        assertEquals(unresolved, JsPluginManager.decodeAvailablePluginCache(cached).single())
         assertEquals("mixed", plugin.defaultContentType)
         assertEquals("https://repo.example/icon.png", plugin.assets.iconUrl)
         assertEquals("https://repo.example/player.js", plugin.assets.customJSUrl)
@@ -138,6 +142,8 @@ class JsPluginManagerTest {
         assertEquals(plugin.copy(url = "https://other.example/plugin.js").sourceId(), plugin.sourceId())
         assertEquals("app.tsundoku.jsplugin.v3.source", plugin.pkgName())
         listOf(
+            CATALOG.replace("https://source.example/", "domain"),
+            CATALOG.replace("https://repo.example/icon.png", ""),
             CATALOG.replace("https://repo.example/player.js", "player.js"),
             CATALOG.replace("v3.source", "../source"),
             CATALOG.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),

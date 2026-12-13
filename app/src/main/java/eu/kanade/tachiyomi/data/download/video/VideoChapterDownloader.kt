@@ -3,10 +3,14 @@ package eu.kanade.tachiyomi.data.download.video
 import android.content.Context
 import android.os.SystemClock
 import com.hippo.unifile.UniFile
+import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.LOCAL_VIDEO_BUTTON_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterDirectives
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.proxy.NovelReaderProxyServer
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -16,8 +20,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import logcat.LogPriority
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -45,6 +47,9 @@ internal class VideoChapterDownloader(
         baseUrl: String,
         novelTitle: String,
         chapterTitle: String,
+        chapterPolicy: ChapterContentPolicy = ChapterContentPolicy(type = "video"),
+        requestScope: ChapterRequestScope? = null,
+        managedClient: OkHttpClient? = null,
         onProgress: (done: Int, total: Int) -> Unit,
     ) {
         val video = requireNotNull(directives.video)
@@ -54,33 +59,48 @@ internal class VideoChapterDownloader(
         if (video.directIframe) {
             throw Exception(context.stringResource(TDMR.strings.video_download_error_iframe))
         }
+        check(chapterPolicy.injectDocumentStartJavaScript == null || requestScope != null) {
+            "Plugin request policy is required for a document-start producer"
+        }
 
-        val documentOrigin = originOf(baseUrl)
+        val document = NovelReaderDocumentPolicy.prepare(baseUrl, chapterPolicy, { origin ->
+            requestScope?.allowsOrigin(origin) == true
+        })
+        if (document.injectDocumentStartJavaScript != null) {
+            check(requestScope?.allowsOrigin(document.origin) == true) { "Chapter script origin is not permitted" }
+        }
+        val documentOrigin = document.origin
         val events = Channel<VideoDownloadEvent>(Channel.CONFLATED)
         val lastActivity = AtomicLong(SystemClock.elapsedRealtime())
         val touch = {
             lastActivity.set(SystemClock.elapsedRealtime())
         }
         val sink = NovelReaderProxyServer.Sink(directory, documentOrigin)
-        val server = NovelReaderProxyServer(client = client, sink = sink, onNetworkActivity = touch)
+        val server = NovelReaderProxyServer(
+            client = managedClient ?: client,
+            sink = sink,
+            onNetworkActivity = touch,
+            documentOrigin = documentOrigin,
+            requestScope = requestScope,
+        )
         var webView: HeadlessChapterWebView? = null
 
         try {
             server.start()
             withContext(Dispatchers.Main.immediate) {
-                HeadlessChapterWebView(context, userAgent, events, touch).also {
+                HeadlessChapterWebView(context, userAgent, events, touch, requestScope).also {
                     webView = it
                     // ponytail: direct files share the WebView path for now; use OkHttp directly only
                     // when resumable downloads become a measured requirement.
                     it.loadDataWithBaseURL(
-                        baseUrl,
+                        document.baseUrl,
                         buildDocument(
                             html,
                             directives,
                             pluginJavaScript,
                             server.endpoint,
                             server.sinkEndpoint,
-                            it.prepareDocument(baseUrl),
+                            it.prepareDocument(document),
                         ),
                         "text/html",
                         Charsets.UTF_8.name(),
@@ -90,7 +110,16 @@ internal class VideoChapterDownloader(
             }
             while (true) {
                 sink.committedFile?.let { videoFile ->
-                    writeStub(directory, requireNotNull(videoFile.name), novelTitle, chapterTitle)
+                    val stubName = writeStub(directory, requireNotNull(videoFile.name), novelTitle, chapterTitle)
+                    ChapterPolicySidecar.write(
+                        directory,
+                        listOf(
+                            ChapterPolicySidecar.Entry(
+                                stubName,
+                                chapterPolicy.copy(type = "video", origin = null, injectDocumentStartJavaScript = null),
+                            ),
+                        ),
+                    )
                     return
                 }
 
@@ -135,6 +164,7 @@ internal class VideoChapterDownloader(
                 runCatching { server.close() }.onFailure {
                     logcat(LogPriority.WARN, it) { "Unable to close video download proxy" }
                 }
+                requestScope?.close()
                 events.close()
             }
         }
@@ -220,7 +250,7 @@ internal class VideoChapterDownloader(
         fileName: String,
         novelTitle: String,
         chapterTitle: String,
-    ) {
+    ): String {
         val content = createVideoStub(
             localVideoFileName = fileName,
             playLabel = context.stringResource(TDMR.strings.novel_video_play_downloaded),
@@ -252,7 +282,7 @@ internal class VideoChapterDownloader(
             val written = runCatching {
                 context.contentResolver.openInputStream(stub.uri)?.use { it.readBytes() }
             }.getOrNull()
-            if (written != null && written.contentEquals(bytes)) return
+            if (written != null && written.contentEquals(bytes)) return requireNotNull(stub.name)
 
             logcat(LogPriority.WARN) {
                 "Video chapter stub did not persist (attempt ${attempt + 1}), rewriting"
@@ -260,15 +290,6 @@ internal class VideoChapterDownloader(
         }
         throw Exception("Video chapter stub did not persist")
     }
-
-    /** Exact Origin reported by a WebView loaded with [baseUrl]. */
-    private fun originOf(baseUrl: String): String =
-        baseUrl.toHttpUrlOrNull()
-            ?.let { url ->
-                val port = if (url.port == HttpUrl.defaultPort(url.scheme)) "" else ":${url.port}"
-                "${url.scheme}://${url.host}$port"
-            }
-            ?: NovelReaderProxyServer.DEFAULT_SINK_ORIGIN
 
     companion object {
         private const val ASSET_ROOT = "https://nekori.reader/assets"

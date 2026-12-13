@@ -1,6 +1,7 @@
 package tachiyomi.domain.chapter.model
 
 import kotlinx.serialization.json.JsonObject
+import tachiyomi.source.model.SourceMetadata
 
 data class ChapterUpdate(
     val id: Long,
@@ -17,6 +18,7 @@ data class ChapterUpdate(
     val scanlator: String? = null,
     val version: Long? = null,
     val memo: JsonObject? = null,
+    val sourceMetadata: SourceMetadata.Chapter? = null,
 )
 
 fun Chapter.toChapterUpdate(): ChapterUpdate {

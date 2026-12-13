@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import tachiyomi.source.model.SourceMetadata
 
 @Serializable
 open class Page(
@@ -22,17 +23,39 @@ open class Page(
      */
     @Transient
     var chapterContent: ChapterContent? = null
+        set(value) {
+            field = value
+            chapterPolicy = value?.policy
+        }
+
+    /** Retained separately so dropping no-cache HTML does not discard document/cache policy. */
+    @Transient
+    var chapterPolicy: ChapterContentPolicy? = null
+        private set
 
     /** Opaque parent novel identity for sources whose chapter call also needs its work path. */
     @Transient
     var workPath: String? = null
 
+    /** Null is unhydrated/omitted; an empty value is authoritative absence of persisted type hints. */
+    @Transient
+    var contentHints: SourceMetadata.ContentHints? = null
+
     /** Compatibility view for text-only consumers; chapter policy stays on the page. */
     var text: String?
         get() = chapterContent?.html
         set(value) {
-            chapterContent = value?.let { chapterContent?.copy(html = it) ?: ChapterContent.fromLegacy(it) }
+            val policy = chapterPolicy
+            chapterContent = value?.let { policy?.withHtml(it) ?: ChapterContent.fromLegacy(it) }
+            if (value == null) chapterPolicy = policy
         }
+
+    /** Preserve typed state during reindexing, including policy whose no-cache HTML was discarded. */
+    fun copyChapterContentFrom(page: Page) {
+        chapterContent = page.chapterContent
+        chapterPolicy = page.chapterPolicy
+        contentHints = page.contentHints
+    }
 
     val number: Int
         get() = index + 1

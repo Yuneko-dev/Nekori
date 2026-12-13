@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.model.Page
 import java.io.InputStream
 
@@ -16,4 +17,7 @@ open class ReaderPage(
     }
 
     open lateinit var chapter: ReaderChapter
+
+    /** Same source/session/settings snapshot that produced this page, independent of discarded HTML. */
+    var sourceDocumentContext: JsSource.DocumentContext? = null
 }

@@ -13,6 +13,7 @@ import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.source.model.SourceMetadata
 
 class ChapterRepositoryImpl(
     private val database: Database,
@@ -57,6 +58,13 @@ class ChapterRepositoryImpl(
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         database.transaction {
             chapterUpdates.forEach { chapterUpdate ->
+                require(chapterUpdate.memo == null || chapterUpdate.sourceMetadata == null) {
+                    "Whole memo and source metadata patch cannot be written together"
+                }
+                val memo = chapterUpdate.sourceMetadata?.let { patch ->
+                    val existing = getChapterById(chapterUpdate.id) ?: return@forEach
+                    SourceMetadata.mergeChapter(existing.memo, patch)
+                } ?: chapterUpdate.memo
                 database.chaptersQueries.update(
                     mangaId = chapterUpdate.mangaId,
                     url = chapterUpdate.url,
@@ -72,7 +80,7 @@ class ChapterRepositoryImpl(
                     chapterId = chapterUpdate.id,
                     version = chapterUpdate.version,
                     isSyncing = 0,
-                    memo = chapterUpdate.memo?.let(MemoColumnAdapter::encode),
+                    memo = memo?.let(MemoColumnAdapter::encode),
                 )
             }
         }

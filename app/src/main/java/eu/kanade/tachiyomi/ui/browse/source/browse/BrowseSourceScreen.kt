@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Filter9
 import androidx.compose.material.icons.outlined.Filter9Plus
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,6 +77,7 @@ import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.extension.details.SourcePreferencesScreen
@@ -90,6 +92,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.collectAsLazyPagingItems
+import mihon.presentation.source.PluginHomepageActions
+import mihon.source.model.SubmittedPluginListing
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
@@ -101,6 +105,8 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.EmptyScreen
+import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalNovelSource
 import uy.kohesive.injekt.Injekt
@@ -109,6 +115,7 @@ import uy.kohesive.injekt.api.get
 data class BrowseSourceScreen(
     val sourceId: Long,
     private val listingQuery: String?,
+    val sessionId: String? = null,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -127,14 +134,26 @@ data class BrowseSourceScreen(
             extras = CreationExtras {
                 set(BrowseSourceViewModel.SOURCE_ID_KEY, sourceId)
                 set(BrowseSourceViewModel.LISTING_QUERY_KEY, listingQuery)
+                set(BrowseSourceViewModel.SESSION_ID_KEY, sessionId)
             },
         )
         val state by viewModel.state.collectAsState()
         val filterPresets by viewModel.filterPresets.collectAsState()
-        val source = viewModel.source
+        val source = viewModel.foregroundSource
+        val emptySuggestions =
+            remember {
+                kotlinx.coroutines.flow.MutableStateFlow(
+                    emptyMap<String, mihon.presentation.source.PluginInputSuggestions>(),
+                )
+            }
+        val pluginSuggestions by (viewModel.pluginSuggestions?.state ?: emptySuggestions)
+            .collectAsState()
+        LaunchedEffect(viewModel) {
+            if (source is JsSource && viewModel.state.value.filtersInitialized) viewModel.reloadPluginInputs()
+        }
         val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
         val jsPluginManager = remember { Injekt.get<eu.kanade.tachiyomi.jsplugin.JsPluginManager>() }
-        LaunchedEffect(source.id, source.name) {
+        LaunchedEffect(source.id, source.name, viewModel.sessionId) {
             val sourceUrl = when (source) {
                 is eu.kanade.tachiyomi.jsplugin.source.JsSource -> source.baseUrl
                 is HttpSource -> source.baseUrl
@@ -163,7 +182,7 @@ data class BrowseSourceScreen(
 
         val navigateUp: () -> Unit = {
             when {
-                !state.isUserQuery && state.toolbarQuery != null -> viewModel.setToolbarQuery(null)
+                !state.isUserQuery && state.displayedToolbarQuery != null -> viewModel.setToolbarQuery(null)
                 // Check if we should show confirmation before going back
                 source.isNovelSource() && confirmBackAfterPages > 0 && currentPage > confirmBackAfterPages -> {
                     showBackConfirmDialog = true
@@ -300,7 +319,7 @@ data class BrowseSourceScreen(
                         .pointerInput(Unit) {},
                 ) {
                     BrowseSourceToolbar(
-                        searchQuery = state.toolbarQuery,
+                        searchQuery = state.displayedToolbarQuery,
                         onSearchQueryChange = viewModel::setToolbarQuery,
                         source = viewModel.source,
                         displayMode = viewModel.displayMode,
@@ -336,75 +355,115 @@ data class BrowseSourceScreen(
                         },
                         onHelpClick = onHelpClick,
                         onImportEpubClick = { navigator.push(ImportEpubScreen()) },
-                        onSettingsClick = { navigator.push(SourcePreferencesScreen(sourceId)) },
+                        onSettingsClick = if (source is JsSource && viewModel.sessionId == null) {
+                            null
+                        } else {
+                            { navigator.push(SourcePreferencesScreen(sourceId, viewModel.sessionId)) }
+                        },
                         onSearch = { viewModel.search(it) },
                     )
 
-                    val activeFilterPresetId = (state.listing as? Listing.Search)?.filterPresetId
+                    val activeFilterPresetId = state.activeFilterPresetId
                     Row(
                         modifier = Modifier
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = MaterialTheme.padding.small),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                     ) {
-                        FilterChip(
-                            selected = state.listing == Listing.Popular,
-                            onClick = {
-                                viewModel.resetFilters()
-                                viewModel.setListing(Listing.Popular)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Favorite,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(FilterChipDefaults.IconSize),
+                        if (source is JsSource) {
+                            state.pluginBrowse?.let { plugin ->
+                                PluginHomepageActions(
+                                    plugin.homepage,
+                                    (plugin.request as? SubmittedPluginListing.Homepage)?.action,
+                                    !state.pluginLoading && !state.pluginLoadError,
+                                    viewModel::selectPluginHomepage,
                                 )
-                            },
-                            label = {
-                                Text(text = stringResource(MR.strings.popular))
-                            },
-                        )
-                        if (viewModel.source.supportsLatest) {
+                            }
+                        } else {
                             FilterChip(
-                                selected = state.listing == Listing.Latest,
+                                selected = state.listing == Listing.Popular,
                                 onClick = {
                                     viewModel.resetFilters()
-                                    viewModel.setListing(Listing.Latest)
+                                    viewModel.setListing(Listing.Popular)
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.NewReleases,
+                                        imageVector = Icons.Outlined.Favorite,
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(FilterChipDefaults.IconSize),
                                     )
                                 },
                                 label = {
-                                    Text(text = stringResource(MR.strings.latest))
+                                    Text(text = stringResource(MR.strings.popular))
                                 },
                             )
+                            if (viewModel.source.supportsLatest) {
+                                FilterChip(
+                                    selected = state.listing == Listing.Latest,
+                                    onClick = {
+                                        viewModel.resetFilters()
+                                        viewModel.setListing(Listing.Latest)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.NewReleases,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(FilterChipDefaults.IconSize),
+                                        )
+                                    },
+                                    label = {
+                                        Text(text = stringResource(MR.strings.latest))
+                                    },
+                                )
+                            }
                         }
-                        if (state.filters.isNotEmpty()) {
+                        val filtersLoading = state.pluginFiltersLoading
+                        val retryFilters = state.pluginFilterError
+                        val hasFilters = state.pluginBrowse?.inputs?.definitions?.isNotEmpty() == true ||
+                            state.filters.isNotEmpty() ||
+                            (source is JsSource && state.pluginInputsReady && filterPresets.isNotEmpty())
+                        if (filtersLoading || retryFilters || hasFilters) {
+                            val applied = state.pluginBrowse?.let { it.request?.filters != null }
+                                ?: (state.listing is Listing.Search)
                             FilterChip(
-                                selected = state.listing is Listing.Search && activeFilterPresetId == null,
-                                onClick = viewModel::openFilterSheet,
+                                enabled = !filtersLoading && !state.pluginLoadError,
+                                selected = !retryFilters && applied && activeFilterPresetId == null,
+                                onClick = {
+                                    if (retryFilters) {
+                                        viewModel.reloadPluginInputs(retryFilters = true)
+                                    } else {
+                                        viewModel.openFilterSheet()
+                                    }
+                                },
                                 leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FilterList,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(FilterChipDefaults.IconSize),
-                                    )
+                                    val iconSize = Modifier.size(FilterChipDefaults.IconSize)
+                                    if (filtersLoading) {
+                                        CircularProgressIndicator(modifier = iconSize, strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(
+                                            if (retryFilters) Icons.Outlined.Refresh else Icons.Outlined.FilterList,
+                                            contentDescription = null,
+                                            modifier = iconSize,
+                                        )
+                                    }
                                 },
                                 label = {
-                                    Text(text = stringResource(MR.strings.action_filter))
+                                    val filter = stringResource(MR.strings.action_filter)
+                                    val label = if (retryFilters) {
+                                        "$filter: ${stringResource(MR.strings.action_retry)}"
+                                    } else {
+                                        filter
+                                    }
+                                    Text(label)
                                 },
                             )
                         }
                         filterPresets.forEachIndexed { index, preset ->
                             FilterChip(
                                 selected = activeFilterPresetId == preset.id,
+                                enabled = source !is JsSource || state.pluginInputsReady,
                                 onClick = { viewModel.applyFilterPreset(preset.id) },
                                 leadingIcon = {
                                     Icon(
@@ -563,66 +622,114 @@ data class BrowseSourceScreen(
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
-            BrowseSourceContent(
-                source = viewModel.source,
-                mangaList = mangaList,
-                columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
-                displayMode = viewModel.displayMode,
-                snackbarHostState = snackbarHostState,
-                contentPadding = paddingValues,
-                onWebViewClick = onWebViewClick,
-                onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
-                onLocalSourceHelpClick = onHelpClick,
-                onOpenFolderClick = onOpenFolderClick,
-                selectionMode = state.selectionMode,
-                selection = state.selection,
-                translateTitles = state.translateTitles,
-                translatedTitles = state.translatedTitles,
-                onTranslateManga = viewModel::translateManga,
-                onMangaClick = { manga ->
-                    if (state.selectionMode) {
-                        viewModel.toggleSelection(manga)
-                    } else {
-                        navigator.push(MangaScreen(manga.id, true))
-                    }
-                },
-                titleMaxLines = viewModel.titleMaxLines,
-                skipCoverLoading = skipCoverLoading,
-                onMangaLongClick = { manga ->
-                    if (state.selectionMode) {
-                        viewModel.toggleSelection(manga)
-                    } else {
-                        scope.launchIO {
-                            val duplicates = viewModel.getDuplicateLibraryManga(manga)
-                            when {
-                                manga.favorite -> viewModel.setDialog(
-                                    BrowseSourceViewModel.Dialog.RemoveManga(manga),
-                                )
-                                duplicates.isNotEmpty() -> viewModel.setDialog(
-                                    BrowseSourceViewModel.Dialog.AddDuplicateManga(manga, duplicates),
-                                )
-                                else -> viewModel.addFavorite(manga)
+            val waitingForListing = state.pluginFiltersLoading && state.pluginBrowse?.request == null
+            if (source is JsSource && (state.pluginLoading || waitingForListing)) {
+                LoadingScreen(Modifier.padding(paddingValues))
+            } else if (source is JsSource && state.pluginBrowse?.filtersNeedReview == true &&
+                !state.pluginLoadError && !state.pluginFilterError
+            ) {
+                EmptyScreen(
+                    message = stringResource(TDMR.strings.plugin_filters_changed),
+                    modifier = Modifier.padding(paddingValues),
+                    actions = listOf(
+                        EmptyScreenAction(MR.strings.action_filter_empty, Icons.Outlined.FilterList) {
+                            viewModel.search(state.pluginBrowse?.committedQuery.orEmpty())
+                        },
+                    ),
+                )
+            } else if (source is JsSource && (state.pluginLoadError || state.blockedByPluginFilters)) {
+                EmptyScreen(
+                    message = stringResource(MR.strings.chapter_error),
+                    modifier = Modifier.padding(paddingValues),
+                    actions = listOf(
+                        EmptyScreenAction(MR.strings.action_retry, Icons.Outlined.Refresh) {
+                            viewModel.reloadPluginInputs(retryFilters = state.pluginFilterError)
+                        },
+                    ),
+                )
+            } else if (source is JsSource && state.pluginBrowse?.request == null) {
+                EmptyScreen(MR.strings.no_results_found, Modifier.padding(paddingValues))
+            } else {
+                BrowseSourceContent(
+                    source = viewModel.source,
+                    mangaList = mangaList,
+                    columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
+                    displayMode = viewModel.displayMode,
+                    snackbarHostState = snackbarHostState,
+                    contentPadding = paddingValues,
+                    onWebViewClick = onWebViewClick,
+                    onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
+                    onLocalSourceHelpClick = onHelpClick,
+                    onOpenFolderClick = onOpenFolderClick,
+                    selectionMode = state.selectionMode,
+                    selection = state.selection,
+                    translateTitles = state.translateTitles,
+                    translatedTitles = state.translatedTitles,
+                    onTranslateManga = viewModel::translateManga,
+                    onMangaClick = { manga ->
+                        if (state.selectionMode) {
+                            viewModel.toggleSelection(manga)
+                        } else {
+                            navigator.push(MangaScreen(manga.id, true, pluginSessionId = viewModel.sessionId))
+                        }
+                    },
+                    titleMaxLines = viewModel.titleMaxLines,
+                    skipCoverLoading = skipCoverLoading,
+                    onMangaLongClick = { manga ->
+                        if (state.selectionMode) {
+                            viewModel.toggleSelection(manga)
+                        } else {
+                            scope.launchIO {
+                                val duplicates = viewModel.getDuplicateLibraryManga(manga)
+                                when {
+                                    manga.favorite -> viewModel.setDialog(
+                                        BrowseSourceViewModel.Dialog.RemoveManga(manga),
+                                    )
+                                    duplicates.isNotEmpty() -> viewModel.setDialog(
+                                        BrowseSourceViewModel.Dialog.AddDuplicateManga(manga, duplicates),
+                                    )
+                                    else -> viewModel.addFavorite(manga)
+                                }
                             }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
 
         val onDismissRequest = { viewModel.setDialog(null) }
         when (val dialog = state.dialog) {
             is BrowseSourceViewModel.Dialog.Filter -> {
-                SourceFilterDialog(
-                    onDismissRequest = viewModel::dismissFilterDialog,
-                    filters = state.pendingFilters, // Use pendingFilters for editing
-                    onReset = viewModel::resetFilters,
-                    onFilter = viewModel::applyFilters,
-                    onUpdate = viewModel::setFilters,
-                    onOpenPresets = viewModel::openPresetSheet,
-                    currentSearchQuery = state.pendingQuery,
-                    onSavePreset = viewModel::saveFilterPreset,
-                    onFetchFilterSuggestions = viewModel::fetchFilterSuggestions,
-                )
+                if (source is JsSource) {
+                    state.pluginBrowse?.let { plugin ->
+                        PluginFilterDialog(
+                            state = plugin, suggestions = pluginSuggestions,
+                            canSubmit = state.pluginInputsReady && state.pluginDraftInvalidKeys.isEmpty(),
+                            error = state.pluginFormError,
+                            onDismiss = viewModel::dismissFilterDialog,
+                            onReset = {
+                                viewModel.resetFilters()
+                                !viewModel.state.value.pluginFormError
+                            },
+                            onApply = viewModel::applyFilters, onChange = viewModel::updatePluginDraft,
+                            onDraftValidity = viewModel::setPluginDraftValidity,
+                            onSuggestionQuery = viewModel::queryPluginSuggestions,
+                            onOpenPresets = viewModel::openPresetSheet, onSavePreset = viewModel::saveFilterPreset,
+                        )
+                    }
+                } else {
+                    SourceFilterDialog(
+                        onDismissRequest = viewModel::dismissFilterDialog,
+                        filters = state.pendingFilters, // Use pendingFilters for editing
+                        onReset = viewModel::resetFilters,
+                        onFilter = viewModel::applyFilters,
+                        onUpdate = viewModel::setFilters,
+                        onOpenPresets = viewModel::openPresetSheet,
+                        currentSearchQuery = state.pendingQuery,
+                        onSavePreset = viewModel::saveFilterPreset,
+                        onFetchFilterSuggestions = viewModel::fetchFilterSuggestions,
+                    )
+                }
             }
             is BrowseSourceViewModel.Dialog.FilterPresets -> {
                 val presets by viewModel.filterPresets.collectAsState()
@@ -632,6 +739,7 @@ data class BrowseSourceScreen(
                     presets = presets,
                     currentSearchQuery = state.pendingQuery,
                     autoApplyEnabled = autoApplyEnabled,
+                    canSave = source !is JsSource || state.pluginBrowse?.inputs?.values?.isNotEmpty() == true,
                     onSavePreset = viewModel::saveFilterPreset,
                     onLoadPreset = { presetId ->
                         viewModel.loadFilterPreset(presetId)
@@ -647,7 +755,7 @@ data class BrowseSourceScreen(
                     duplicates = dialog.duplicates,
                     onDismissRequest = onDismissRequest,
                     onConfirm = { viewModel.addFavorite(dialog.manga) },
-                    onOpenManga = { navigator.push(MangaScreen(it.id)) },
+                    onOpenManga = { navigator.push(MangaScreen(it.id, pluginSessionId = viewModel.sessionId)) },
                     onMigrate = { viewModel.setDialog(BrowseSourceViewModel.Dialog.Migrate(dialog.manga, it)) },
                 )
             }
@@ -657,7 +765,9 @@ data class BrowseSourceScreen(
                     current = dialog.current,
                     target = dialog.target,
                     // Initiated from the context of [dialog.target] so we show [dialog.current].
-                    onClickTitle = { navigator.push(MangaScreen(dialog.current.id)) },
+                    onClickTitle = {
+                        navigator.push(MangaScreen(dialog.current.id, pluginSessionId = viewModel.sessionId))
+                    },
                     onDismissRequest = onDismissRequest,
                 )
             }

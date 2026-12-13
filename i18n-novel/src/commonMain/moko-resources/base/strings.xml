@@ -809,6 +809,11 @@
 
     <!-- Sensitive content privacy -->
     <string name="sensitive_content">Sensitive content</string>
+    <string name="plugin_type_image">Image</string>
+    <string name="plugin_type_video">Video</string>
+    <string name="plugin_type_mixed">Mixed media</string>
+    <string name="plugin_uninstall_failed">Could not uninstall the plugin. Try again.</string>
+    <string name="plugin_filters_changed">This source changed its filters. Review them or clear the filters to continue.</string>
     <string name="sensitive_content_mixed">Mixed sources</string>
     <string name="sensitive_content_nsfw">NSFW sources</string>
     <string name="sensitive_block_reading_progress">Block saving reading progress</string>

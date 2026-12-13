@@ -773,6 +773,11 @@
 
     <!-- Sensitive content privacy -->
     <string name="sensitive_content">Nội dung nhạy cảm</string>
+    <string name="plugin_type_image">Ảnh</string>
+    <string name="plugin_type_video">Video</string>
+    <string name="plugin_type_mixed">Hỗn hợp</string>
+    <string name="plugin_uninstall_failed">Không gỡ được plugin. Hãy thử lại.</string>
+    <string name="plugin_filters_changed">Bộ lọc của nguồn đã thay đổi. Hãy chọn lại hoặc bỏ bộ lọc để tiếp tục.</string>
     <string name="sensitive_content_mixed">Nguồn hỗn hợp</string>
     <string name="sensitive_content_nsfw">Nguồn NSFW</string>
     <string name="sensitive_block_reading_progress">Chặn lưu tiến độ đọc</string>

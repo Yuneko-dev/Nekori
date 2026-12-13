@@ -5,12 +5,14 @@ import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.Database
+import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelSection
 import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
+import tachiyomi.source.model.SourceMetadata
 
 class NovelStructureRepositoryImpl(
     private val database: Database,
@@ -220,7 +222,9 @@ class NovelStructureRepositoryImpl(
                         chapterId = existing.id,
                         version = null,
                         isSyncing = 0,
-                        memo = null,
+                        memo = SourceMetadata.chapter(chapter.memo)?.let {
+                            MemoColumnAdapter.encode(SourceMetadata.mergeChapter(existing.memo, it))
+                        },
                     )
                     existing.id
                 }

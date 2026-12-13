@@ -3,6 +3,7 @@
 package eu.kanade.tachiyomi.jsplugin.source
 
 import eu.kanade.tachiyomi.source.model.ChapterContent
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /** The runtime validates V3 capabilities; this boundary maps its canonical policy to native reader state. */
@@ -22,5 +23,7 @@ internal fun parseV3ChapterContent(result: JsonObject): ChapterContent {
         noCache = state == "checkpoint" || noCache,
         noPrefetch = state == "checkpoint" || noPrefetch,
         checkpointMessage = message,
+        origin = result["origin"]?.takeUnless { it == JsonNull }?.canonicalString(),
+        injectDocumentStartJavaScript = result["injectDocumentStartJavaScript"]?.canonicalString(),
     )
 }

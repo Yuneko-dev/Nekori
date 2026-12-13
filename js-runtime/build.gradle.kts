@@ -6,6 +6,8 @@ plugins {
 }
 
 android {
+    // OkHttp Android loads the public suffix list from assets when checking parent-domain cookies.
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "eu.kanade.tachiyomi.jsruntime"
 }
 
@@ -74,5 +76,8 @@ dependencies {
     compileOnlyApi("com.facebook.react:react-android:$reactNativeVersion")
 
     testImplementation(libs.junit.jupiter)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
     testRuntimeOnly(libs.junit.platform.launcher)
 }

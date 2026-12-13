@@ -290,7 +290,7 @@ class LNReaderStreamingRestoreTest {
                 }
             }
         }
-        every { plugins.availablePlugins } returns MutableStateFlow(emptyList())
+        every { plugins.availableCatalog } returns MutableStateFlow(JsPluginManager.AvailableCatalog())
         every { plugins.installedPlugins } returns MutableStateFlow(emptyList())
         coEvery { plugins.normalizeBackupPlugins(any()) } returns listOf(plugin)
         coEvery { plugins.installPluginFromBackup(any(), any(), any(), any(), any()) } returns

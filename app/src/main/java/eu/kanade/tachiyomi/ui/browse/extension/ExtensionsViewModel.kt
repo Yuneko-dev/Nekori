@@ -29,5 +29,17 @@ object ExtensionUiModel {
     data class Item(
         val extension: Extension,
         val installStep: InstallStep,
-    )
+        val facts: String,
+    ) {
+        // LazyColumn can request a key repeatedly during measurement and scrolling.
+        val key = when (extension) {
+            is Extension.Untrusted ->
+                "extension-untrusted-${extension.pkgName}-${extension.versionCode}-${extension.signatureHash}"
+            is Extension.Installed ->
+                "extension-installed-${extension.pkgName}-${extension.versionCode}-${extension.hasUpdate}-${extension.isObsolete}"
+            is Extension.Available ->
+                "extension-available-${extension.pkgName}-${extension.versionCode}-${extension.store.indexUrl}"
+            is Extension.JsPlugin -> "extension-js-${extension.pkgName}-${extension.repoUrl}"
+        }
+    }
 }

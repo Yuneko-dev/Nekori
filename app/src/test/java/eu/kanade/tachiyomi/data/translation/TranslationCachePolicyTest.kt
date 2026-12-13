@@ -1,11 +1,24 @@
 package eu.kanade.tachiyomi.data.translation
 
+import eu.kanade.tachiyomi.source.model.ChapterContent
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.translation.model.TranslatedChapter
 
 class TranslationCachePolicyTest {
+
+    @Test
+    fun `source no-cache and checkpoint policy forbid persistent translation`() {
+        assertFalse(TranslationCachePolicy.canPersist(ChapterContent(html = "<p>private</p>", noCache = true)))
+        assertFalse(TranslationCachePolicy.canPersist(ChapterContent(state = "checkpoint", html = "")))
+    }
+
+    @Test
+    fun `no-prefetch alone does not prohibit an explicit persistent translation`() {
+        assertTrue(TranslationCachePolicy.canPersist(ChapterContent(html = "<p>text</p>", noPrefetch = true)))
+        assertTrue(TranslationCachePolicy.canPersist(ChapterContent(html = "<p>text</p>")))
+    }
 
     private fun cached(content: String = "<p>hola</p>") = TranslatedChapter(
         chapterId = 1L,

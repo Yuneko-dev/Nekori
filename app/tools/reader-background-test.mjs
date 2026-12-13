@@ -1,36 +1,16 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
-const runtimeDir = path.resolve('app/tools/reader-runtime');
+const runtimeDir = fileURLToPath(new URL('./reader-runtime/', import.meta.url));
 const { build } = await import(pathToFileURL(path.join(runtimeDir, 'node_modules/esbuild/lib/main.js')).href);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE
   ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
   : pathToFileURL(path.join(runtimeDir, 'node_modules/playwright/index.mjs')).href);
-const inlineCss = {
-  name: 'reader-background-test-inline-css',
-  setup(builder) {
-    builder.onResolve({ filter: /\.css\?inline$/ }, args => ({
-      path: path.resolve(args.resolveDir, args.path.replace(/\?inline$/, '')),
-      namespace: 'reader-background-test-css',
-    }));
-    builder.onLoad({ filter: /.*/, namespace: 'reader-background-test-css' }, async args => ({
-      contents: await readFile(args.path, 'utf8'),
-      loader: 'text',
-    }));
-  },
-};
-
-const css = await build({
-  absWorkingDir: runtimeDir,
-  entryPoints: ['src/styles/reader.css'],
-  bundle: true,
-  platform: 'browser',
-  target: 'chrome138',
-  write: false,
-});
+const css = await readFile(createRequire(path.join(runtimeDir, 'package.json')).resolve('@nekori/reader/styles.css'), 'utf8');
 const runtime = await build({
   absWorkingDir: runtimeDir,
   entryPoints: ['browser-test/background-entry.ts'],
@@ -40,7 +20,6 @@ const runtime = await build({
   target: 'chrome138',
   write: false,
   minify: true,
-  plugins: [inlineCss],
 });
 
 const chapter = { id: 'chapter-1', name: 'Chapter one', path: '/one', progress: 0 };
@@ -69,7 +48,7 @@ const server = createServer((req, res) => {
     res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${name.split('.')[0]}"/></svg>`);
   } else if (name === 'reader.css') {
     res.setHeader('Content-Type', 'text/css');
-    res.end(css.outputFiles[0].text);
+    res.end(css);
   } else if (name === 'reader.js') {
     res.setHeader('Content-Type', 'text/javascript');
     res.end(runtime.outputFiles[0].text);

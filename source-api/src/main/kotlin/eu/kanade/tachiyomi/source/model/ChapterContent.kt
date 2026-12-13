@@ -12,11 +12,31 @@ data class ChapterContent(
     val noCache: Boolean = false,
     val noPrefetch: Boolean = false,
     val checkpointMessage: String? = null,
+    val origin: String? = null,
+    val injectDocumentStartJavaScript: String? = null,
 ) {
     val isCheckpoint: Boolean get() = state == "checkpoint"
 
+    /** A ready producer is usable only by an explicitly opted-in, fresh WebView document. */
+    val isDocumentProducer: Boolean
+        get() = state == "ready" && html.isBlank() && !injectDocumentStartJavaScript.isNullOrBlank()
+
+    /** Detached policy that can outlive discarded no-cache HTML without retaining that payload. */
+    val policy: ChapterContentPolicy
+        get() = ChapterContentPolicy(
+            state = state,
+            type = type,
+            noCache = noCache,
+            noPrefetch = noPrefetch,
+            checkpointMessage = checkpointMessage,
+            origin = origin,
+            injectDocumentStartJavaScript = injectDocumentStartJavaScript,
+        )
+
     fun requireDownloadable() {
         check(!isCheckpoint) { checkpointMessage ?: "Chapter requires interaction" }
+        check(!noCache) { "Chapter disallows offline storage" }
+        check(!isDocumentProducer) { "Chapter requires a live document and has no offline text" }
     }
 
     companion object {
@@ -39,4 +59,30 @@ data class ChapterContent(
             )
         }
     }
+}
+
+/** HTML-free chapter policy. An origin or script here is data, not a durable permission grant. */
+@Serializable
+data class ChapterContentPolicy(
+    val state: String = "ready",
+    val type: String = "novel",
+    val noCache: Boolean = false,
+    val noPrefetch: Boolean = false,
+    val checkpointMessage: String? = null,
+    val origin: String? = null,
+    val injectDocumentStartJavaScript: String? = null,
+) {
+    val isCheckpoint: Boolean get() = state == "checkpoint"
+
+    /** Restore a text payload without reinterpreting it as legacy policy markers. */
+    fun withHtml(html: String): ChapterContent = ChapterContent(
+        state = state,
+        type = type,
+        html = html,
+        noCache = noCache,
+        noPrefetch = noPrefetch,
+        checkpointMessage = checkpointMessage,
+        origin = origin,
+        injectDocumentStartJavaScript = injectDocumentStartJavaScript,
+    )
 }

@@ -70,7 +70,14 @@ registerHandler('secureRandom.sample', args => {
 
 // One shared allowlist and dispatcher serves native RPC and future desktop clients.
 for (const method of pluginRuntime.methods) {
-  registerHandler(method, args => pluginRuntime.call(method, args));
+  registerHandler(method, (args, context) =>
+    pluginRuntime.call(method, args, {
+      signal: context.signal,
+      ...(context.sessionId === undefined
+        ? {}
+        : { sessionId: context.sessionId }),
+    }),
+  );
 }
 
 AppRegistry.registerHeadlessTask('NekoriJsRuntime', () => async () => {

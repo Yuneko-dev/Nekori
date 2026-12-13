@@ -44,6 +44,7 @@ fun FilterPresetsDialog(
     presets: List<FilterPreset>,
     currentSearchQuery: String?,
     autoApplyEnabled: Boolean,
+    canSave: Boolean,
     onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
     onLoadPreset: (Long) -> Unit,
     onDeletePreset: (Long) -> Unit,
@@ -86,14 +87,16 @@ fun FilterPresetsDialog(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             }
 
-            item {
-                Button(
-                    onClick = { showSaveDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                ) {
-                    Text(stringResource(TDMR.strings.browse_filter_preset_save_current))
+            if (canSave) {
+                item {
+                    Button(
+                        onClick = { showSaveDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Text(stringResource(TDMR.strings.browse_filter_preset_save_current))
+                    }
                 }
             }
 
@@ -122,7 +125,7 @@ fun FilterPresetsDialog(
         }
     }
 
-    if (showSaveDialog) {
+    if (showSaveDialog && canSave) {
         SavePresetDialog(
             hasSearchText = !currentSearchQuery.isNullOrBlank(),
             onDismiss = { showSaveDialog = false },

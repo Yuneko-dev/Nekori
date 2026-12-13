@@ -94,6 +94,36 @@ class CookieManagerModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     @DoNotStrip
+    fun prepareCookieSet(url: String, cookie: ReadableMap, useWebKit: Boolean?, promise: Promise) {
+        try {
+            cookieHttpUrl(url)
+            val prepared = prepareCookieSet(url, makeCookieSetData(url, cookie, preserveHostOnly = true))
+            promise.resolve(createPreparedCookieMap(prepared))
+        } catch (_: Exception) {
+            promise.reject("cookie_prepare_error", "Invalid cookie preparation")
+        }
+    }
+
+    @ReactMethod
+    @DoNotStrip
+    fun prepareCookieSetFromResponse(url: String, header: String, promise: Promise) {
+        try {
+            promise.resolve(createPreparedCookieMap(prepareCookieSetFromResponse(url, header)))
+        } catch (_: Exception) {
+            promise.reject("cookie_prepare_error", "Invalid cookie preparation")
+        }
+    }
+
+    private fun createPreparedCookieMap(prepared: PreparedCookieWrite): WritableMap = Arguments.createMap().apply {
+        putString("url", prepared.url)
+        putString("header", prepared.header)
+        putString("domain", prepared.domain)
+        putBoolean("hostOnly", prepared.hostOnly)
+        putString("path", prepared.path)
+    }
+
+    @ReactMethod
+    @DoNotStrip
     fun getCookies(url: String, useWebKit: Boolean?, promise: Promise) {
         if (url.isEmpty()) {
             promise.reject("invalid_url", INVALID_URL_MISSING_HTTP)
@@ -330,10 +360,11 @@ class CookieManagerModule(reactContext: ReactApplicationContext) :
         val cookieMap = Arguments.createMap()
         cookieMap.putString("name", cookie.name)
         cookieMap.putString("value", cookie.value)
-        cookieMap.putString("domain", cookie.domain)
-        cookieMap.putString("path", cookie.path)
-        cookieMap.putBoolean("secure", cookie.secure)
-        cookieMap.putBoolean("httpOnly", cookie.httpOnly)
+        cookie.domain?.let { cookieMap.putString("domain", it) }
+        cookie.path?.let { cookieMap.putString("path", it) }
+        cookie.secure?.let { cookieMap.putBoolean("secure", it) }
+        cookie.httpOnly?.let { cookieMap.putBoolean("httpOnly", it) }
+        cookie.hostOnly?.let { cookieMap.putBoolean("hostOnly", it) }
         cookie.sameSite?.let { cookieMap.putString("sameSite", it) }
         cookie.expiresAt?.let { expiresAt ->
             formatDate(Date(expiresAt))?.let { expires ->
@@ -583,7 +614,11 @@ class CookieManagerModule(reactContext: ReactApplicationContext) :
     }
 
     @Throws(Exception::class)
-    private fun makeCookieSetData(url: String, cookie: ReadableMap): CookieSetData {
+    private fun makeCookieSetData(
+        url: String,
+        cookie: ReadableMap,
+        preserveHostOnly: Boolean = false,
+    ): CookieSetData {
         val parsedUrl = try {
             URL(url)
         } catch (e: Exception) {
@@ -597,7 +632,13 @@ class CookieManagerModule(reactContext: ReactApplicationContext) :
 
         val validatedCookie = HttpCookie(cookie.getString("name"), cookie.getString("value"))
         var domain: String?
-        if (cookie.hasKey("domain") && !isEmpty(cookie.getString("domain"))) {
+        if (preserveHostOnly) {
+            domain = if (cookie.hasKey("domain")) {
+                requireNotNull(cookie.getString("domain")) { "Invalid cookie preparation" }
+            } else {
+                null
+            }
+        } else if (cookie.hasKey("domain") && !isEmpty(cookie.getString("domain"))) {
             domain = cookie.getString("domain")
             if (domain != null && domain.startsWith(".")) {
                 domain = domain.substring(1)
@@ -631,7 +672,9 @@ class CookieManagerModule(reactContext: ReactApplicationContext) :
                 cookie.hasKey("expires") &&
                 !isEmpty(cookie.getString("expires"))
             ) {
-                parseCookieExpires(cookie.getString("expires"))
+                parseCookieExpires(cookie.getString("expires")).also {
+                    require(!preserveHostOnly || it != null) { "Invalid cookie preparation" }
+                }
             } else {
                 null
             }

@@ -315,7 +315,7 @@ class JsSourceChapterPageSyncTest {
     fun `force refresh refetches an older cached empty success`() = runBlocking {
         respond = { EMPTY_PAGE }
         assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
-        ageCachedPageTimestamp(RAW_WORK, "2")
+        ageCachedPageTimestamp()
         assertTrue(source.getPage(RAW_WORK, "2", false).isEmpty())
         assertEquals(1, pageCalls().size)
         respond = { chapterPage() }
@@ -465,15 +465,14 @@ class JsSourceChapterPageSyncTest {
         assertEquals(JsonPrimitive(page), call.payload["page"])
     }
 
-    private fun ageCachedPageTimestamp(work: String, page: String) {
-        // Only stage the Kotlin cache timestamp. Parsing/insertion and every read still use real getPage.
-        val field = JsSource::class.java.getDeclaredField("pageCache").apply { isAccessible = true }
+    private fun ageCachedPageTimestamp() {
+        // This fixture fetched exactly one page. Keep its real session key and change only its timestamp.
+        val getter = JsSource::class.java.getDeclaredMethod("getPageCache").apply { isAccessible = true }
 
         @Suppress("UNCHECKED_CAST")
-        val cache = field.get(source) as ConcurrentHashMap<String, Pair<List<SChapter>, Long>>
-        val key = "$work\u0000$page"
-        val cached = cache.getValue(key)
-        cache[key] = cached.first to (System.currentTimeMillis() - 1_000L)
+        val cache = getter.invoke(source) as ConcurrentHashMap<*, Pair<List<SChapter>, Long>>
+        val entry = cache.entries.single()
+        entry.setValue(entry.value.first to (System.currentTimeMillis() - 1_000L))
     }
 
     private fun canonicalMetadata() = buildJsonObject {

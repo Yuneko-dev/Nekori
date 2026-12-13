@@ -20,11 +20,16 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
+import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
+import kotlinx.collections.immutable.PersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -45,20 +50,149 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import logcat.LogPriority
+import mihon.source.model.CanonicalPluginInputs
+import mihon.source.model.CanonicalPluginMapper
+import mihon.source.model.PluginHomepage
+import mihon.source.model.PluginInputOption
+import mihon.source.model.PluginInputSchemaKind
+import mihon.source.model.PluginInputValue
+import mihon.source.model.PluginInputValues
+import mihon.source.model.SubmittedPluginListing
+import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructure
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A CatalogueSource implementation backed by a JavaScript plugin.
  * Executes LNReader-compatible plugins through the headless Hermes runtime.
  */
-class JsSource(
+class JsSource private constructor(
     private val installedPlugin: InstalledJsPlugin,
+    private val sessionId: String?,
+    private val shared: SharedState,
 ) : CatalogueSource, ConfigurableSource, PagedNovelSource {
+
+    constructor(installedPlugin: InstalledJsPlugin) : this(
+        installedPlugin,
+        null,
+        SharedState(installedPlugin.artifactId, installedPlugin.executionVerified),
+    )
+
+    private data class Partition(val sessionId: String?, val stamp: Long)
+    private data class CacheKey(val partition: Partition, val path: String, val extra: String? = null)
+    private class SharedState(@Volatile var artifactId: String?, @Volatile var executionVerified: Boolean) {
+        val epoch = NEXT_EPOCH.incrementAndGet()
+        val stamp = AtomicLong()
+
+        @Volatile var active = true
+
+        @Volatile var admitting = true
+
+        @Volatile var loaded = false
+        val loadMutex = kotlinx.coroutines.sync.Mutex()
+        val calls = ConcurrentHashMap.newKeySet<Job>()
+        val sessions = ConcurrentHashMap.newKeySet<String>()
+        val metadata = ConcurrentHashMap<Partition, JsRuntimeMetadata>()
+        val chapters = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
+        val structures = ConcurrentHashMap<CacheKey, NovelStructure>()
+        val details = ConcurrentHashMap<CacheKey, Pair<String, Long>>()
+        val pages = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
+        val content = ConcurrentHashMap<CacheKey, Pair<ChapterContent, Long>>()
+        val filters = ConcurrentHashMap<Partition, String>()
+        val detailsMutex = kotlinx.coroutines.sync.Mutex()
+        val pageMutex = kotlinx.coroutines.sync.Mutex()
+        val contentMutex = kotlinx.coroutines.sync.Mutex()
+    }
+
+    val sourceEpoch: Long get() = shared.epoch
+    val isActive: Boolean get() = shared.active && shared.admitting
+
+    /** A value-bound view, never a new runtime entry or mutable current-session variable. */
+    fun forSession(sessionId: String?): JsSource =
+        if (this.sessionId == sessionId) this else JsSource(installedPlugin, sessionId, shared)
+
+    private fun partition(sessionId: String? = this.sessionId) = Partition(sessionId, shared.stamp.get())
+
+    internal fun contextStamp(sessionId: String?): Long = partition(sessionId).also(::checkCurrent).stamp
+
+    private fun cacheKey(path: String, extra: String? = null): CacheKey {
+        val context = partition()
+        checkCurrent(context)
+        return CacheKey(context, path, extra)
+    }
+    private fun checkCurrent(context: Partition) {
+        check(shared.active) { "Plugin source was replaced" }
+        check(shared.admitting) { "Plugin activation is in progress" }
+        check(context.sessionId == null || context.sessionId in shared.sessions) { "Plugin workflow closed" }
+        check(context.stamp == shared.stamp.get()) { "Plugin settings changed during request" }
+    }
+
+    internal fun retire() {
+        shared.active = false
+        shared.admitting = false
+        shared.calls.toList().forEach { it.cancel() }
+    }
+
+    /** Serialize old lazy-load admission with the installer's single production-key cutover. */
+    internal suspend fun <T> pauseForActivation(action: suspend () -> T): T = hermesLoadMutex.withLock {
+        check(shared.active) { "Plugin source was replaced" }
+        shared.admitting = false
+        shared.calls.toList().forEach { it.cancel() }
+        try {
+            action()
+        } catch (error: Exception) {
+            // The runtime may have retired the old generation before rejecting the replacement.
+            // A rolled-back source must reattach its verified bytes before admitting new calls.
+            if (shared.active) {
+                isLoadedInHermes = false
+                invalidateSettings()
+            }
+            throw error
+        } finally {
+            if (shared.active) shared.admitting = true
+        }
+    }
+
+    internal suspend fun beginSession(): String {
+        val result = forSession(null).callPlugin("host.sessionBegin", identityPayload(), acknowledgedWrite = true)
+        return json.parseToJsonElement(result).jsonObject["sessionId"].canonicalString().also {
+            require(it.isNotBlank()) { "Invalid plugin workflow token" }
+            shared.sessions += it
+        }
+    }
+
+    internal suspend fun endSession(token: String) {
+        // Session retirement must not reload an obsolete source to reclaim its production key.
+        if (!shared.active) return
+        shared.sessions -= token
+        hermesRuntime.call(
+            "host.sessionEnd",
+            buildJsonObject {
+                put("id", pluginId)
+                put("key", runtimeKey)
+                put("sessionId", token)
+            }.toString(),
+        )
+        shared.metadata.keys.removeAll { it.sessionId == token }
+        shared.filters.keys.removeAll { it.sessionId == token }
+        shared.chapters.keys.removeAll { it.partition.sessionId == token }
+        shared.structures.keys.removeAll { it.partition.sessionId == token }
+        shared.details.keys.removeAll { it.partition.sessionId == token }
+        shared.pages.keys.removeAll { it.partition.sessionId == token }
+        shared.content.keys.removeAll { it.partition.sessionId == token }
+    }
+
+    private fun identityPayload() = buildJsonObject {
+        put("id", pluginId)
+        put("key", runtimeKey)
+    }
 
     private val plugin: JsPlugin = installedPlugin.plugin
     private val jsCode: String = installedPlugin.code
@@ -67,7 +201,7 @@ class JsSource(
     private val domainForwarding = Injekt.get<NetworkHelper>().domainForwarding
 
     private val json = Json
-    private val hermesLoadMutex = kotlinx.coroutines.sync.Mutex()
+    private val hermesLoadMutex get() = shared.loadMutex
 
     /**
      * Identifies this plugin's context inside the runtime, which holds one per key.
@@ -79,9 +213,16 @@ class JsSource(
      */
     internal val runtimeKey: String = plugin.id
 
-    @Volatile private var isLoadedInHermes = false
+    private var isLoadedInHermes: Boolean
+        get() = shared.loaded
+        set(value) {
+            shared.loaded = value
+        }
 
-    @Volatile private var imageRequestInit = JsImageRequestInit()
+    private val imageRequestInit: JsImageRequestInit
+        get() = shared.metadata[partition()]?.imageRequestInit?.let {
+            JsImageRequestInit(it.method, it.headers, it.body)
+        } ?: JsImageRequestInit()
 
     val allowsInfiniteScroll: Boolean
         get() = plugin.allowsInfiniteScroll()
@@ -90,28 +231,37 @@ class JsSource(
         get() = plugin.allowsPagedReading()
 
     // Details and chapter list share one canonical response.
-    private val chaptersCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<SChapter>, Long>>()
-    private val novelStructures = java.util.concurrent.ConcurrentHashMap<String, NovelStructure>()
+    private val chaptersCache get() = shared.chapters
+    private val novelStructures get() = shared.structures
 
     // Short so a manual details/chapter-list refresh actually refetches.
     private val cacheTimeout = 60_000L
 
     // getMangaDetails and getChapterList both map to one plugin.details; plugin.chapter serves
     // reader, translation and download paths. Mutex makes concurrent callers share one fetch.
-    private val detailsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
-    private val detailsMutex = kotlinx.coroutines.sync.Mutex()
-    private val pageCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<SChapter>, Long>>()
-    private val chapterPageMutex = kotlinx.coroutines.sync.Mutex()
-    private val chapterTextCache =
-        java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, Pair<ChapterContent, Long>>()
-    private val chapterTextMutex = kotlinx.coroutines.sync.Mutex()
+    private val detailsCache get() = shared.details
+    private val detailsMutex get() = shared.detailsMutex
+    private val pageCache get() = shared.pages
+    private val chapterPageMutex get() = shared.pageMutex
+    private val chapterTextCache get() = shared.content
+    private val chapterTextMutex get() = shared.contentMutex
 
     private data class BrowseCall(val method: String, val payload: JsonObject)
 
     // Most recently fetched canonical schema, for the synchronous native filter accessor.
-    @Volatile private var filtersJsonCache: String? = null
+    private var filtersJsonCache: String?
+        get() = shared.filters[partition()]
+        set(value) {
+            if (value == null) {
+                shared.filters.clear()
+            } else {
+                shared.filters[partition()] = value
+                trimSnapshots()
+            }
+        }
 
     companion object {
+        private val NEXT_EPOCH = AtomicLong()
         private const val PLUGIN_CALL_TIMEOUT_MS = 90_000L
         private const val FILTER_SUGGESTION_TIMEOUT_MS = 5_000L
 
@@ -129,7 +279,7 @@ class JsSource(
                     ?: throw IllegalArgumentException("Browse title is missing")
                 val path = obj["path"]?.asStringOrNull()?.takeIf(String::isNotBlank)
                     ?: throw IllegalArgumentException("Browse path is missing")
-                ParsedBrowseNovel(title, path, obj["cover"]?.asStringOrNull())
+                ParsedBrowseNovel(title, path, obj["cover"]?.asStringOrNull(), canonicalWorkMetadata(obj))
             }
             return ParsedBrowseResponse(rows, next)
         }
@@ -138,12 +288,12 @@ class JsSource(
             (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
         /** Only this operation's own deadline becomes a retryable failure, never its caller's cancellation. */
-        internal suspend fun callBrowseWithTimeout(
+        internal suspend fun callPluginWithTimeout(
             timeoutMillis: Long = PLUGIN_CALL_TIMEOUT_MS,
             action: suspend () -> String,
         ): String = withTimeoutOrNull(timeoutMillis) { action() } ?: run {
             currentCoroutineContext().ensureActive()
-            throw TimeoutException("Plugin listing call timed out")
+            throw TimeoutException("Plugin call timed out")
         }
 
         private val HTML_TAG_REGEX = Regex(
@@ -178,6 +328,7 @@ class JsSource(
         val name: String,
         val path: String,
         val cover: String?,
+        val metadata: SourceMetadata.Work? = null,
     )
 
     private val pluginId: String = plugin.id
@@ -192,9 +343,9 @@ class JsSource(
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        if (fetchChapters && chapters.isEmpty() && novelStructures[manga.url]?.layout == NovelLayout.PAGED) {
-            chaptersCache.remove(manga.url)
-            detailsCache.remove(manga.url)
+        if (fetchChapters && chapters.isEmpty() && novelStructures[cacheKey(manga.url)]?.layout == NovelLayout.PAGED) {
+            chaptersCache.remove(cacheKey(manga.url))
+            detailsCache.remove(cacheKey(manga.url))
         }
         return super<CatalogueSource>.getMangaUpdate(
             manga = manga,
@@ -207,21 +358,25 @@ class JsSource(
     // Novel source marker
     override val isNovelSource: Boolean = true
 
-    override fun getNovelStructure(mangaUrl: String): NovelStructure? = novelStructures[mangaUrl]
+    override fun getNovelStructure(mangaUrl: String): NovelStructure? = novelStructures[cacheKey(mangaUrl)]
 
     override suspend fun getPage(
         mangaUrl: String,
         page: String,
         forceRefresh: Boolean,
     ): List<SChapter> = withContext(Dispatchers.IO) {
+        ensureLoadedInHermes()
         val path = mangaUrl
-        val cacheKey = "$path\u0000$page"
+        val cacheKey = cacheKey(path, page)
         val requestedAt = System.currentTimeMillis()
         chapterPageMutex.withLock {
             val now = System.currentTimeMillis()
             pageCache[cacheKey]?.takeIf { cached ->
                 if (forceRefresh) cached.second >= requestedAt else now - cached.second < cacheTimeout
-            }?.let { return@withLock it.first }
+            }?.let {
+                checkCurrent(cacheKey.partition)
+                return@withLock it.first
+            }
 
             ensureLoadedInHermes()
             val payload = buildJsonObject {
@@ -234,10 +389,9 @@ class JsSource(
                         ?: throw IllegalArgumentException("Chapter page must be a positive safe integer"),
                 )
             }.toString()
-            val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.getChapterPage", payload)
-            }
+            val result = callPlugin("plugin.getChapterPage", json.parseToJsonElement(payload).jsonObject)
             val chapters = prepareSourceChapters(readChapterPage(result, page))
+            checkCurrent(cacheKey.partition)
             pageCache[cacheKey] = chapters to System.currentTimeMillis()
             trimPageCache()
             chapters
@@ -247,9 +401,7 @@ class JsSource(
     // Visible name of the source with language and JS marker
     override fun toString(): String = "$name (${lang.uppercase()}) (JS)"
 
-    @Volatile
-    var baseUrl: String = plugin.baseUrl
-        private set
+    val baseUrl: String get() = shared.metadata[partition()]?.baseUrl ?: plugin.baseUrl
 
     val iconUrl: String = plugin.assets.iconUrl
     val version: String = plugin.version
@@ -258,6 +410,7 @@ class JsSource(
 
     suspend fun getCurrentBaseUrl(): String {
         ensureLoadedInHermes()
+        if (shared.metadata[partition()] == null) refreshRuntimeMetadata()
         return baseUrl
     }
 
@@ -269,52 +422,261 @@ class JsSource(
                 put("id", pluginId)
                 put("key", runtimeKey)
             }.toString()
-            runCatching { hermesRuntime.call("plugin.unload", payload) }
+            hermesRuntime.call("plugin.unload", payload)
             isLoadedInHermes = false
         }
     }
 
+    data class DocumentContext(
+        val source: JsSource,
+        val sourceEpoch: Long,
+        val settingsStamp: Long,
+        val sessionId: String?,
+        val metadata: JsRuntimeMetadata,
+        val imageRequestInit: JsImageRequestInit,
+        val customJS: String,
+        val customCSS: String,
+        val requestPolicy: JsonObject,
+    )
+
+    suspend fun captureDocumentContext(): DocumentContext {
+        ensureLoadedInHermes()
+        val context = partition()
+        val metadata = decodeCanonicalRuntimeMetadata(callPlugin("plugin.metadata", identityPayload()))
+        val capabilities = json.parseToJsonElement(callPlugin("host.capabilities", identityPayload())).jsonObject
+        val policy = capabilities["requestPolicy"] as? JsonObject
+            ?: throw IllegalStateException("Plugin request policy is unavailable")
+        checkCurrent(context)
+        applyRuntimeMetadata(metadata, context)
+        return DocumentContext(
+            this, sourceEpoch, context.stamp, sessionId, metadata, imageRequestInit,
+            customJS, customCSS, policy,
+        )
+    }
+
+    /** Canonical metadata defaults belong to this source context, never the previous UI session. */
+    suspend fun refreshContextMetadata() = refreshRuntimeMetadata()
+
+    fun isCurrent(context: DocumentContext): Boolean = shared.active &&
+        context.sourceEpoch == sourceEpoch && context.settingsStamp == shared.stamp.get() &&
+        context.sessionId == sessionId
+
+    suspend fun exportPluginSettings(includePrivatePreferences: Boolean): String =
+        forSession(null).callPlugin(
+            "host.settingsExport",
+            buildJsonObject {
+                put("id", pluginId)
+                put("key", runtimeKey)
+                put("includePrivatePreferences", includePrivatePreferences)
+            },
+        )
+
+    suspend fun restorePluginSettings(snapshot: String) {
+        val store = pendingSettingsStore()
+        val pending = store?.let(JsPluginSettingsBackup::pending)
+        check(pending == null || pending == snapshot) { "Another plugin settings packet is pending" }
+        val source = forSession(null)
+        val payload = buildJsonObject {
+            put("id", pluginId)
+            put("key", runtimeKey)
+            put("snapshot", CanonicalPluginMapper.parseJson(snapshot))
+        }
+        currentCoroutineContext().ensureActive()
+        applicationScope.async(Dispatchers.IO) {
+            check(source.callPlugin("host.settingsRestore", payload, acknowledgedWrite = true) == "null") {
+                "Invalid settings restore acknowledgement"
+            }
+            invalidateSettings()
+            clearAcknowledgedPendingSettings(snapshot)
+        }.await()
+    }
+
+    private fun clearAcknowledgedPendingSettings(snapshot: String) {
+        runCatching { pendingSettingsStore()?.let { JsPluginSettingsBackup.clearAcknowledged(it, snapshot) } }
+            .onFailure { logcat(LogPriority.WARN) { "Acknowledged plugin settings packet cleanup needs retry" } }
+    }
+
+    private fun pendingSettingsStore(): AndroidPreferenceStore? {
+        // Pure source transport fixtures have no Application; real preference I/O failures must
+        // not be confused with an empty pending slot and bypass conflict protection.
+        val app = runCatching { Injekt.get<android.app.Application>() }.getOrNull() ?: return null
+        return AndroidPreferenceStore(app, sourcePreferences())
+    }
+
+    internal suspend fun applyPendingPluginSettings() {
+        if (pendingSettingsStore()?.let(JsPluginSettingsBackup::pending) != null) ensureLoadedInHermes()
+    }
+
+    private fun invalidateSettings() {
+        shared.stamp.incrementAndGet()
+        shared.metadata.clear()
+        shared.filters.clear()
+        shared.details.clear()
+        shared.chapters.clear()
+        shared.structures.clear()
+        shared.pages.clear()
+        shared.content.clear()
+    }
+
+    internal suspend fun readHomepage(sessionId: String? = this.sessionId): PluginHomepage = forSession(
+        sessionId,
+    ).let { source ->
+        CanonicalPluginMapper.decodeHomepage(source.callPlugin("plugin.homepage", source.identityPayload()))
+    }
+
+    internal suspend fun readInputs(
+        kind: PluginInputSchemaKind,
+        sessionId: String? = this.sessionId,
+    ): CanonicalPluginInputs = forSession(sessionId).let { source ->
+        val method = if (kind == PluginInputSchemaKind.SETTING) "plugin.settings" else "plugin.filters"
+        CanonicalPluginMapper.decodeInputs(source.callPlugin(method, source.identityPayload()), kind)
+    }
+
+    internal suspend fun readBrowse(
+        request: SubmittedPluginListing,
+        page: Long,
+        sessionId: String? = this.sessionId,
+    ): MangasPage {
+        require(page in 1..9_007_199_254_740_991L) { "Invalid plugin page" }
+        val source = forSession(sessionId)
+        val payload = JsonObject(source.identityPayload() + CanonicalPluginMapper.encodeListing(request, page))
+        val method = if (request is SubmittedPluginListing.Search) "plugin.search" else "plugin.homepageAction"
+        return source.parseMangasPage(parseBrowseResponse(source.callPlugin(method, payload)))
+    }
+
+    internal suspend fun setSetting(key: String, value: PluginInputValue, sessionId: String? = this.sessionId) {
+        forSession(sessionId).setPluginSetting(key, CanonicalPluginMapper.encodeValue(value))
+    }
+
+    internal suspend fun readSuggestions(
+        kind: PluginInputSchemaKind,
+        key: String,
+        query: String,
+        values: PluginInputValues,
+        sessionId: String? = this.sessionId,
+    ): PersistentList<PluginInputOption> {
+        val source = forSession(sessionId)
+        val result = withTimeout(FILTER_SUGGESTION_TIMEOUT_MS) {
+            source.callPlugin(
+                "plugin.filterSuggestions",
+                buildJsonObject {
+                    source.identityPayload().forEach { (name, value) -> put(name, value) }
+                    put("kind", kind.wireName)
+                    put("filterKey", key)
+                    put("query", query)
+                    put("values", CanonicalPluginMapper.encodeValues(values))
+                },
+            )
+        }
+        return CanonicalPluginMapper.decodeSuggestions(result)
+    }
+
     /** True when this source was built from the same plugin version and code. */
     fun isSamePlugin(other: InstalledJsPlugin): Boolean =
-        installedPlugin.plugin == other.plugin &&
-            installedPlugin.installedVersion == other.installedVersion &&
+        (
+            (shared.artifactId != null && shared.artifactId == other.artifactId) ||
+                (installedPlugin.plugin == other.plugin && installedPlugin.installedVersion == other.installedVersion)
+            ) &&
             installedPlugin.code == other.code &&
             installedPlugin.customCSS == other.customCSS &&
-            installedPlugin.customJS == other.customJS
+            installedPlugin.customJS == other.customJS &&
+            shared.artifactId == other.artifactId &&
+            shared.executionVerified == other.executionVerified
 
     /** Execute one typed plugin RPC and return its JSON result. */
-    private suspend fun callPlugin(method: String, payload: JsonObject): String {
-        ensureLoadedInHermes()
-        return withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-            hermesRuntime.call(method, payload.toString())
+    private suspend fun callPlugin(method: String, payload: JsonObject, acknowledgedWrite: Boolean = false): String {
+        return coroutineScope {
+            check(shared.active) { "Plugin source was replaced" }
+            check(shared.admitting) { "Plugin activation is in progress" }
+            val job = currentCoroutineContext()[Job]!!
+            shared.calls += job
+            try {
+                ensureLoadedInHermes(applyPending = method != "host.settingsRestore")
+                callPluginWithTimeout {
+                    val context = partition()
+                    checkCurrent(context)
+                    if (method != "plugin.metadata" && !method.startsWith("host.") &&
+                        shared.metadata[context] == null
+                    ) {
+                        val metadata = hermesRuntime.call("plugin.metadata", identityPayload().toString(), sessionId)
+                        checkCurrent(context)
+                        shared.metadata[context] = decodeCanonicalRuntimeMetadata(metadata)
+                        trimSnapshots()
+                    }
+                    hermesRuntime.call(method, payload.toString(), sessionId).also {
+                        // A successful write acknowledgement cannot be turned into a failed Save
+                        // by another writer's stamp. Reads still require an exact snapshot.
+                        if (!acknowledgedWrite) checkCurrent(context)
+                    }
+                }
+            } finally {
+                shared.calls -= job
+            }
         }
     }
 
-    private suspend fun callBrowsePlugin(call: BrowseCall): String {
-        ensureLoadedInHermes()
-        return callBrowseWithTimeout {
-            hermesRuntime.call(call.method, call.payload.toString())
-        }
+    private suspend fun callBrowsePlugin(call: BrowseCall): String = callPlugin(call.method, call.payload)
+
+    /** Only called after the manager has verified this generation under its mutation lock. */
+    internal fun confirmExecution(artifactId: String) {
+        shared.artifactId = artifactId
+        shared.executionVerified = true
     }
 
-    private suspend fun ensureLoadedInHermes() {
+    private suspend fun ensureLoadedInHermes(applyPending: Boolean = true) {
+        check(shared.active) { "Plugin source was replaced" }
+        check(shared.admitting) { "Plugin activation is in progress" }
+        if (!shared.executionVerified) {
+            // Targeted recovery of this canonical-cache source, not a new whole-source scan or
+            // readiness wait. Acquire no load mutex while entering the manager coordinator.
+            Injekt.get<eu.kanade.tachiyomi.jsplugin.JsPluginManager>().verifyInstalledExecution(this)
+            check(shared.active && shared.admitting) { "Plugin source was replaced" }
+        }
         if (isLoadedInHermes) return
         hermesLoadMutex.withLock {
             if (isLoadedInHermes) return
+            check(shared.active) { "Plugin source was replaced" }
+            check(shared.admitting) { "Plugin activation is in progress" }
             val payload = buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("code", jsCode)
+                shared.artifactId?.let { put("artifactId", it) }
                 plugin.lang.takeIf(String::isNotEmpty)?.let { put("language", it) }
             }.toString()
-            val loadedPlugin = hermesRuntime.call("plugin.load", payload)
-            applyRuntimeMetadata(decodeCanonicalRuntimeMetadata(loadedPlugin))
+            val loadedPlugin = callPluginWithTimeout { hermesRuntime.call("plugin.load", payload) }
+            check(shared.active) { "Plugin source was replaced" }
+            shared.metadata[Partition(null, shared.stamp.get())] = decodeCanonicalRuntimeMetadata(loadedPlugin)
+            // Pending backup values are opaque, never an activation receipt. A malformed/foreign
+            // packet is retained for explicit retry without poisoning healthy source registration.
+            val pending = runCatching {
+                if (applyPending) pendingSettingsStore()?.let(JsPluginSettingsBackup::pending) else null
+            }
+                .onFailure { logcat(LogPriority.WARN) { "Invalid pending plugin settings retained" } }.getOrNull()
+            if (pending != null) {
+                try {
+                    val restore = buildJsonObject {
+                        put("id", pluginId)
+                        put("key", runtimeKey)
+                        put("snapshot", CanonicalPluginMapper.parseJson(pending))
+                    }.toString()
+                    val result = callPluginWithTimeout { hermesRuntime.call("host.settingsRestore", restore) }
+                    check(result == "null") { "Invalid settings restore acknowledgement" }
+                    invalidateSettings()
+                    clearAcknowledgedPendingSettings(pending)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    logcat(LogPriority.WARN) { "Plugin settings packet could not be restored; retained for retry" }
+                }
+            }
             isLoadedInHermes = true
         }
     }
 
     suspend fun getImageRequestInit(): JsImageRequestInit {
         ensureLoadedInHermes()
+        if (shared.metadata[partition()] == null) refreshRuntimeMetadata()
         return imageRequestInit
     }
 
@@ -322,12 +684,12 @@ class JsSource(
 
     suspend fun usesWebStorage(): Boolean {
         ensureLoadedInHermes()
-        val capabilities = hermesRuntime.call(
+        val capabilities = callPlugin(
             "host.capabilities",
             buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
-            }.toString(),
+            },
         )
         return json.parseToJsonElement(capabilities).jsonObject["documentStorage"].canonicalBoolean()
     }
@@ -347,7 +709,7 @@ class JsSource(
                         put(name, values)
                     }
                 }.toString()
-                hermesRuntime.call("host.documentStorageSet", payload)
+                callPlugin("host.documentStorageSet", json.parseToJsonElement(payload).jsonObject)
             }.onFailure {
                 logcat(LogPriority.ERROR) {
                     "[$pluginId] Could not save WebView storage (${it.javaClass.simpleName})"
@@ -356,19 +718,17 @@ class JsSource(
         }
     }
 
-    private fun applyRuntimeMetadata(metadata: JsRuntimeMetadata) {
+    private fun applyRuntimeMetadata(metadata: JsRuntimeMetadata, context: Partition) {
         require(metadata.apiVersion == 3) { "Unsupported plugin API version" }
         require(metadata.id == pluginId) { "Plugin metadata identity changed" }
-        baseUrl = metadata.baseUrl
-        val requestInit = metadata.imageRequestInit
-        imageRequestInit = JsImageRequestInit(
-            method = requestInit.method,
-            headers = requestInit.headers,
-            body = requestInit.body,
-        )
+        checkCurrent(context)
+        shared.metadata[context] = metadata
+        trimSnapshots()
     }
 
     private suspend fun refreshRuntimeMetadata() {
+        ensureLoadedInHermes()
+        val context = partition()
         val metadata = callPlugin(
             "plugin.metadata",
             buildJsonObject {
@@ -376,7 +736,8 @@ class JsSource(
                 put("key", runtimeKey)
             },
         )
-        applyRuntimeMetadata(decodeCanonicalRuntimeMetadata(metadata))
+        checkCurrent(context)
+        applyRuntimeMetadata(decodeCanonicalRuntimeMetadata(metadata), context)
     }
 
     suspend fun resolveUrl(path: String, isNovel: Boolean = false): String {
@@ -387,9 +748,7 @@ class JsSource(
             put("path", path)
             put("kind", if (isNovel) "work" else "chapter")
         }.toString()
-        val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-            hermesRuntime.call("plugin.resolveUrl", payload)
-        }
+        val result = callPlugin("plugin.resolveUrl", json.parseToJsonElement(payload).jsonObject)
         val resolvedUrl = json.parseToJsonElement(result)
             .jsonObject["url"]
             ?.jsonPrimitive
@@ -407,21 +766,20 @@ class JsSource(
             put("storageKey", key)
             put("value", value)
         }.toString()
-        hermesRuntime.call("plugin.settingSet", payload)
-        filtersJsonCache = null
-        detailsCache.clear()
-        chaptersCache.clear()
-        novelStructures.clear()
-        pageCache.clear()
-        chapterTextCache.clear()
-        refreshRuntimeMetadata()
+        currentCoroutineContext().ensureActive()
+        applicationScope.async(Dispatchers.IO) {
+            val result =
+                callPlugin("plugin.settingSet", json.parseToJsonElement(payload).jsonObject, acknowledgedWrite = true)
+            check(result == "null") { "Invalid setting acknowledgement" }
+            invalidateSettings()
+        }.await()
+        // Follow-up metadata/schema refresh is a separate read; an acknowledged Save stays saved.
     }
 
     /** Build a canonical homepage action; legacy pagination belongs to the API adapter. */
     private fun popularBrowseCall(
         page: Int,
         showLatestNovels: Boolean,
-        filters: JsonObject? = null,
     ) = BrowseCall(
         method = "plugin.homepageAction",
         payload = buildJsonObject {
@@ -429,7 +787,6 @@ class JsSource(
             put("key", runtimeKey)
             put("page", page)
             put("action", buildJsonObject { put("type", if (showLatestNovels) "latest" else "popular") })
-            filters?.let { put("filters", it) }
         },
     )
 
@@ -462,10 +819,10 @@ class JsSource(
         withContext(Dispatchers.IO) {
             executeListing("search novels") {
                 val values = filters.takeIf { it.isNotEmpty() }?.let(::convertFiltersToJson)
-                val call = if (query.isNotBlank()) {
-                    searchBrowseCall(query, page, values)
+                val call = if (query.isNotBlank() || !values.isNullOrEmpty()) {
+                    searchBrowseCall(query.ifBlank { "" }, page, values)
                 } else {
-                    popularBrowseCall(page, false, values)
+                    popularBrowseCall(page, false)
                 }
                 parseMangasPage(parseBrowseResponse(callBrowsePlugin(call)))
             }
@@ -532,20 +889,26 @@ class JsSource(
     @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getChapterList(manga: SManga): List<SChapter> = withContext(Dispatchers.IO) {
         try {
+            ensureLoadedInHermes()
             // Check cache first
-            val cached = chaptersCache[manga.url]
+            val key = cacheKey(manga.url)
+            val cached = chaptersCache[key]
             val now = System.currentTimeMillis()
             if (cached != null && (now - cached.second) < cacheTimeout) {
+                checkCurrent(key.partition)
                 return@withContext cached.first
             }
 
             val result = detailsCached(manga.url)
             val parsed = parseChapterList(result)
             val chapters = prepareSourceChapters(parsed.chapters)
-            novelStructures[manga.url] = parsed.structure
+            checkCurrent(key.partition)
+            novelStructures[key] = parsed.structure
 
             // Cache the result
-            chaptersCache[manga.url] = chapters to now
+            chaptersCache[key] = chapters to now
+            trimRawCache(chaptersCache)
+            while (novelStructures.size > 8) novelStructures.keys.firstOrNull()?.let(novelStructures::remove)
             chapters
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Error in getChapterList for JS source $id (${e::class.simpleName})" }
@@ -564,6 +927,7 @@ class JsSource(
     }
 
     override fun getFilterList(): FilterList {
+        checkCurrent(partition())
         val result = filtersJsonCache ?: return FilterList()
         return parseFiltersFromJson(result)
     }
@@ -571,14 +935,21 @@ class JsSource(
     suspend fun getFilterListAsync(): FilterList {
         return try {
             ensureLoadedInHermes()
+            val context = partition()
             val result = callPlugin(
                 "plugin.filters",
                 buildJsonObject {
                     put("id", pluginId)
                     put("key", runtimeKey)
                 },
-            ).also { filtersJsonCache = it }
+            ).also {
+                checkCurrent(context)
+                shared.filters[context] = it
+                trimSnapshots()
+            }
             parseFiltersFromJson(result)
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Error getting filters for JS source $id (${e::class.simpleName})" }
             FilterList()
@@ -608,7 +979,7 @@ class JsSource(
                 put("values", convertFiltersToJson(filters))
             }.toString()
             val result = withTimeout(FILTER_SUGGESTION_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.filterSuggestions", payload)
+                callPlugin("plugin.filterSuggestions", json.parseToJsonElement(payload).jsonObject)
             }
             parseFilterSuggestions(result)
         } catch (e: TimeoutCancellationException) {
@@ -792,20 +1163,24 @@ class JsSource(
 
     /** plugin.details with raw-result caching and in-flight dedup. */
     private suspend fun detailsCached(mangaUrl: String): String {
+        ensureLoadedInHermes()
         val path = mangaUrl
+        val key = cacheKey(path)
         return detailsMutex.withLock {
             val now = System.currentTimeMillis()
-            detailsCache[path]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
+            detailsCache[key]?.takeIf { (now - it.second) < cacheTimeout }?.let {
+                checkCurrent(key.partition)
+                return@withLock it.first
+            }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("path", path)
             }.toString()
-            val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.details", payload)
-            }
-            detailsCache[path] = result to now
+            val result = callPlugin("plugin.details", json.parseToJsonElement(payload).jsonObject)
+            checkCurrent(key.partition)
+            detailsCache[key] = result to now
             trimRawCache(detailsCache)
             result
         }
@@ -818,29 +1193,49 @@ class JsSource(
      */
     suspend fun invalidateChapterText(chapterUrl: String) {
         chapterTextMutex.withLock {
-            chapterTextCache.keys.removeAll { it.second == chapterUrl }
+            chapterTextCache.keys.removeAll { it.path == chapterUrl }
         }
     }
 
     /** plugin.chapter with raw-result caching and in-flight dedup. */
-    private suspend fun fetchChapterCached(chapterUrl: String, workPath: String?): ChapterContent {
+    private suspend fun fetchChapterCached(
+        chapterUrl: String,
+        workPath: String?,
+        contentHints: SourceMetadata.ContentHints?,
+    ): ChapterContent {
         val path = chapterUrl
         val work = requireNotNull(workPath) { "Chapter content requires its owning work path" }
-        val cacheKey = work to path
+        ensureLoadedInHermes()
+        val hints = contentHints?.let { hint ->
+            buildJsonObject {
+                hint.workContentType?.let { put("workContentType", it) }
+                hint.chapterContentType?.let { put("chapterContentType", it) }
+            }
+        }
+        val cacheKey = cacheKey(
+            path,
+            buildJsonObject {
+                put("work", work)
+                hints?.let { put("contentHints", it) }
+            }.toString(),
+        )
         return chapterTextMutex.withLock {
             val now = System.currentTimeMillis()
-            chapterTextCache[cacheKey]?.takeIf { (now - it.second) < cacheTimeout }?.let { return@withLock it.first }
+            chapterTextCache[cacheKey]?.takeIf { (now - it.second) < cacheTimeout }?.let {
+                checkCurrent(cacheKey.partition)
+                return@withLock it.first
+            }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
                 put("key", runtimeKey)
                 put("path", path)
                 put("work", work)
+                hints?.let { put("contentHints", it) }
             }.toString()
-            val result = withTimeout(PLUGIN_CALL_TIMEOUT_MS) {
-                hermesRuntime.call("plugin.chapter", payload)
-            }
+            val result = callPlugin("plugin.chapter", json.parseToJsonElement(payload).jsonObject)
             val content = parseV3ChapterContent(json.parseToJsonElement(result).jsonObject)
+            checkCurrent(cacheKey.partition)
             if (!content.noCache && !content.isCheckpoint) {
                 chapterTextCache[cacheKey] = content to now
             }
@@ -863,6 +1258,11 @@ class JsSource(
         pageCache.entries.sortedBy { it.value.second }
             .take(pageCache.size - 8)
             .forEach { pageCache.remove(it.key) }
+    }
+
+    private fun trimSnapshots() {
+        while (shared.metadata.size > 8) shared.metadata.keys.firstOrNull()?.let(shared.metadata::remove)
+        while (shared.filters.size > 8) shared.filters.keys.firstOrNull()?.let(shared.filters::remove)
     }
 
     // Parsing helpers
@@ -890,6 +1290,7 @@ class JsSource(
                 title = novel.name.decodeEntities()
                 url = novel.path
                 thumbnail_url = normalizeCoverUrl(novel.cover)
+                novel.metadata?.let { memo = SourceMetadata.mergeWork(memo, it) }
             }
         }
 
@@ -903,6 +1304,7 @@ class JsSource(
             val obj = json.parseToJsonElement(jsonResult).jsonObject
             return SManga.create().apply {
                 url = existing.url
+                memo = SourceMetadata.mergeWork(existing.memo, canonicalWorkMetadata(obj))
                 title = obj["title"].canonicalString().decodeEntities()
                 author = parseStringList(obj["authors"]) ?: existing.author
                 artist = parseStringList(obj["artists"])
@@ -991,6 +1393,7 @@ class JsSource(
                     .let(::stripInvalidChars)
                 chapterPages.putIfAbsent(path, page)
                 SChapter.create().apply {
+                    memo = SourceMetadata.mergeChapter(memo, canonicalChapterMetadata(chapter))
                     name = chapter["title"].canonicalString().decodeEntities()
                     url = path
                     (chapter["number"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toFloatOrNull()?.let {
@@ -1213,6 +1616,7 @@ class JsSource(
     }.html
 
     override suspend fun fetchChapterContent(page: Page): ChapterContent = withContext(Dispatchers.IO) {
+        checkCurrent(partition())
         // If the page already has text content (set by getPageList), return it directly
         if (!page.text.isNullOrBlank()) {
             return@withContext page.chapterContent!!
@@ -1225,9 +1629,11 @@ class JsSource(
         }
 
         try {
-            fetchChapterCached(page.url, page.workPath)
+            fetchChapterCached(page.url, page.workPath, page.contentHints)
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Error fetching page text for ${plugin.name}" }
+            logcat(LogPriority.ERROR) { "Error fetching plugin chapter (${e.javaClass.simpleName})" }
             throw e
         }
     }

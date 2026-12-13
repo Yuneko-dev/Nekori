@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview.proxy
 import android.webkit.CookieManager
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.network.AdditionalCookie
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestDeniedException
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
 import fi.iki.elonen.NanoHTTPD
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -28,6 +30,8 @@ internal class NovelReaderProxyServer(
     private val flushCookies: () -> Unit = { CookieManager.getInstance().flush() },
     private val sink: Sink? = null,
     private val onNetworkActivity: () -> Unit = {},
+    private val documentOrigin: String? = null,
+    private val requestScope: ChapterRequestScope? = null,
 ) : NanoHTTPD(HOST, 0), Closeable {
 
     private val baseRoute = "/${randomToken()}"
@@ -53,15 +57,27 @@ internal class NovelReaderProxyServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
+        if (closed.get()) return response(Response.Status.FORBIDDEN, "Document is closed")
         if (session.uri == sinkRoute) return serveSink(session)
         if (session.uri != proxyRoute) return response(Response.Status.NOT_FOUND, "Not found")
+        if (documentOrigin != null && session.headers["origin"] != documentOrigin) {
+            return closeConnection(response(Response.Status.FORBIDDEN, "Forbidden"))
+        }
         if (session.method == Method.OPTIONS) return proxyPreflight(session)
 
         return runCatching { proxy(session) }
-            .getOrElse {
+            .getOrElse { error ->
                 cors(
                     session,
-                    newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Network request failed"),
+                    newFixedLengthResponse(
+                        if (error is ChapterRequestDeniedException) {
+                            Response.Status.FORBIDDEN
+                        } else {
+                            Response.Status.INTERNAL_ERROR
+                        },
+                        MIME_PLAINTEXT,
+                        "Network request failed",
+                    ),
                 )
             }
     }
@@ -271,7 +287,7 @@ internal class NovelReaderProxyServer(
             .build()
 
         onNetworkActivity()
-        val call = client.newCall(request)
+        val call = requestScope?.newCall(client, request) ?: client.newCall(request)
         synchronized(lifecycleLock) {
             check(!closed.get()) { "Proxy server is closed" }
             activeCalls += call
@@ -280,6 +296,7 @@ internal class NovelReaderProxyServer(
             call.execute()
         } catch (error: Exception) {
             synchronized(lifecycleLock) { activeCalls -= call }
+            requestScope?.release(call)
             throw error
         }
         synchronized(lifecycleLock) {
@@ -287,6 +304,7 @@ internal class NovelReaderProxyServer(
                 activeCalls -= call
                 call.cancel()
                 upstream.close()
+                requestScope?.release(call)
                 throw IOException("Proxy server is closed")
             }
         }
@@ -386,7 +404,7 @@ internal class NovelReaderProxyServer(
         }
 
     private fun cors(session: IHTTPSession, response: Response): Response = response.apply {
-        addHeader("Access-Control-Allow-Origin", session.headers["origin"] ?: "*")
+        addHeader("Access-Control-Allow-Origin", documentOrigin ?: session.headers["origin"] ?: "*")
         addHeader("Access-Control-Allow-Credentials", "true")
     }
 
@@ -411,7 +429,11 @@ internal class NovelReaderProxyServer(
 
     private fun closeUpstream(response: okhttp3.Response, call: Call) {
         synchronized(lifecycleLock) { activeCalls -= call }
-        response.close()
+        try {
+            response.close()
+        } finally {
+            requestScope?.release(call)
+        }
     }
 
     override fun close() {
@@ -421,6 +443,7 @@ internal class NovelReaderProxyServer(
             activeCalls.toList().also { activeCalls.clear() }
         }
         calls.forEach(Call::cancel)
+        requestScope?.close()
         stop()
     }
 

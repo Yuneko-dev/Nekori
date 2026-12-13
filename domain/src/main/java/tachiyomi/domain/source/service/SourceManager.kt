@@ -9,7 +9,11 @@ import tachiyomi.domain.source.model.StubSource
 
 interface SourceManager {
 
+    /** True only when the registry is complete enough to act on missing sources. */
     val isInitialized: StateFlow<Boolean>
+
+    /** UI may use the available sources even if a different installed file failed registration. */
+    val isUiReady: StateFlow<Boolean> get() = isInitialized
 
     val sources: Flow<List<Source>>
 

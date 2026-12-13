@@ -27,32 +27,30 @@ class SetCustomMangaInfo(
         status: Long? = null,
         genre: List<String>? = null,
     ): Boolean {
-        val memo = mangaRepository.getMemo(mangaId)
-        val baseMemo = if (CustomMangaInfo.from(memo) == null && CustomMangaInfo.fromSource(memo) == null) {
-            sourceSnapshot.writeSourceInto(memo)
-        } else {
-            memo
-        }
-        val current = CustomMangaInfo.from(baseMemo) ?: CustomMangaInfo()
-        val updated = current.copy(
-            author = if (author != null) author.trim().ifBlank { null } else current.author,
-            artist = if (artist != null) artist.trim().ifBlank { null } else current.artist,
-            description = if (description != null) description.trim().ifBlank { null } else current.description,
-            status = status ?: current.status,
-            genre = genre ?: current.genre,
-        ).takeUnless { it.isEmpty() }
-        val newMemo = updated.writeInto(baseMemo)
-        return mangaRepository.update(
+        return mangaRepository.updateWithMemo(mangaId) { memo ->
+            val baseMemo = if (CustomMangaInfo.from(memo) == null && CustomMangaInfo.fromSource(memo) == null) {
+                sourceSnapshot.writeSourceInto(memo)
+            } else {
+                memo
+            }
+            val current = CustomMangaInfo.from(baseMemo) ?: CustomMangaInfo()
+            val updated = current.copy(
+                author = if (author != null) author.trim().ifBlank { null } else current.author,
+                artist = if (artist != null) artist.trim().ifBlank { null } else current.artist,
+                description = if (description != null) description.trim().ifBlank { null } else current.description,
+                status = status ?: current.status,
+                genre = genre ?: current.genre,
+            ).takeUnless { it.isEmpty() }
             MangaUpdate(
                 id = mangaId,
-                memo = newMemo,
+                memo = updated.writeInto(baseMemo),
                 author = author,
                 artist = artist,
                 description = description,
                 status = status,
                 genre = genre,
-            ),
-        )
+            )
+        } != null
     }
 
     /**
@@ -60,24 +58,22 @@ class SetCustomMangaInfo(
      * snapshot; false when nothing to clear or no snapshot exists (caller should refresh from source).
      */
     suspend fun clear(mangaId: Long): Boolean {
-        val memo = mangaRepository.getMemo(mangaId)
-        if (CustomMangaInfo.from(memo) == null) return false
-        val source = CustomMangaInfo.fromSource(memo)
-        val newMemo = (null as CustomMangaInfo?).writeInto((null as CustomMangaInfo?).writeSourceInto(memo))
-        val update = if (source != null) {
+        var restored = false
+        val committed = mangaRepository.updateWithMemo(mangaId) { memo ->
+            if (CustomMangaInfo.from(memo) == null) return@updateWithMemo null
+            val source = CustomMangaInfo.fromSource(memo)
+            val newMemo = (null as CustomMangaInfo?).writeInto((null as CustomMangaInfo?).writeSourceInto(memo))
+            restored = source != null
             MangaUpdate(
                 id = mangaId,
                 memo = newMemo,
-                author = source.author,
-                artist = source.artist,
-                description = source.description,
-                genre = source.genre,
-                status = source.status,
+                author = source?.author,
+                artist = source?.artist,
+                description = source?.description,
+                genre = source?.genre,
+                status = source?.status,
             )
-        } else {
-            MangaUpdate(id = mangaId, memo = newMemo)
         }
-        mangaRepository.update(update)
-        return source != null
+        return committed != null && restored
     }
 }

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.source
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import tachiyomi.domain.source.service.SourceManager
@@ -17,10 +18,15 @@ import tachiyomi.domain.source.service.SourceManager
  * Returns false on timeout, which callers must not read as "no such source": it means the runtime
  * never came up, and destructive cleanup keyed on a missing source has to be skipped.
  */
-suspend fun SourceManager.awaitInitialized(timeoutMillis: Long = DEFAULT_INIT_TIMEOUT_MILLIS): Boolean {
-    if (isInitialized.value) return true
-    return withTimeoutOrNull(timeoutMillis) { isInitialized.first { it } } != null
-}
+suspend fun SourceManager.awaitInitialized(timeoutMillis: Long = DEFAULT_INIT_TIMEOUT_MILLIS): Boolean =
+    isInitialized.awaitTrue(timeoutMillis)
+
+/** Read-only UI lookups may proceed on a partial registry. Never use for cleanup or backup. */
+suspend fun SourceManager.awaitUiReady(timeoutMillis: Long = DEFAULT_INIT_TIMEOUT_MILLIS): Boolean =
+    isUiReady.awaitTrue(timeoutMillis)
+
+private suspend fun StateFlow<Boolean>.awaitTrue(timeoutMillis: Long): Boolean =
+    value || withTimeoutOrNull(timeoutMillis) { first { it } } == true
 
 /**
  * Tries to resolve a real source instance after process restore where source registration can lag.
@@ -34,7 +40,7 @@ suspend fun SourceManager.awaitSource(
     get(sourceId)?.let { return it }
 
     return withTimeoutOrNull(timeoutMillis) {
-        awaitInitialized(timeoutMillis)
+        awaitUiReady(timeoutMillis)
 
         var resolved: Source? = null
         while (resolved == null) {

@@ -29,8 +29,11 @@ object NovelPageLoader {
         loader: PageLoader,
         timeoutMs: Long,
         scope: CoroutineScope,
+        allowDocumentProducer: Boolean = false,
     ): Boolean {
-        if (!page.text.isNullOrBlank()) {
+        fun hasContent() = !page.text.isNullOrBlank() ||
+            (allowDocumentProducer && page.chapterContent?.isDocumentProducer == true)
+        if (hasContent()) {
             logcat(LogPriority.DEBUG) { "$tag: page text already available, text.length=${page.text?.length ?: 0}" }
             return true
         }
@@ -76,7 +79,7 @@ object NovelPageLoader {
             when (finalState) {
                 is Page.State.Ready -> {
                     logcat(LogPriority.DEBUG) { "$tag: page ready, text.length=${page.text?.length ?: 0}" }
-                    !page.text.isNullOrBlank()
+                    hasContent()
                 }
                 is Page.State.Error -> {
                     logcat(LogPriority.ERROR) { "$tag: page error: ${finalState.error.message}" }

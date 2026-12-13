@@ -11,6 +11,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupNovelStructure
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
@@ -28,6 +30,7 @@ import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Date
@@ -89,11 +92,15 @@ class MangaRestorer(
     }
 
     private suspend fun restoreExistingManga(manga: Manga, dbManga: Manga): Manga {
-        return if (manga.version > dbManga.version) {
-            updateManga(dbManga.copyFrom(manga).copy(id = dbManga.id))
+        val preferBackup = manga.version > dbManga.version
+        val restored = if (preferBackup) {
+            dbManga.copyFrom(manga)
         } else {
-            updateManga(manga.copyFrom(dbManga).copy(id = dbManga.id))
+            manga.copyFrom(dbManga)
         }
+        return updateManga(
+            restored.copy(id = dbManga.id, memo = restoredSourceMemo(dbManga.memo, manga.memo, preferBackup)),
+        )
     }
 
     private fun Manga.copyFrom(newer: Manga): Manga {
@@ -158,11 +165,20 @@ class MangaRestorer(
 
         val (existingChapters, newChapters) = backupChapters
             .mapNotNull {
-                val chapter = it.toChapterImpl().copy(mangaId = manga.id)
+                var chapter = it.toChapterImpl().copy(mangaId = manga.id)
 
                 val dbChapter = dbChaptersByUrl[chapter.url]
                     ?: // New chapter
                     return@mapNotNull chapter
+
+                chapter = chapter.copy(
+                    memo = restoredSourceMemo(
+                        dbChapter.memo,
+                        chapter.memo,
+                        chapter.version > dbChapter.version,
+                        isChapter = true,
+                    ),
+                )
 
                 if (chapter.forComparison() == dbChapter.forComparison()) {
                     // Same state; skip
@@ -175,6 +191,7 @@ class MangaRestorer(
                     .copy(
                         id = dbChapter.id,
                         bookmark = chapter.bookmark || dbChapter.bookmark,
+                        version = max(chapter.version, dbChapter.version),
                     )
                 if (dbChapter.read && !updatedChapter.read) {
                     updatedChapter = updatedChapter.copy(
@@ -515,6 +532,40 @@ class MangaRestorer(
                 )
             }
         }
+    }
+
+    /** Local unrelated keys win; only source fields follow row version (ties remain local). */
+    private fun restoredSourceMemo(
+        local: JsonObject,
+        backup: JsonObject,
+        preferBackup: Boolean,
+        isChapter: Boolean = false,
+    ): JsonObject {
+        val key = if (isChapter) SourceMetadata.CHAPTER_KEY else SourceMetadata.WORK_KEY
+        var merged = buildJsonObject {
+            backup.forEach { (key, value) -> put(key, value) }
+            local.forEach { (key, value) -> put(key, value) }
+            val old = backup[key] as? JsonObject
+            val current = local[key] as? JsonObject
+            if (old != null && current != null) {
+                put(
+                    key,
+                    buildJsonObject {
+                        old.forEach { (name, value) -> put(name, value) }
+                        current.forEach { (name, value) -> put(name, value) }
+                    },
+                )
+            }
+        }
+        val priority = if (preferBackup) listOf(local, backup) else listOf(backup, local)
+        priority.forEach { memo ->
+            if (isChapter) {
+                SourceMetadata.chapter(memo)?.let { merged = SourceMetadata.mergeChapter(merged, it) }
+            } else {
+                SourceMetadata.work(memo)?.let { merged = SourceMetadata.mergeWork(merged, it) }
+            }
+        }
+        return merged
     }
 
     private companion object {

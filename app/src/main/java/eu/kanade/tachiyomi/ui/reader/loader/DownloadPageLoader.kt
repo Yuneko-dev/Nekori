@@ -4,8 +4,10 @@ import android.app.Application
 import android.net.Uri
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
+import eu.kanade.tachiyomi.data.download.isHtmlContentFileName
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -78,27 +80,29 @@ internal class DownloadPageLoader(
 
     private fun getPagesFromDirectory(chapterDir: UniFile?): List<ReaderPage> {
         logcat { "DownloadPageLoader.getPagesFromDirectory: Starting" }
-        val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!)
+        val files = chapterDir?.listFiles()?.toList().orEmpty()
+        val names = files.mapNotNull { it.name }.toSet()
+        val filesByUri = files.associateBy { it.uri }
+        val policies = ChapterPolicySidecar.read(files)
+        require(
+            policies == null || policies.keys == files.filter { it.isFile && it.name.isHtmlContentFileName() }
+                .mapNotNull { it.name }.toSet(),
+        ) { "Offline chapter policy does not match directory pages" }
+        val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!, files)
         logcat { "DownloadPageLoader.getPagesFromDirectory: Got ${pages.size} pages from buildPageList" }
 
         return pages.map { page ->
-            val uriString = page.uri?.toString() ?: ""
-            logcat { "DownloadPageLoader: Processing page ${page.index}, uri=$uriString" }
-
-            val textContent = if (uriString.isHtmlContentPath()) {
-                logcat { "DownloadPageLoader: Reading HTML content from $uriString" }
-                context.contentResolver.openInputStream(page.uri!!)?.use {
-                    it.bufferedReader().readText()
-                }?.let { rewriteAssetRefs(it) { name -> chapterDir?.findFile(name) != null } }
-            } else {
-                null
-            }
-
-            logcat { "DownloadPageLoader: Page ${page.index} has ${textContent?.length ?: 0} chars of text" }
-
-            ReaderPage(page.index, page.url, page.imageUrl, textContent) {
+            // SAF document IDs are opaque. Use the same display name for page selection and policy lookup.
+            val file = filesByUri[page.uri]
+            val name = file?.name
+            ReaderPage(page.index, page.url, page.imageUrl) {
                 context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
             }.apply {
+                if (file != null && name != null && name.isHtmlContentFileName()) {
+                    val html = file.openInputStream().bufferedReader().use { it.readText() }
+                    chapterContent =
+                        ChapterPolicySidecar.content(name, rewriteAssetRefs(html, names::contains), policies)
+                }
                 status = Page.State.Ready
             }
         }
@@ -145,9 +149,4 @@ internal class DownloadPageLoader(
 
     private fun rewriteAssetRefs(text: String, fileExists: (String) -> Boolean): String =
         rewriteResolvedAssetRefs(text, fileExists)
-}
-
-internal fun String.isHtmlContentPath(): Boolean {
-    val normalized = lowercase()
-    return normalized.endsWith(".html") || normalized.endsWith(".htm") || normalized.endsWith(".xhtml")
 }

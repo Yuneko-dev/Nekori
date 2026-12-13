@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,6 +31,9 @@ class AndroidSourceManager(
     private val _isInitialized = MutableStateFlow(false)
     override val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+    private val _isUiReady = MutableStateFlow(false)
+    override val isUiReady: StateFlow<Boolean> = _isUiReady.asStateFlow()
+
     private val downloadManager: DownloadManager by injectLazy()
     private val jsPluginManager: JsPluginManager by injectLazy()
     private val networkHelper: NetworkHelper by injectLazy()
@@ -45,8 +48,9 @@ class AndroidSourceManager(
 
     init {
         scope.launch {
-            jsPluginManager.jsSources
-                .collectLatest { jsSources ->
+            jsPluginManager.registration.filterNotNull()
+                .collectLatest { (jsSources, complete) ->
+                    if (!complete) _isInitialized.value = false
                     val mutableMap = ConcurrentHashMap<Long, Source>(
                         mapOf(
                             LocalNovelSource.ID to LocalNovelSource(),
@@ -65,10 +69,8 @@ class AndroidSourceManager(
                     networkHelper.rateLimitInterceptor.pruneToHosts(
                         mutableMap.values.mapNotNullTo(mutableSetOf()) { it.rateLimitHost() },
                     )
-                    if (!_isInitialized.value) {
-                        jsPluginManager.isInitialized.first { it }
-                    }
-                    _isInitialized.value = true
+                    _isInitialized.value = complete
+                    _isUiReady.value = true
                 }
         }
 

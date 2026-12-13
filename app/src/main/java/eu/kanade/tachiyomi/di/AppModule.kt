@@ -177,6 +177,7 @@ class AppModule(val app: Application) : InjektModule {
 
         // JS Plugin management (LNReader-style plugins)
         addSingletonFactory { JsPluginManager(app) }
+        addSingletonFactory { eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions(get()) }
 
         addSingletonFactory { DiscordSecureStore(app) }
         addSingletonFactory {

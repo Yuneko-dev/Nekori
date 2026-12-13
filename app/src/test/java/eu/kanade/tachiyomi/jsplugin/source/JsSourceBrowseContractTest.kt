@@ -47,6 +47,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.Collections
 
@@ -571,6 +572,21 @@ class JsSourceBrowseContractTest {
         val resolutions = calls.filter { it.method == "plugin.resolveUrl" }
         assertEquals(listOf("work", "chapter"), resolutions.map { it.payload["kind"]?.jsonPrimitive?.content })
         assertTrue(resolutions.all { it.payload["path"] == JsonPrimitive(RAW_PATH) && "isNovel" !in it.payload })
+    }
+
+    @Test
+    fun `filter only uses search with an empty query and bare browse still uses popular`() = runBlocking {
+        respond = { rows("Page", RAW_PATH, false) }
+        source.getSearchManga(2, "", filters("author"))
+        source.getSearchManga(1, "", FilterList())
+        val filtered = calls.single { it.method == "plugin.search" }
+        assertEquals(2, filtered.page)
+        assertEquals(JsonPrimitive(""), filtered.payload["query"])
+        assertEquals(JsonPrimitive("author"), filtered.payload["filters"]?.jsonObject?.get("category"))
+        assertFalse("action" in filtered.payload)
+        val home = calls.single { it.method == "plugin.homepageAction" }
+        assertEquals(JsonPrimitive("popular"), home.payload["action"]?.jsonObject?.get("type"))
+        assertFalse("filters" in home.payload)
     }
 
     @Test

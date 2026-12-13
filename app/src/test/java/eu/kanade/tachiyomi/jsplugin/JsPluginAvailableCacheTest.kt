@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.jsplugin
 
+import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginAssets
+import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
 import eu.kanade.tachiyomi.ui.browse.extension.toExtension
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +18,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class JsPluginAvailableCacheTest {
+    @Test
+    fun extensionRowKeyFollowsPluginAndRepositoryNotInstallProgress() {
+        val extension = plugin("source.id", "https://repo.invalid/One/catalog.json").toExtension(null, "")
+        val item = ExtensionUiModel.Item(extension, InstallStep.Idle, "1.2.3")
+        assertEquals(item.key, item.copy(installStep = InstallStep.Downloading).key)
+        val other = extension.copy(repoUrl = "https://repo.invalid/Two/catalog.json")
+        assertFalse(item.key == item.copy(extension = other).key)
+    }
+
     @Test
     fun `available cache keeps exact host associations outside the canonical catalog`() {
         val upper = plugin("Source.Mixed-Case_01", "https://repo.invalid/One/catalog.json")

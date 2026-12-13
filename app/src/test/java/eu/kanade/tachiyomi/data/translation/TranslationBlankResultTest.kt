@@ -120,6 +120,43 @@ class TranslationBlankResultTest {
         }
     }
 
+    @Test
+    fun `uncacheable inline content neither reads nor replaces an existing translation`(@TempDir dir: File) = runTest {
+        Fixture(dir).use { fixture ->
+            val output = fixture.service.translateChapterContent(
+                content = "<p>one</p>",
+                locator = fixture.locator,
+                sourceLanguage = "en",
+                targetLanguage = "vi",
+                cacheAllowed = false,
+            )
+
+            Jsoup.parse(output).select("p").map { it.text() } shouldBe listOf("translated one")
+            fixture.complete shouldBe fixture.original
+            fixture.partial shouldBe null
+            coVerify(exactly = 0) { fixture.repository.getTranslatedChapter(any(), any()) }
+            coVerify(exactly = 0) { fixture.repository.getTmpTranslation(any(), any()) }
+            coVerify(exactly = 0) { fixture.repository.upsertTranslation(any(), any()) }
+            coVerify(exactly = 0) { fixture.repository.upsertTmpTranslation(any(), any()) }
+        }
+    }
+
+    @Test
+    fun `cacheable inline content still reuses an existing translation`(@TempDir dir: File) = runTest {
+        Fixture(dir).use { fixture ->
+            val output = fixture.service.translateChapterContent(
+                content = "<p>one</p>",
+                locator = fixture.locator,
+                sourceLanguage = "en",
+                targetLanguage = "vi",
+            )
+
+            output shouldBe fixture.original.translatedContent
+            coVerify(exactly = 1) { fixture.repository.getTranslatedChapter(fixture.locator, "vi") }
+            coVerify(exactly = 0) { fixture.repository.upsertTranslation(any(), any()) }
+        }
+    }
+
     private class Fixture(dir: File) : AutoCloseable {
         val preferences = TranslationPreferences(InMemoryPreferenceStore()).apply {
             translationEnabled().set(false)

@@ -1,21 +1,32 @@
 import type { JsCommand, Spec } from '../../specs/NativeHostApi';
 
-export type Handler = (args: unknown) => unknown | Promise<unknown>;
+export type HandlerContext = Readonly<{
+  requestId: string;
+  signal: AbortSignal;
+  sessionId?: string;
+}>;
 
-type EncodedHandler = (args: unknown) => string | Promise<string>;
+export type Handler = (
+  args: unknown,
+  context: HandlerContext,
+) => unknown | Promise<unknown>;
+
+type EncodedHandler = (
+  args: unknown,
+  context: HandlerContext,
+) => string | Promise<string>;
 
 const handlers = new Map<string, EncodedHandler>();
-const inFlight = new Set<string>();
 
 export function registerHandler(method: string, handler: Handler): void {
-  handlers.set(method, async args =>
-    JSON.stringify((await handler(args)) ?? null),
+  handlers.set(method, async (args, context) =>
+    JSON.stringify((await handler(args, context)) ?? null),
   );
 }
 
 export function registerTextHandler(method: string, handler: Handler): void {
-  handlers.set(method, async args => {
-    const result = await handler(args);
+  handlers.set(method, async (args, context) => {
+    const result = await handler(args, context);
     if (typeof result !== 'string') {
       throw new TypeError(`Handler "${method}" did not return text`);
     }
@@ -61,31 +72,92 @@ function encodeRejectionStack(error: unknown): string {
     : `[NekoriPluginError:${meta}]`;
 }
 
-async function dispatch(api: Spec, command: JsCommand): Promise<void> {
-  const { id, method, args } = command;
-  inFlight.add(id);
-  try {
-    const handler = handlers.get(method);
-    if (!handler) {
-      // Unknown method must fail loudly. Resolving with undefined would hand Kotlin a plausible
-      // "null result" for what is actually a wiring bug.
-      throw new Error(`No handler registered for "${method}"`);
+/** Pure transport seam; no native module is resolved until startBridge subscribes. */
+export function createCommandDispatcher(
+  api: Pick<Spec, 'resolve' | 'reject'>,
+): (command: JsCommand) => void {
+  const inFlight = new Map<string, AbortController>();
+  const reportFailure = () => {
+    console.error('[nekori] invalid or failed bridge control');
+  };
+
+  return command => {
+    const { id } = command;
+    // Never round a Long through Number, or retain a cancellation history/tombstone map.
+    if (
+      typeof id !== 'string' ||
+      !/^[1-9][0-9]*$/.test(id) ||
+      id.length > 19 ||
+      (id.length === 19 && id > '9223372036854775807')
+    ) {
+      reportFailure();
+      return;
     }
-    const payload = await handler(args === '' ? undefined : JSON.parse(args));
-    if (inFlight.has(id)) {
-      api.resolve(id, payload);
+    if (command.kind === 'cancel') {
+      if (
+        command.method !== undefined ||
+        command.args !== undefined ||
+        command.sessionId !== undefined
+      ) {
+        reportFailure();
+        return;
+      }
+      const controller = inFlight.get(id);
+      if (controller) {
+        inFlight.delete(id);
+        controller.abort();
+      }
+      return;
     }
-  } catch (error) {
-    if (inFlight.has(id)) {
-      api.reject(
-        id,
-        error instanceof Error ? error.message : String(error),
-        encodeRejectionStack(error),
-      );
+    if (command.kind !== 'invoke' || inFlight.has(id)) {
+      // A duplicate cannot reject using its shared id: that would settle the original waiter.
+      reportFailure();
+      return;
     }
-  } finally {
-    inFlight.delete(id);
-  }
+
+    const controller = new AbortController();
+    inFlight.set(id, controller); // Before handler bootstrap, JSON parsing or the first await.
+    const ownsResult = () =>
+      inFlight.get(id) === controller && !controller.signal.aborted;
+    const run = async () => {
+      try {
+        const { method, args, sessionId } = command;
+        if (
+          typeof method !== 'string' ||
+          method.length === 0 ||
+          typeof args !== 'string' ||
+          (sessionId !== undefined &&
+            (typeof sessionId !== 'string' || sessionId.trim().length === 0))
+        ) {
+          throw new TypeError('Invalid bridge invocation');
+        }
+        const context: HandlerContext = Object.freeze({
+          requestId: id,
+          signal: controller.signal,
+          ...(sessionId === undefined ? {} : { sessionId }),
+        });
+        const handler = handlers.get(method);
+        if (!handler) throw new Error(`No handler registered for "${method}"`);
+        const payload = await handler(
+          args === '' ? undefined : JSON.parse(args),
+          context,
+        );
+        if (ownsResult()) api.resolve(id, payload);
+      } catch (error) {
+        if (ownsResult()) {
+          api.reject(
+            id,
+            error instanceof Error ? error.message : String(error),
+            encodeRejectionStack(error),
+          );
+        }
+      } finally {
+        if (inFlight.get(id) === controller) inFlight.delete(id);
+      }
+    };
+    // The handler/finalizer remains observed even after native stops waiting. This is not drain.
+    void run().catch(reportFailure);
+  };
 }
 
 /**
@@ -99,11 +171,7 @@ export function startBridge(): void {
   setImmediate(() => {
     try {
       const api = nativeHostApi();
-      api.onCommand((command: JsCommand) => {
-        // Never let a rejection escape the listener: an unhandled one would leave the Kotlin
-        // coroutine suspended forever instead of failing it.
-        void dispatch(api, command);
-      });
+      api.onCommand(createCommandDispatcher(api));
       api.ready();
     } catch (error) {
       // Nothing can be reported through the bridge — this *is* the bridge failing to come up. Kotlin

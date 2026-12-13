@@ -3,17 +3,20 @@ package eu.kanade.tachiyomi.ui.browse.extension
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.browse.ExtensionScreen
+import eu.kanade.presentation.browse.components.UninstallJsPluginDialog
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
-import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
@@ -40,6 +43,7 @@ fun novelExtensionsTab(
             ),
         ),
         content = { contentPadding, _ ->
+            var pendingUninstall by remember { mutableStateOf<Extension.JsPlugin?>(null) }
             ExtensionScreen(
                 state = state,
                 contentPadding = contentPadding,
@@ -47,7 +51,7 @@ fun novelExtensionsTab(
                 onLongClickItem = { extension ->
                     if (extension is Extension.JsPlugin) {
                         if (extension.isInstalled) {
-                            extensionsViewModel.uninstallExtension(extension)
+                            pendingUninstall = extension
                         } else {
                             extensionsViewModel.installJsPlugin(extension)
                         }
@@ -82,7 +86,7 @@ fun novelExtensionsTab(
                 },
                 onTrustExtension = {},
                 onUninstallExtension = {
-                    if (it is Extension.JsPlugin) extensionsViewModel.uninstallExtension(it)
+                    if (it is Extension.JsPlugin && it.isInstalled) pendingUninstall = it
                 },
                 onUpdateExtension = {
                     if (it is Extension.JsPlugin) extensionsViewModel.installJsPlugin(it)
@@ -91,6 +95,14 @@ fun novelExtensionsTab(
                 onEmptyReposAction = { navigator.push(NovelExtensionReposScreen()) },
                 emptyReposLabel = MR.strings.extensionStores,
             )
+
+            pendingUninstall?.let { plugin ->
+                UninstallJsPluginDialog(
+                    plugin = plugin,
+                    onDismissRequest = { pendingUninstall = null },
+                    onConfirm = { extensionsViewModel.uninstallExtension(plugin) },
+                )
+            }
         },
     )
 }

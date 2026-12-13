@@ -8,8 +8,9 @@ import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.jsplugin.source.JsPluginSettingsBackup
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.awaitInitialized
 import eu.kanade.tachiyomi.source.preferenceKey
 import eu.kanade.tachiyomi.source.sourcePreferences
 import tachiyomi.core.common.preference.Preference
@@ -22,6 +23,7 @@ import uy.kohesive.injekt.api.get
 class PreferenceBackupCreator(
     private val sourceManager: SourceManager = Injekt.get(),
     private val preferenceStore: PreferenceStore = Injekt.get(),
+    private val sourcePreferenceValues: (JsSource) -> Map<String, *> = { it.sourcePreferences().all },
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
@@ -30,15 +32,21 @@ class PreferenceBackupCreator(
             .filter { includePrivatePreferences || !TranslationPreferences.isSecretKey(it.key) }
     }
 
-    fun createSource(includePrivatePreferences: Boolean): List<BackupSourcePreferences> {
+    suspend fun createSource(includePrivatePreferences: Boolean): List<BackupSourcePreferences> {
+        check(sourceManager.awaitInitialized()) { "Plugin source settings are not available yet" }
         return sourceManager.getAll()
             .filterIsInstance<JsSource>()
-            .filterIsInstance<ConfigurableSource>()
             .map {
+                val hostPreferences = sourcePreferenceValues(it).toBackupPreferences()
+                    .filterNot { preference -> preference.key == JsPluginSettingsBackup.BACKUP_KEY }
+                    .withPrivatePreferences(includePrivatePreferences)
+                val packet = it.exportPluginSettings(includePrivatePreferences)
                 BackupSourcePreferences(
                     it.preferenceKey(),
-                    it.sourcePreferences().all.toBackupPreferences()
-                        .withPrivatePreferences(includePrivatePreferences),
+                    hostPreferences + BackupPreference(
+                        JsPluginSettingsBackup.BACKUP_KEY,
+                        StringPreferenceValue(packet),
+                    ),
                 )
             }
             .filter { it.prefs.isNotEmpty() }

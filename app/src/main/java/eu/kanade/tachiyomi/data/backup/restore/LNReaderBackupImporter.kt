@@ -297,7 +297,7 @@ class LNReaderBackupImporter(
                 notifier?.showRestoreProgress("Restoring novel extension repositories", 0, 1)
                 jsPluginManager.restoreRepositories(extracted.repositories)
             }
-            val pluginMetadata = (jsPluginManager.availablePlugins.value + extracted.pluginMetadata)
+            val pluginMetadata = (jsPluginManager.availableCatalog.value.plugins + extracted.pluginMetadata)
                 .associateBy { normalizePluginId(it.id) }
                 .values
                 .toList()

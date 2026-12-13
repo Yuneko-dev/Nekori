@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.browse.components.BaseSourceItem
+import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
@@ -108,6 +109,7 @@ fun SourcesScreen(
                         is SourceUiModel.Item -> SourceItem(
                             modifier = Modifier.animateItem(),
                             source = model.source,
+                            plugin = model.plugin,
                             hasDefaultPreset = model.hasDefaultPreset,
                             groupSection = model.sectionKey.ifEmpty { null },
                             onClickItem = onClickItem,
@@ -141,6 +143,7 @@ private fun SourceHeader(
 @Composable
 private fun SourceItem(
     source: Source,
+    plugin: SourceUiModel.Plugin?,
     hasDefaultPreset: Boolean,
     groupSection: String?,
     onClickItem: (Source, Listing) -> Unit,
@@ -153,7 +156,9 @@ private fun SourceItem(
     BaseSourceItem(
         modifier = modifier,
         source = source,
-        onClickItem = { onClickItem(source, Listing.Popular) },
+        contentType = plugin?.contentType,
+        icon = { SourceIcon(source = it, iconUrl = plugin?.iconUrl) },
+        onClickItem = { onClickItem(source, if (source.isJsSource) Listing.Homepage else Listing.Popular) },
         onLongClickItem = { onLongClickItem(source) },
         action = {
             if (hasDefaultPreset) {
@@ -165,7 +170,7 @@ private fun SourceItem(
                     )
                 }
             }
-            if (source.supportsLatest) {
+            if (source.supportsLatest && !source.isJsSource) {
                 TextButton(onClick = { onClickItem(source, Listing.Latest) }) {
                     Text(
                         text = stringResource(MR.strings.latest),
@@ -469,10 +474,13 @@ fun SourcePinGroupsDialog(
 }
 
 sealed interface SourceUiModel {
+    data class Plugin(val contentType: String, val iconUrl: String)
+
     data class Item(
         val source: Source,
         val sectionKey: String = "",
         val hasDefaultPreset: Boolean = false,
+        val plugin: Plugin? = null,
     ) : SourceUiModel
     data class Header(
         val language: String,

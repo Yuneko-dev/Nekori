@@ -37,6 +37,7 @@ import tachiyomi.domain.manga.repository.DuplicateGroup
 import tachiyomi.domain.manga.repository.DuplicatePair
 import tachiyomi.domain.manga.repository.FavoriteMetadataMatches
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
@@ -210,6 +211,29 @@ class MangaRepositoryImpl(
 
     override suspend fun getMemo(mangaId: Long): JsonObject {
         return database.mangasQueries.getMemoById(mangaId).awaitAsOneOrNull() ?: JsonObject.EMPTY
+    }
+
+    override suspend fun updateWithMemo(
+        mangaId: Long,
+        buildUpdate: (JsonObject) -> MangaUpdate?,
+    ): MangaUpdate? {
+        val committed = try {
+            database.transactionWithResult<MangaUpdate?> {
+                val memo = database.mangasQueries.getMemoById(mangaId).awaitAsOneOrNull()
+                    ?: return@transactionWithResult null
+                val update = buildUpdate(memo) ?: return@transactionWithResult null
+                require(update.id == mangaId) { "Memo update changed row identity" }
+                writeUpdates(update)
+                update
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR) { "Memo update failed (${e.javaClass.simpleName})" }
+            null
+        }
+        if (committed != null) updatesCommitted(arrayOf(committed))
+        return committed
     }
 
     override suspend fun getMangaByUrlAndSourceId(url: String, sourceId: Long): Manga? {
@@ -1888,6 +1912,19 @@ class MangaRepositoryImpl(
         val normalizeTags = normalizeTagsOnUpdate
         return database.transactionWithResult {
             manga.map {
+                val existing = getMangaByUrlAndSourceId(it.url, it.source)
+                val sourcePatch = SourceMetadata.work(it.memo)
+                val memo = if (existing == null) {
+                    it.memo
+                } else if (sourcePatch != null) {
+                    SourceMetadata.mergeWork(existing.memo, sourcePatch)
+                } else {
+                    existing.memo
+                }
+                if (existing?.favorite == true && memo != existing.memo) {
+                    // Browse may refresh only its source snapshot, never a favorite's visible custom fields.
+                    writeUpdates(MangaUpdate(id = existing.id, memo = memo))
+                }
                 database.mangasQueries.insertNetworkManga(
                     source = it.source,
                     url = it.url,
@@ -1911,59 +1948,68 @@ class MangaRepositoryImpl(
                     updateStrategy = it.updateStrategy,
                     version = it.version,
                     isNovel = it.isNovel,
-                    memo = it.memo,
+                    memo = memo,
                     updateTitle = it.title.isNotBlank(),
                     updateCover = !it.thumbnailUrl.isNullOrBlank() && it.thumbnailUrl!!.contains("://"),
                     updateDetails = it.initialized,
                     mapper = MangaMapper::mapMangaFull,
                 )
                     .awaitAsOne()
+                    .copy(memo = memo)
             }
         }
     }
 
     private suspend fun partialUpdate(vararg mangaUpdates: MangaUpdate) {
+        database.transaction {
+            writeUpdates(*mangaUpdates)
+        }
+        updatesCommitted(mangaUpdates)
+    }
+
+    private suspend fun writeUpdates(vararg mangaUpdates: MangaUpdate) {
         // Read the pref once per batch, not per row.
         val normalizeTags = normalizeTagsOnUpdate
-        database.transaction {
-            mangaUpdates.forEach { value ->
-                val genre = if (normalizeTags) value.genre?.let { normalizeTagList(it) } else value.genre
-                database.mangasQueries.update(
-                    source = value.source,
-                    url = value.url,
-                    artist = value.artist,
-                    author = value.author,
-                    description = value.description,
-                    genre = genre?.let(StringListColumnAdapter::encode),
-                    title = value.title,
-                    alternativeTitles = value.alternativeTitles?.let(AlternativeTitlesColumnAdapter::encode),
-                    status = value.status,
-                    thumbnailUrl = value.thumbnailUrl,
-                    favorite = value.favorite,
-                    lastUpdate = value.lastUpdate,
-                    nextUpdate = value.nextUpdate,
-                    calculateInterval = value.fetchInterval?.toLong(),
-                    initialized = value.initialized,
-                    viewer = value.viewerFlags,
-                    chapterFlags = value.chapterFlags,
-                    coverLastModified = value.coverLastModified,
-                    dateAdded = value.dateAdded,
-                    mangaId = value.id,
-                    updateStrategy = value.updateStrategy?.let(UpdateStrategyColumnAdapter::encode),
-                    version = value.version,
-                    isSyncing = 0,
-                    notes = value.notes,
-                    isNovel = value.isNovel,
-                    memo = value.memo?.let(MemoColumnAdapter::encode),
-                )
-            }
-            val favoriteChangedIds = mangaUpdates.filter { it.favorite != null }.map { it.id }
-            if (favoriteChangedIds.isNotEmpty()) {
-                favoriteChangedIds.forEach { id ->
-                    database.mangasQueries.recomputeAggregatesForManga(id)
-                }
+        mangaUpdates.forEach { value ->
+            val genre = if (normalizeTags) value.genre?.let { normalizeTagList(it) } else value.genre
+            database.mangasQueries.update(
+                source = value.source,
+                url = value.url,
+                artist = value.artist,
+                author = value.author,
+                description = value.description,
+                genre = genre?.let(StringListColumnAdapter::encode),
+                title = value.title,
+                alternativeTitles = value.alternativeTitles?.let(AlternativeTitlesColumnAdapter::encode),
+                status = value.status,
+                thumbnailUrl = value.thumbnailUrl,
+                favorite = value.favorite,
+                lastUpdate = value.lastUpdate,
+                nextUpdate = value.nextUpdate,
+                calculateInterval = value.fetchInterval?.toLong(),
+                initialized = value.initialized,
+                viewer = value.viewerFlags,
+                chapterFlags = value.chapterFlags,
+                coverLastModified = value.coverLastModified,
+                dateAdded = value.dateAdded,
+                mangaId = value.id,
+                updateStrategy = value.updateStrategy?.let(UpdateStrategyColumnAdapter::encode),
+                version = value.version,
+                isSyncing = 0,
+                notes = value.notes,
+                isNovel = value.isNovel,
+                memo = value.memo?.let(MemoColumnAdapter::encode),
+            )
+        }
+        val favoriteChangedIds = mangaUpdates.filter { it.favorite != null }.map { it.id }
+        if (favoriteChangedIds.isNotEmpty()) {
+            favoriteChangedIds.forEach { id ->
+                database.mangasQueries.recomputeAggregatesForManga(id)
             }
         }
+    }
+
+    private fun updatesCommitted(mangaUpdates: Array<out MangaUpdate>) {
         // Always invalidate library cache since libraryGrid reads title, genre, cover,
         // status, etc. directly from mangas table - any field change may affect library display
         invalidateLibraryCacheInternal()

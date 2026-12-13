@@ -20,7 +20,9 @@ class JsSourceBrowseParsingTest {
         val result = JsSource.parseBrowseResponse(
             """{"items":[{"title":"Novel","path":" //raw//path/#chapter/ ","cover":"cover.jpg"}],"hasNextPage":false}""",
         )
-        assertEquals(listOf(JsSource.ParsedBrowseNovel("Novel", " //raw//path/#chapter/ ", "cover.jpg")), result.novels)
+        assertEquals(listOf(" //raw//path/#chapter/ "), result.novels.map { it.path })
+        assertEquals("Novel", result.novels.single().metadata?.title)
+        assertEquals("cover.jpg", result.novels.single().metadata?.cover)
         assertEquals(false, result.hasNextPage)
         assertEquals(
             emptyList<JsSource.ParsedBrowseNovel>(),
@@ -62,10 +64,10 @@ class JsSourceBrowseParsingTest {
     }
 
     @Test
-    fun `browse timeout becomes ordinary failure but caller cancellation propagates`() {
+    fun `plugin timeout becomes ordinary failure but caller cancellation propagates`() {
         assertThrows(TimeoutException::class.java) {
             runBlocking {
-                JsSource.callBrowseWithTimeout(timeoutMillis = 25) {
+                JsSource.callPluginWithTimeout(timeoutMillis = 25) {
                     delay(200)
                     "[]"
                 }
@@ -74,7 +76,7 @@ class JsSourceBrowseParsingTest {
 
         assertThrows(CancellationException::class.java) {
             runBlocking {
-                JsSource.callBrowseWithTimeout(timeoutMillis = 1_000) {
+                JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
                     throw CancellationException("caller cancelled")
                 }
             }
@@ -83,7 +85,7 @@ class JsSourceBrowseParsingTest {
         assertThrows(CancellationException::class.java) {
             runBlocking {
                 withTimeout(25) {
-                    JsSource.callBrowseWithTimeout(timeoutMillis = 1_000) {
+                    JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
                         delay(200)
                         "[]"
                     }
@@ -93,10 +95,10 @@ class JsSourceBrowseParsingTest {
     }
 
     @Test
-    fun `a nested deadline is not mistaken for the browse adapter's own timeout`() {
+    fun `a nested deadline is not mistaken for the plugin call's own timeout`() {
         assertThrows(TimeoutCancellationException::class.java) {
             runBlocking {
-                JsSource.callBrowseWithTimeout(timeoutMillis = 1_000) {
+                JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
                     withTimeout(25) {
                         delay(200)
                         "[]"

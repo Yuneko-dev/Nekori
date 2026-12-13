@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsplugin.source.applyJsImageRequestInit
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.ChapterEditTarget
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderNavigationRequest
 import eu.kanade.tachiyomi.ui.reader.ReaderNavigationSource
@@ -69,6 +70,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.HtmlUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ReaderChapterPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
@@ -85,6 +87,9 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.NovelPageCurlTurnD
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.NovelPageCurlView
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.finishAfterVisualState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.proxy.NovelReaderProxyServer
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestDeniedException
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
+import eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy
 import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.setUserAgent
@@ -124,6 +129,7 @@ import logcat.LogPriority
 import logcat.logcat
 import okhttp3.Request
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -161,6 +167,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var readerConfigJson: JsonObject? = null
     private var pendingErrorFeedback: JsonObject? = null
     private var expectingBridgeDocumentStart = false
+    private lateinit var documentStartScript: NovelReaderDocumentStartScript
+    private var currentDocumentPolicy: NovelReaderDocumentPolicy? = null
+
+    @Volatile private var currentSourceContext: JsSource.DocumentContext? = null
+
+    @Volatile private var documentRequestScope: ChapterRequestScope? = null
     private var loadingIndicator: ReaderProgressIndicator? = null
     private val preferences: ReaderPreferences by injectLazy()
     private val translationPreferences: TranslationPreferences by injectLazy()
@@ -174,9 +186,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val contentPipeline = ContentPipeline(preferences, ::onReplacementRuleSkipped)
     private val assetLoader = NovelWebViewAssetLoader(activity.assets)
     private var proxyServer: NovelReaderProxyServer? = null
-    private val pluginAllowsInfiniteScroll by lazy {
-        (activity.viewModel.getSource() as? JsSource)?.allowsInfiniteScroll ?: true
-    }
+    private var pluginAllowsInfiniteScroll = true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -326,6 +336,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // removeFirst / clear) - they keep the cursor and id-set in sync.
     private val loadedChapters: List<ReaderChapter> get() = chapterQueue.all
     private val loadedChapterIds: Set<Long> get() = chapterQueue.loadedIds
+    private val editTargets = mutableMapOf<Long, ChapterEditTarget>()
     private var currentChapterIndex: Int
         get() = chapterQueue.currentIndex
         set(value) {
@@ -346,6 +357,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         private set
     private var isEditingMode = false
     private var editRequestGeneration = 0L
+    private enum class EditSave { REQUESTED, WRITING }
+    private var editSave: EditSave? = null
     private var loadedDocumentHasChapter = false
     val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var activeFindQuery = ""
@@ -543,17 +556,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     init {
-        proxyServer = if (preferences.novelWebViewLocalProxyEnabled.get()) {
-            runCatching {
-                NovelReaderProxyServer(networkHelper.client).also(NovelReaderProxyServer::start)
-            }.onFailure { error ->
-                logcat(LogPriority.ERROR) {
-                    "NovelWebViewViewer: Failed to start local reader proxy: ${error.stackTraceToString()}"
-                }
-            }.getOrNull()
-        } else {
-            null
-        }
         ttsController = TtsController(
             context = activity,
             preferences = preferences,
@@ -855,6 +857,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         // A source-origin page is trusted only for the document we configured.
                         // Tear down its native channel before allowing any external top-level load.
                         readerBridge.endDocument()
+                        retireDocumentPolicy()
                         expectingBridgeDocumentStart = false
                         protectedMediaPlaybackArmed = false
                         protectedMediaPlaybackOrigin = null
@@ -895,7 +898,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (::styler.isInitialized) styler.resetScriptState()
-                    if (!expectingBridgeDocumentStart) readerBridge.endDocument()
+                    if (!expectingBridgeDocumentStart) {
+                        readerBridge.endDocument()
+                        retireDocumentPolicy()
+                    }
                     expectingBridgeDocumentStart = false
                     protectedMediaPlaybackArmed = false
                     // The new document has not installed the reader gesture module yet.
@@ -1079,6 +1085,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             onRequest = ::handleReaderRequest,
             onError = { inlineFeedback.showInlineError(it) },
         )
+        documentStartScript = NovelReaderDocumentStartScript(webView)
 
         styler = NovelWebViewStyler(
             context = activity,
@@ -1160,9 +1167,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     if (webChapterContentReady) inlineFeedback.showInlineError(message) else activity.toast(message)
                 }
                 "edit.changed" -> if (isEditingMode) activity.viewModel.setHasUnsavedChanges(true)
-                "edit.save" -> payload.string("content")
-                    ?.takeIf(::isAllowedEditPayload)
-                    ?.let(activity.viewModel::saveEditedChapterContent)
+                "edit.save" -> if (editSave == EditSave.REQUESTED) {
+                    payload.string("content")?.takeIf(::isAllowedEditPayload)?.let(::persistEdit)
+                }
                 "scroll.progressPersist" -> payload.float("progress")?.let {
                     onScrollProgress(it, payload["atEnd"] == JsonPrimitive(true))
                 }
@@ -1582,6 +1589,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.destroy()
         curlController.destroy()
         imageCache.clear()
+        retireDocumentPolicy()
         proxyServer?.close()
         proxyServer = null
 
@@ -1690,16 +1698,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         activity.showReadingMode(isPagedMode())
         if (!isInfiniteScrollEnabled()) {
-            val currentChapter = currentChapters?.currChapter?.chapter
-            val nextChapter = currentChapters?.nextChapter?.chapter
-            styler.injectNextChapterButton(
-                chapterName = currentChapter?.let {
-                    activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
-                }.orEmpty(),
-                nextChapterName = nextChapter?.let {
-                    activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
-                },
-            )
+            showNextChapterButton(currentChapters?.currChapter, currentChapters?.nextChapter)
         }
         // Real content rendered (docState = READY above); TTS may now read the body.
         dispatchLoadingChapter(false)
@@ -1803,7 +1802,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     fun reloadWithTranslation() {
         val page = currentPage ?: return
-        if (page.text.isNullOrBlank()) {
+        if (page.text.isNullOrBlank() && page.chapterContent?.isDocumentProducer != true) {
             activity.viewModel.reloadChapter(fromSource = true)
             return
         }
@@ -1828,6 +1827,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             abortPendingTtsOnLoadFailure(forceStop = true)
             currentPage = null
             chapterQueue.clear()
+            editTargets.clear()
             readerBridge.updateChapters(emptyList())
             displayError(chapterError.error)
             return
@@ -1850,13 +1850,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         if (!isInfiniteScrollEnabled() || loadedChapterIds.isEmpty()) {
             chapterQueue.clear()
+            editTargets.clear()
             readerBridge.updateChapters(emptyList())
             currentChapterIndex = 0
         }
-        if (page.status == Page.State.Ready && page.text.isNullOrBlank()) {
+        if (page.status == Page.State.Ready && page.text.isNullOrBlank() &&
+            page.chapterContent?.isDocumentProducer != true
+        ) {
             page.status = Page.State.Queue
         }
-        if (page.status == Page.State.Ready && !page.text.isNullOrEmpty()) {
+        if (page.status == Page.State.Ready &&
+            (!page.text.isNullOrEmpty() || page.chapterContent?.isDocumentProducer == true)
+        ) {
             displayContent(chapters.currChapter, page)
             activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
             return
@@ -1898,7 +1903,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         showTranslationLoading: Boolean = true,
     ) {
         val rawContent = page.text
-        if (rawContent.isNullOrBlank()) {
+        val producer = page.chapterContent?.isDocumentProducer == true
+        if (rawContent == null || (rawContent.isBlank() && !producer)) {
             displayError(Exception(activity.stringResource(TDMR.strings.novel_error_empty_chapter)))
             return
         }
@@ -1915,7 +1921,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val job = scope.launch {
             try {
                 if (showTranslationLoading && activity.isTranslationEnabled()) {
-                    val labelRes = if (activity.hasCachedTranslation(chapterId)) {
+                    val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(page.chapterPolicy)
+                    val labelRes = if (activity.hasCachedTranslation(chapterId, cacheAllowed)) {
                         TDMR.strings.novel_chapter_translating_from_cache
                     } else {
                         TDMR.strings.novel_chapter_translating_from_api
@@ -1932,8 +1939,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         prepared.directives,
                         prepared.direction,
                         prepared.language,
+                        prepared.documentPolicy,
+                        prepared.sourceContext,
                     )
                     chapterQueue.reset(chapter)
+                    editTargets[chapterId] = prepared.editTarget
                     readerBridge.updateChapters(loadedChapterIds)
                     if (prepared.directives.noCache) page.text = null
                 }
@@ -1947,10 +1957,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private data class PreparedChapterContent(
+        val editTarget: ChapterEditTarget,
         val processed: ProcessedContent,
         val directives: NovelWebViewChapterDirectives,
         val direction: NovelContentDirection,
         val language: String,
+        val documentPolicy: NovelReaderDocumentPolicy,
+        val sourceContext: JsSource.DocumentContext?,
+        val requiresDocumentNavigation: Boolean,
     )
 
     private suspend fun prepareChapterContent(
@@ -1968,9 +1982,58 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             chapter.chapter.name,
             replacementTarget = activity.viewModel.manga?.let { ReplacementTarget(it.source, it.url) },
         )
+        val chapterPolicy = requireNotNull(page.chapterPolicy) { "Missing typed chapter policy" }
+        // Snapshot the original payload before translation, script execution or page recycling.
+        val isDocumentProducer = chapterPolicy.withHtml(rawContent).isDocumentProducer
+        val source = activity.viewModel.getSource()
+        val localVideo = page.chapterContent?.let(NovelWebViewChapterDirectives::fromContent)?.localVideo != null
+        val downloaded = page.chapter.pageLoader is DownloadPageLoader
+        val needsLivePolicy = !downloaded ||
+            ReaderChapterPolicy.downloadNeedsLivePolicy(chapterPolicy, localVideo, isAppend)
+        val sourceContext = when {
+            !needsLivePolicy -> null
+            downloaded -> activity.viewModel.requirePluginSource().captureDocumentContext()
+            else -> page.sourceDocumentContext ?: (source as? JsSource)?.captureDocumentContext()?.also {
+                page.sourceDocumentContext = it
+            }
+        }
+        check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
+            "Plugin document context expired"
+        }
+        check(isAppend || localVideo || chapterPolicy.injectDocumentStartJavaScript == null || sourceContext != null) {
+            "Active plugin policy is required for this chapter's document-start script"
+        }
+        val documentPolicy = NovelReaderDocumentPolicy.prepare(
+            (
+                if (needsLivePolicy) {
+                    resolveWebViewBaseUrl(chapter.chapter.url, sourceContext)
+                } else {
+                    NovelWebViewChapterMeta.resolveWebViewBaseUrl(
+                        chapter.chapter.url,
+                        activity.viewModel.manga?.url,
+                        (source as? JsSource)?.baseUrl,
+                    )
+                }
+                )
+                ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL,
+            if (localVideo) chapterPolicy.copy(origin = null, injectDocumentStartJavaScript = null) else chapterPolicy,
+            { origin -> sourceContext?.let { authorizeSourceDocumentOrigin(it, origin) } ?: false },
+            localVideo = localVideo,
+        )
+        if (!isAppend && documentPolicy.injectDocumentStartJavaScript != null) {
+            check(authorizeSourceDocumentOrigin(requireNotNull(sourceContext), documentPolicy.origin)) {
+                "Chapter script origin is not permitted"
+            }
+        }
+        val incompatibleAppend = isAppend &&
+            (
+                currentDocumentPolicy?.requiresDocumentNavigation(documentPolicy) != false ||
+                    !ReaderChapterPolicy.sharesRequestContext(currentSourceContext, sourceContext)
+                )
+        val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(page.chapterPolicy)
         val translator: (suspend (String) -> String)? =
-            if (activity.isTranslationEnabled()) {
-                { content -> activity.translateContentIfEnabled(content, chapterId) }
+            if (activity.isTranslationEnabled() && !isDocumentProducer && !incompatibleAppend) {
+                { content -> activity.translateContentIfEnabled(content, chapterId, cacheAllowed) }
             } else {
                 null
             }
@@ -2003,10 +2066,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 )
             }
             PreparedChapterContent(
+                editTarget = ChapterEditTarget(
+                    chapter.chapter.name,
+                    chapter.chapter.url,
+                    chapter.chapter.scanlator,
+                    chapterPolicy,
+                    isDocumentProducer,
+                ),
                 processed = processed,
                 directives = directives,
                 direction = detectNovelContentDirection(processed.text, contentLanguage),
                 language = contentLanguage,
+                documentPolicy = documentPolicy,
+                sourceContext = sourceContext,
+                requiresDocumentNavigation = incompatibleAppend,
             )
         }
         imageCache.schedulePrefetch(prepared.processed.text, chapter.chapter.id, page.chapter.pageLoader, page.chapter)
@@ -2065,6 +2138,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         directives: NovelWebViewChapterDirectives = NovelWebViewChapterDirectives(),
         direction: NovelContentDirection = NovelContentDirection.LTR,
         language: String = "",
+        documentPolicy: NovelReaderDocumentPolicy? = null,
+        sourceContext: JsSource.DocumentContext? = null,
     ) {
         beginDocumentTransition(chapter != null)
         activity.closeFindInPage(this)
@@ -2075,11 +2150,37 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val chapterId = chapterModel?.id ?: -1L
         val chapterPath = chapterModel?.url.orEmpty()
 
+        styler.bindSourceDocument(
+            sourceContext,
+            scriptsAllowed = directives.localVideo == null,
+            offlineSource = (activity.viewModel.getSource() as? JsSource).takeIf { sourceContext == null },
+        )
         val stylePayload = styler.buildPayload()
         webView.setBackgroundColor(stylePayload.backgroundColor)
         container.setBackgroundColor(stylePayload.backgroundColor)
 
-        val baseUrl = resolveWebViewBaseUrl(chapterPath) ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
+        val preparedPolicy = documentPolicy ?: NovelReaderDocumentPolicy.prepare(
+            resolveWebViewBaseUrl(chapterPath, sourceContext) ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL,
+            eu.kanade.tachiyomi.source.model.ChapterContentPolicy(),
+            { false },
+        )
+        val baseUrl = preparedPolicy.baseUrl
+        currentDocumentPolicy = preparedPolicy
+        currentSourceContext = sourceContext
+        documentRequestScope = when {
+            sourceContext != null -> createDocumentRequestScope(sourceContext)
+            needsScopedRequests() -> ChapterRequestScope(authorizeRemote = { throw ChapterRequestDeniedException() })
+            else -> null
+        }
+        proxyServer = if (preferences.novelWebViewLocalProxyEnabled.get()) {
+            NovelReaderProxyServer(
+                if (sourceContext != null) networkHelper.jsPluginClient else networkHelper.client,
+                documentOrigin = preparedPolicy.origin,
+                requestScope = documentRequestScope,
+            ).also(NovelReaderProxyServer::start)
+        } else {
+            null
+        }
         val documentId = readerBridge.beginDocument(baseUrl, listOf(chapterId))
 
         invalidateChapterRecovery()
@@ -2087,8 +2188,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         chapter?.let(chapterQueue::reset)
         readerBridge.updateChapters(loadedChapterIds)
         currentChapterIndex = 0
+        // A cold offline reader may have started with a stub. Bind capabilities to the new document.
+        pluginAllowsInfiniteScroll = (sourceContext?.source ?: activity.viewModel.getSource() as? JsSource)
+            ?.allowsInfiniteScroll ?: true
         currentDocumentIsVideo = directives.isVideo
         currentDocumentNoPrefetch = directives.noPrefetch
+        reachedNovelEnd = false
+        nextRequiresDocumentNavigation = false
         currentDocumentDirection = direction
         currentLocalVideo = directives.localVideo?.let { fileName ->
             val loader = chapter?.pageLoader as? DownloadPageLoader
@@ -2129,12 +2235,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         isRestoringScroll = true
         lastSavedProgress = 0f
         lastPersistedPercent = -1
-        reachedNovelEnd = false
-        nextRequiresDocumentNavigation = false
         protectedMediaPlaybackOrigin = baseUrl?.let(Uri::parse)?.let {
             protectedMediaOrigin(it.scheme, it.host, it.port)
         }
         expectingBridgeDocumentStart = true
+        check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
+            "Plugin document context expired"
+        }
+        documentStartScript.replaceForDocument(preparedPolicy)
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
         launchLocalVideo()
     }
@@ -2165,10 +2273,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ?.also { cachedMangaUrl = it }
     }
 
-    private suspend fun resolveWebViewBaseUrl(chapterUrl: String?): String? {
-        val source = activity.viewModel.getSource()
+    private suspend fun resolveWebViewBaseUrl(
+        chapterUrl: String?,
+        context: JsSource.DocumentContext? = null,
+    ): String? {
+        val source = context?.source ?: activity.viewModel.getSource()
         val sourceBaseUrl = when (source) {
-            is JsSource -> source.baseUrl.takeIf(String::isNotBlank)
+            is JsSource -> (context?.metadata?.baseUrl ?: source.baseUrl).takeIf(String::isNotBlank)
             is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl.takeIf(String::isNotBlank)
             else -> null
         }
@@ -2178,7 +2289,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         } else {
             chapterUrl
         }
-        val base = NovelWebViewChapterMeta.resolveWebViewBaseUrl(externalChapterUrl, resolvedMangaUrl(), sourceBaseUrl)
+        val novelUrl = if (source is JsSource) {
+            activity.viewModel.manga?.url?.let { source.resolveUrl(it, isNovel = true) }
+        } else {
+            resolvedMangaUrl()
+        }
+        check(context == null || context.source.isCurrent(context)) { "Plugin document context expired" }
+        val base = NovelWebViewChapterMeta.resolveWebViewBaseUrl(externalChapterUrl, novelUrl, sourceBaseUrl)
         return if (source is JsSource) {
             base
         } else {
@@ -2186,6 +2303,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 networkHelper.domainForwarding.rewrite(it, fromJsPlugin = false)
             }
         }
+    }
+
+    private fun needsScopedRequests(): Boolean {
+        val source = activity.viewModel.getSource()
+        return source is JsSource || source is StubSource
     }
 
     private fun interceptNetworkRequest(request: WebResourceRequest): WebResourceResponse? {
@@ -2198,7 +2320,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         val looksLikeImage = IMAGE_URL_REGEX.containsMatchIn(request.url.path.orEmpty())
         val imageRequestInit = if (acceptsImages || looksLikeImage) {
-            (activity.viewModel.getSource() as? JsSource)?.currentImageRequestInit()
+            currentSourceContext?.imageRequestInit
         } else {
             null
         }
@@ -2208,7 +2330,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return null
         }
 
+        val requestOwner = documentRequestScope
         return runCatching {
+            if (requestOwner == null && needsScopedRequests()) {
+                throw ChapterRequestDeniedException()
+            }
             val networkRequest = Request.Builder().apply {
                 url(url)
                 request.requestHeaders.forEach { (name, value) -> header(name, value) }
@@ -2218,7 +2344,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     head()
                 }
             }.build()
-            val response = networkHelper.client.newCall(networkRequest).execute()
+            val client = if (currentSourceContext != null) networkHelper.jsPluginClient else networkHelper.client
+            val call = requestOwner?.newCall(client, networkRequest)
+                ?: networkHelper.client.newCall(networkRequest)
+            val response = try {
+                call.execute()
+            } catch (error: Throwable) {
+                requestOwner?.release(call)
+                throw error
+            }
             val responseBody = response.body
             val contentType = responseBody.contentType()
             WebResourceResponse(
@@ -2227,15 +2361,25 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 response.code,
                 response.message.ifBlank { "OK" },
                 response.headers.toMultimap().mapValues { (_, values) -> values.joinToString(", ") },
-                responseBody.byteStream(),
+                object : java.io.FilterInputStream(responseBody.byteStream()) {
+                    override fun close() {
+                        try {
+                            super.close()
+                        } finally {
+                            response.close()
+                            requestOwner?.release(call)
+                        }
+                    }
+                },
             )
-        }.getOrElse {
-            logcat(LogPriority.WARN) { "Failed to load WebView resource $url: ${it.message}" }
+        }.getOrElse { error ->
+            val denied = error is ChapterRequestDeniedException
+            logcat(LogPriority.WARN) { "Failed to load a reader resource (${error.javaClass.simpleName})" }
             WebResourceResponse(
                 "text/plain",
                 "UTF-8",
-                502,
-                "Bad Gateway",
+                if (denied) 403 else 502,
+                if (denied) "Forbidden" else "Bad Gateway",
                 emptyMap(),
                 ByteArray(0).inputStream(),
             )
@@ -2367,7 +2511,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     )
                     put("loadingChapter", mode == "reader" && !webChapterContentReady)
                     put("loadingNext", mode == "reader" && isLoadingNext)
-                    put("noMoreChapters", mode != "reader" || reachedNovelEnd)
+                    put("noMoreChapters", mode != "reader" || reachedNovelEnd || nextRequiresDocumentNavigation)
                 },
             )
             put("markShortChapterAsRead", preferences.novelMarkShortChapterAsRead.get())
@@ -2910,6 +3054,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun beginDocumentTransition(hasChapter: Boolean) {
+        retireDocumentPolicy()
         resetReadingEndProof()
         geometricEndChapterId = null
         shortChapterFitId = null
@@ -2917,6 +3062,25 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         docState = DocState.LOADING
         loadedDocumentHasChapter = hasChapter
     }
+
+    /** Retire only this document's script/token/native calls; shared clients/TTS/session stay owned upstream. */
+    private fun retireDocumentPolicy() {
+        editTargets.clear()
+        if (::documentStartScript.isInitialized) documentStartScript.clear()
+        proxyServer?.close()
+        proxyServer = null
+        documentRequestScope?.close()
+        documentRequestScope = null
+        currentDocumentPolicy = null
+        currentSourceContext = null
+        if (::styler.isInitialized) styler.bindSourceDocument(null)
+    }
+
+    private fun authorizeSourceDocumentOrigin(context: JsSource.DocumentContext, origin: String): Boolean =
+        PluginChapterRequestPolicy(context, networkHelper).allowsOrigin(origin)
+
+    private fun createDocumentRequestScope(context: JsSource.DocumentContext) =
+        PluginChapterRequestPolicy(context, networkHelper).newRequestScope()
 
     private fun hideEditKeyboard() {
         webView.clearFocus()
@@ -2926,6 +3090,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun endEditingForDocumentChange() {
         ++editRequestGeneration
+        editSave = null
         activity.viewModel.setHasUnsavedChanges(false)
         if (!isEditingMode) return
         isEditingMode = false
@@ -2940,12 +3105,38 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun isCurrentEdit(request: Long, documentId: String?): Boolean =
         !isDestroyed && isEditingMode && editRequestGeneration == request && readerBridge.documentId == documentId
 
+    private fun persistEdit(content: String) {
+        val request = editRequestGeneration
+        val documentId = readerBridge.documentId
+        editSave = EditSave.WRITING
+        // Appends are admitted only into the same request context. Capture it once for the entire document.
+        activity.viewModel.saveEditedChapterContent(content, editTargets.toMap(), currentSourceContext) { saved ->
+            if (!isCurrentEdit(request, documentId)) return@saveEditedChapterContent
+            editSave = null
+            if (saved) {
+                finishEditing()
+                editModeEnded.tryEmit(Unit)
+            } else {
+                retryEditing()
+            }
+        }
+    }
+
+    private fun retryEditing() {
+        editSave = null
+        activity.toast(activity.stringResource(TDMR.strings.error_saving_edits))
+        // edit.exit leaves the edited HTML in place; re-enable it without reloading the old download.
+        toggleEditMode(true)
+    }
+
     fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean {
+        if (editSave != null) return false
         if (isEditing) {
             val reason = novelEditBlockedReason(
                 isError = docState == DocState.ERROR,
                 isReady = docState == DocState.READY,
-                hasChapter = loadedDocumentHasChapter,
+                hasChapter = loadedDocumentHasChapter &&
+                    (activity.viewModel.isPreview || editTargets.values.none { it.isDocumentProducer }),
             )
             if (reason != null) {
                 activity.toast(activity.stringResource(reason))
@@ -2973,17 +3164,31 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
             return isEditingMode
         }
+        if (save) {
+            val request = ++editRequestGeneration
+            val documentId = readerBridge.documentId
+            editSave = EditSave.REQUESTED
+            executeReaderCommand(readerCommand("edit.exit")) {
+                // The reader emits edit.save before acknowledging exit. A missing payload is not a save.
+                if (isCurrentEdit(request, documentId) && editSave == EditSave.REQUESTED) retryEditing()
+            }
+        } else {
+            executeReaderCommand(readerCommand("edit.discard"))
+            finishEditing()
+            activity.viewModel.reloadChapter(fromSource = false)
+        }
+        return true
+    }
+
+    private fun finishEditing() {
         ++editRequestGeneration
         isEditingMode = false
         activity.viewModel.setHasUnsavedChanges(false)
-        executeReaderCommand(readerCommand(if (save) "edit.exit" else "edit.discard"))
         patchReaderState(buildJsonObject { put("editing", false) })
         updateChapterMetaJs()
         executeReaderCommand(NovelWebViewReadingCommands.blurSelection())
         hideEditKeyboard()
         styler.setBionicReading(preferences.novelBionicReading.get())
-        if (!save) activity.viewModel.reloadChapter(fromSource = false)
-        return true
     }
 
     private fun showEditKeyboard(request: Long, documentId: String?) {
@@ -3024,9 +3229,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         readerCommand("chapter.setNoMore", buildJsonObject { put("value", value) }),
     )
 
-    private fun markNextDocumentNavigationBoundary() {
+    private fun showNextChapterButton(current: ReaderChapter?, next: ReaderChapter?) {
+        fun label(item: ReaderChapter?) = item?.chapter?.let {
+            activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+        }
+        styler.injectNextChapterButton(label(current).orEmpty(), label(next))
+    }
+
+    private fun markNextDocumentNavigationBoundary(next: ReaderChapter) {
         nextRequiresDocumentNavigation = true
         setJsNoMoreChapters(true)
+        // Vertical scrolling stops requesting chapters here; offer an explicit full-document transition.
+        if (!isPagedMode()) showNextChapterButton(loadedChapters.lastOrNull(), next)
     }
 
     private fun liftRestoreGuard(token: Int) {
@@ -3047,15 +3261,27 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private suspend fun awaitPageText(page: ReaderPage, loader: PageLoader, timeoutMs: Long): Boolean =
-        NovelPageLoader.awaitPageText("NovelWebViewViewer", page, loader, timeoutMs, scope)
+        NovelPageLoader.awaitPageText(
+            "NovelWebViewViewer",
+            page,
+            loader,
+            timeoutMs,
+            scope,
+            allowDocumentProducer = true,
+        )
 
     private suspend fun appendContentImmediate(
         chapter: ReaderChapter,
         page: ReaderPage,
     ): Boolean {
         if (isDestroyed) return false
+        val owner = currentDocumentPolicy ?: return false
 
         val rawContent = page.text
+        if (page.chapterContent?.isDocumentProducer == true) {
+            markNextDocumentNavigationBoundary(chapter)
+            return false
+        }
         if (rawContent.isNullOrBlank()) {
             showNextChapterError(Exception(activity.stringResource(TDMR.strings.novel_error_empty_chapter)))
             return false
@@ -3064,16 +3290,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val chapterId = chapter.chapter.id ?: return false
 
         val prepared = prepareChapterContent(chapter, page, rawContent, isAppend = true)
-        if (prepared.directives.isVideo || prepared.directives.noPrefetch) {
-            markNextDocumentNavigationBoundary()
-            return false
-        }
-
         return withContext(Dispatchers.Main) {
-            if (isDestroyed || !isInfiniteScrollEnabled()) return@withContext false
+            if (isDestroyed || currentDocumentPolicy !== owner || !isInfiniteScrollEnabled()) return@withContext false
+            if (prepared.requiresDocumentNavigation || prepared.directives.isVideo || prepared.directives.noPrefetch) {
+                markNextDocumentNavigationBoundary(chapter)
+                return@withContext false
+            }
             // Queue add and DOM insert share one guard so the same chapter cannot be inserted twice.
             if (!loadedChapterIds.contains(chapterId)) {
                 chapterQueue.append(chapter)
+                editTargets[chapterId] = prepared.editTarget
                 readerBridge.updateChapters(loadedChapterIds)
                 appendHtmlContent(
                     prepared.processed,
@@ -3483,6 +3709,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun invalidateLoadedChapters() {
         cancelTtsChapterPreparation()
         chapterQueue.clear()
+        editTargets.clear()
         readerBridge.updateChapters(emptyList())
     }
 
@@ -3566,7 +3793,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // stopTts() right after appendNextChapterIfAvailable() sets reachedNovelEnd on a genuine
         // "no next chapter" result, and resetting it here would let the next scroll event re-fetch
         // and re-show the "No next chapter available" error a second time.
-        if (!reachedNovelEnd) {
+        if (!reachedNovelEnd && !nextRequiresDocumentNavigation) {
             setJsNoMoreChapters(false)
         }
     }

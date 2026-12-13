@@ -208,13 +208,19 @@ class DownloadManager(
      * @param chapter the downloaded chapter.
      * @return the list of pages from the chapter.
      */
-    fun buildPageList(source: Source, manga: Manga, chapter: Chapter): List<Page> {
-        val chapterDir = provider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, manga.title, source)
-        logcat {
-            "buildPageList: chapterDir=$chapterDir, exists=${chapterDir?.exists()}, isDir=${chapterDir?.isDirectory}"
-        }
-
-        val allFiles = chapterDir?.listFiles().orEmpty()
+    fun buildPageList(
+        source: Source,
+        manga: Manga,
+        chapter: Chapter,
+        chapterFiles: List<UniFile>? = null,
+    ): List<Page> {
+        val allFiles = chapterFiles ?: provider.findChapterDir(
+            chapter.name,
+            chapter.scanlator,
+            chapter.url,
+            manga.title,
+            source,
+        )?.listFiles()?.toList().orEmpty()
         logcat { "buildPageList: found ${allFiles.size} files in directory" }
         allFiles.forEach { file ->
             logcat { "  - file: ${file.name}, isFile=${file.isFile}, isHtml=${file.name.isHtmlContentFileName()}" }

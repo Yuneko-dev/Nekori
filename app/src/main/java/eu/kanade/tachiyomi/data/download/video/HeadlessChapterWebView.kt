@@ -10,7 +10,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderBridge
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentStartScript
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewAssetLoader
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
 import eu.kanade.tachiyomi.util.system.setUserAgent
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,9 +30,12 @@ internal class HeadlessChapterWebView(
     userAgent: String,
     private val events: SendChannel<VideoDownloadEvent>,
     private val onActivity: () -> Unit,
+    private val requestScope: ChapterRequestScope? = null,
 ) : WebView(context.applicationContext) {
 
     private val assetLoader = NovelWebViewAssetLoader(context.assets)
+    private val documentStartScript = NovelReaderDocumentStartScript(this)
+    private var expectingDocumentStart = false
     private val readerBridge = NovelReaderBridge(
         webView = this,
         onReady = onActivity,
@@ -57,7 +63,19 @@ internal class HeadlessChapterWebView(
         onError = { events.trySend(VideoDownloadEvent.Error("runtime", it)) },
     )
 
-    fun prepareDocument(baseUrl: String): String = readerBridge.beginDocument(baseUrl, listOf(0L))
+    fun prepareDocument(policy: NovelReaderDocumentPolicy): String {
+        documentStartScript.clear()
+        val documentId = readerBridge.beginDocument(policy.baseUrl, listOf(0L))
+        documentStartScript.replaceForDocument(policy)
+        expectingDocumentStart = true
+        return documentId
+    }
+
+    private fun retireDocument() {
+        documentStartScript.clear()
+        readerBridge.endDocument()
+        requestScope?.close()
+    }
 
     init {
         setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false)
@@ -71,7 +89,7 @@ internal class HeadlessChapterWebView(
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 if (request?.isForMainFrame != true) return false
-                readerBridge.endDocument()
+                retireDocument()
                 events.trySend(
                     VideoDownloadEvent.Error(
                         "navigation",
@@ -89,9 +107,14 @@ internal class HeadlessChapterWebView(
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                readerBridge.endDocument()
+                retireDocument()
                 events.trySend(VideoDownloadEvent.Error("renderer", "Video download renderer stopped"))
                 return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                if (!expectingDocumentStart) retireDocument()
+                expectingDocumentStart = false
             }
         }
     }
@@ -101,7 +124,7 @@ internal class HeadlessChapterWebView(
     }
 
     override fun destroy() {
-        readerBridge.endDocument()
+        retireDocument()
         super.destroy()
     }
 }

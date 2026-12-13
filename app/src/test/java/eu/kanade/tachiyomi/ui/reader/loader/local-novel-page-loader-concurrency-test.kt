@@ -88,6 +88,10 @@ class LocalNovelPageLoaderConcurrencyTest {
                     payload
                 }
             }
+            val documentContext = mockk<JsSource.DocumentContext>()
+            every { documentContext.source } returns source
+            coEvery { source.captureDocumentContext() } returns documentContext
+            every { source.isCurrent(documentContext) } returns true
             val loader = LocalNovelPageLoader(chapter, source, forceRefresh = true)
             val page = spyk(ReaderPage(0, "/c"))
             every { page.status } answers {

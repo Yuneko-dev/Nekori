@@ -112,12 +112,9 @@ not a rewrite.
 The full list lives in [NEKORI_CHANGELOG.md](./NEKORI_CHANGELOG.md). [CHANGELOG.md](./CHANGELOG.md) is Tsundoku's own
 release record and is kept identical to upstream so it merges cleanly.
 
-The WebView frontend is maintained in [app/tools/reader-runtime](./app/tools/reader-runtime/README.md).
-Its TypeScript modules and VanJS widgets build into Android assets and a reusable `@nekori/reader`
-package with declarations. The public `window.nekori` API replaces the old frontend globals while
-LNReader source-data contracts and saved CSS/JS snippet bytes remain supported. Legacy offline chapter
-markers are adapted in memory when loaded; downloaded files are left as stored. Gradle generates the
-bundled assets from the TypeScript source.
+The WebView frontend is maintained in [NekoriReader](https://github.com/Yuneko-dev/NekoriReader).
+The [Android host](./app/tools/reader-runtime/README.md) pins its Git commit and packed checksum.
+Gradle packages the shared reader assets without compiling the old in-tree TypeScript.
 
 The plugin SDK/core lives in [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI/tree/main/packages/api).
 `js-runtime/package.json` pins its Git commit and package subdirectory; the lockfile records the
@@ -125,6 +122,7 @@ resolved dependency. From this repository root, install it together with the And
 
 ```sh
 pnpm --dir js-runtime install --frozen-lockfile
+npm --prefix app/tools/reader-runtime run setup
 ```
 
 The allowlisted package preparation builds its ESM/declarations automatically; no sibling checkout
