@@ -65,12 +65,14 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
@@ -101,10 +103,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.reader.TtsSleepTimerDialog
 import eu.kanade.tachiyomi.ui.reader.NovelFindInPageState
 import eu.kanade.tachiyomi.ui.reader.TranslationUiStatus
 import eu.kanade.tachiyomi.ui.reader.setting.NovelPagePosition
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsSleepTimer
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Slider
@@ -189,6 +193,10 @@ fun NovelReaderAppBars(
     onTtsStartFromViewport: () -> Unit = {},
     onTtsPreviousParagraph: () -> Unit = {},
     onTtsNextParagraph: () -> Unit = {},
+    ttsSleepTimer: TtsSleepTimer.State = TtsSleepTimer.State.Off,
+    ttsAutoNextChapter: Boolean = true,
+    onStartTtsSleepTimer: (TtsSleepTimer.Request) -> Unit = {},
+    onCancelTtsSleepTimer: () -> Unit = {},
 
     isEditing: Boolean = false,
     onToggleEdit: () -> Unit = {},
@@ -284,6 +292,7 @@ fun NovelReaderAppBars(
                 }
 
                 if (!findInPageOpen && ttsEnabled && ttsControlsVisible) {
+                    var showSleepTimerDialog by remember { mutableStateOf(false) }
                     NovelTtsControlsOverlay(
                         isTtsActive = isTtsActive,
                         isTtsPaused = isTtsPaused,
@@ -291,10 +300,21 @@ fun NovelReaderAppBars(
                         onPrevParagraph = onTtsPreviousParagraph,
                         onNextParagraph = onTtsNextParagraph,
                         onStartFromViewport = onTtsStartFromViewport,
+                        sleepTimer = ttsSleepTimer,
+                        onSleepTimer = { showSleepTimerDialog = true },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = MaterialTheme.padding.small + ttsOverlayBottomPadding),
                     )
+                    if (showSleepTimerDialog && isTtsActive) {
+                        TtsSleepTimerDialog(
+                            timer = ttsSleepTimer,
+                            autoNextChapter = ttsAutoNextChapter,
+                            onStart = onStartTtsSleepTimer,
+                            onCancelTimer = onCancelTtsSleepTimer,
+                            onDismiss = { showSleepTimerDialog = false },
+                        )
+                    }
                 }
             }
 
@@ -971,6 +991,8 @@ private fun NovelTtsControlsOverlay(
     onPrevParagraph: () -> Unit,
     onNextParagraph: () -> Unit,
     onStartFromViewport: () -> Unit,
+    sleepTimer: TtsSleepTimer.State,
+    onSleepTimer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -1008,6 +1030,34 @@ private fun NovelTtsControlsOverlay(
                 contentDescription = stringResource(TDMR.strings.tts_next_paragraph),
                 modifier = Modifier.size(22.dp),
             )
+        }
+        if (isTtsActive) {
+            IconButton(onClick = onSleepTimer) {
+                Icon(
+                    Icons.Outlined.Timer,
+                    contentDescription = stringResource(TDMR.strings.tts_sleep_timer),
+                    tint = if (sleepTimer == TtsSleepTimer.State.Off) {
+                        LocalContentColor.current
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            val left = when (sleepTimer) {
+                is TtsSleepTimer.State.Time -> TtsSleepTimer.formatRemaining(sleepTimer.remainingMs)
+                is TtsSleepTimer.State.Chapters ->
+                    stringResource(TDMR.strings.tts_sleep_timer_chapters_short, sleepTimer.remaining)
+                TtsSleepTimer.State.Off -> null
+            }
+            if (left != null) {
+                Text(
+                    text = left,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
         }
     }
 }
