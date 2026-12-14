@@ -76,12 +76,10 @@ import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.library.components.MassImportDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
-import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.isNovelSource
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.extension.details.SourcePreferencesScreen
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
@@ -118,11 +116,7 @@ data class BrowseSourceScreen(
     val sourceId: Long,
     private val listingQuery: String?,
     val sessionId: String? = null,
-) : Screen(), AssistContentScreen {
-
-    private var assistUrl: String? = null
-
-    override fun onProvideAssistUrl() = assistUrl
+) : Screen() {
 
     @Composable
     override fun Content() {
@@ -156,11 +150,7 @@ data class BrowseSourceScreen(
         val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
         val jsPluginManager = remember { Injekt.get<eu.kanade.tachiyomi.jsplugin.JsPluginManager>() }
         LaunchedEffect(source.id, source.name, viewModel.sessionId) {
-            val sourceUrl = when (source) {
-                is eu.kanade.tachiyomi.jsplugin.source.JsSource -> source.baseUrl
-                is HttpSource -> source.baseUrl
-                else -> null
-            }
+            val sourceUrl = (source as? JsSource)?.baseUrl
             discordRpc.showSource(
                 sourceId = source.id,
                 sourceName = source.name,
@@ -282,35 +272,14 @@ data class BrowseSourceScreen(
             }
         }
         val onWebViewClick = f@{
-            val url: String
-            val name: String
-            val id: Long
-
-            when (source) {
-                is HttpSource -> {
-                    url = source.baseUrl
-                    name = source.name
-                    id = source.id
-                }
-                is eu.kanade.tachiyomi.jsplugin.source.JsSource -> {
-                    url = source.baseUrl
-                    name = source.name
-                    id = source.id
-                }
-                else -> return@f
-            }
-
+            if (source !is JsSource) return@f
             navigator.push(
                 WebViewScreen(
-                    url = url,
-                    initialTitle = name,
-                    sourceId = id,
+                    url = source.forSession(viewModel.sessionId).browserHomeUrl(),
+                    initialTitle = source.name,
+                    sourceId = source.id,
                 ),
             )
-        }
-
-        LaunchedEffect(source) {
-            assistUrl = (source as? HttpSource)?.getHomeUrl()
         }
 
         Scaffold(
@@ -871,7 +840,6 @@ data class BrowseSourceScreen(
                         resolvedSource.baseUrl,
                         manga.url,
                     )
-                    is HttpSource -> resolveRelativeUrl(resolvedSource.baseUrl, manga.url)
                     else -> manga.url
                 }
             }

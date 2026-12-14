@@ -644,11 +644,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             return@flow
                         }
 
-                        // Cheap DB pre-check before the throttle queue: on re-runs most URLs are
-                        // already in the library and would otherwise each pay the per-source delay
-                        // plus a network resolve just to be skipped one by one. A miss (resolved DB
-                        // url differs from the extracted path) falls through to the full path,
-                        // which re-checks after resolving.
+                        // Skip exact library matches before the per-source delay. The worker also
+                        // checks the other trailing-slash spelling for paths that miss here.
                         val preMatch = runCatching {
                             val raw = massImportInteractor.extractPathFromUrl(
                                 url,
@@ -1001,50 +998,21 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
     ): Boolean {
         // `false` = intentionally skipped (already in library); genuine failures must throw so
         // they're classified errored and captured for retry.
-        @Suppress("ktlint:standard:max-line-length")
         val rawPath = massImportInteractor.extractPathFromUrl(
             url,
             massImportInteractor.getSourceBaseUrl(source),
         )
         if (rawPath.isEmpty()) throw IllegalStateException("Could not extract a path from URL")
 
-        var finalUrl = rawPath
-        if (url.startsWith("http", ignoreCase = true)) {
-            // Only ResolvableSource gets a canonical-URL resolve; searching with the raw URL as a
-            // query never matched anything reliably and just burned a request per import.
-            val resolvedManga = runCatching {
-                withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-                    if (source is eu.kanade.tachiyomi.source.online.ResolvableSource &&
-                        source.getUriType(url) == eu.kanade.tachiyomi.source.online.UriType.Manga
-                    ) {
-                        source.getManga(url)
-                    } else {
-                        null
-                    }
-                }
-            }.getOrNull()
-            if (resolvedManga != null) {
-                try {
-                    if (resolvedManga.url.isNotEmpty()) {
-                        finalUrl = resolvedManga.url
-                    }
-                } catch (_: UninitializedPropertyAccessException) {
-                }
-            }
-        }
-
-        // finalUrl is the path spelled the way the user pasted it; JsSource is not a ResolvableSource,
-        // so the canonical-resolve above never runs for JS plugins. Probe the other trailing-slash
-        // spelling when the exact one misses, or both branches below add a second row for a page
-        // already in the library. Only runs for a genuinely new URL.
-        val existingManga = getMangaByUrlAndSourceId.await(finalUrl, source.id)
-            ?: MassImport.trailingSlashVariant(finalUrl)?.let { getMangaByUrlAndSourceId.await(it, source.id) }
+        // The pasted path may differ from the plugin's stored path by a trailing slash.
+        val existingManga = getMangaByUrlAndSourceId.await(rawPath, source.id)
+            ?: MassImport.trailingSlashVariant(rawPath)?.let { getMangaByUrlAndSourceId.await(it, source.id) }
         if (existingManga != null && existingManga.favorite) {
             return false
         }
         // Adopt the stored spelling so the rest of this import updates that row rather than
         // inserting a sibling that differs only by a trailing slash.
-        if (existingManga != null) finalUrl = existingManga.url
+        val finalUrl = existingManga?.url ?: rawPath
 
         if (!fetchDetails && !fetchChapters) {
             if (existingManga == null) {

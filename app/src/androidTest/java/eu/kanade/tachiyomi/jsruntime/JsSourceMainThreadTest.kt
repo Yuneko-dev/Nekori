@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.jsruntime
 
-import androidx.preference.ListPreference
-import androidx.preference.MultiSelectListPreference
-import androidx.preference.PreferenceManager
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
@@ -10,7 +11,10 @@ import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.ui.browse.extension.details.PluginSettingsViewModel
 import kotlinx.coroutines.runBlocking
+import mihon.source.model.PluginInputSchemaKind
+import mihon.source.model.PluginInputValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,10 +47,14 @@ class JsSourceMainThreadTest {
         var elapsedMillis = 0L
 
         instrumentation.runOnMainSync {
-            val context = instrumentation.targetContext
-            val screen = PreferenceManager(context).createPreferenceScreen(context)
-            elapsedMillis = measureTimeMillis {
-                source.setupPreferenceScreen(screen)
+            val store = ViewModelStore()
+            val factory = viewModelFactory { initializer { PluginSettingsViewModel(source, null) } }
+            try {
+                elapsedMillis = measureTimeMillis {
+                    ViewModelProvider.create(store, factory)[PluginSettingsViewModel::class]
+                }
+            } finally {
+                store.clear()
             }
         }
 
@@ -207,18 +215,9 @@ class JsSourceMainThreadTest {
 
     @Test
     fun exposesSelectAndCheckboxGroupPluginSettings() = runBlocking {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val screen = PreferenceManager(context).createPreferenceScreen(context)
-
-        createSource().setupPreferenceScreenAsync(screen)
-
-        instrumentation.runOnMainSync {
-            val select = screen.findPreference<ListPreference>("quality")
-            val groups = screen.findPreference<MultiSelectListPreference>("genres")
-            assertEquals("high", select?.value)
-            assertEquals(setOf("action"), groups?.values)
-        }
+        val values = createSource().readInputs(PluginInputSchemaKind.SETTING).values
+        assertEquals(PluginInputValue.StringValue("high"), values["quality"])
+        assertEquals(listOf("action"), (values["genres"] as PluginInputValue.StringList).value)
     }
 
     private fun createSource() =

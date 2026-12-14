@@ -1,6 +1,5 @@
 package eu.kanade.presentation.browse
 
-import android.util.DisplayMetrics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,7 +44,6 @@ import eu.kanade.domain.extension.interactor.ExtensionSourceItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
-import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TrailingWidgetBuffer
 import eu.kanade.tachiyomi.R
@@ -71,19 +69,15 @@ fun ExtensionDetailsScreen(
     onClickDisableAll: () -> Unit,
     onClickClearCookies: () -> Unit,
     onClickUninstall: () -> Unit,
-    onClickWebsite: (Extension.Available.Source) -> Unit,
+    onClickWebsite: (Extension.Source) -> Unit,
     onClickSource: (sourceId: Long) -> Unit,
     onClickIncognito: (Boolean) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val url = remember(state.extension) {
-        val repositoryUrl = when (val extension = state.extension) {
-            is Extension.Installed -> extension.store?.indexUrl
-            is Extension.JsPlugin -> extension.repoUrl
-            else -> null
-        }
+    val url = remember(state.extension?.repoUrl) {
+        val repositoryUrl = state.extension?.repoUrl?.takeIf { it.isNotBlank() } ?: return@remember null
         val regex = """https://raw.githubusercontent.com/(.+?)/(.+?)/.+""".toRegex()
-        regex.find(repositoryUrl.orEmpty())
+        regex.find(repositoryUrl)
             ?.let {
                 val (user, repo) = it.destructured
                 "https://github.com/$user/$repo"
@@ -158,27 +152,20 @@ fun ExtensionDetailsScreen(
 @Composable
 private fun ExtensionDetails(
     contentPadding: PaddingValues,
-    extension: Extension,
+    extension: Extension.JsPlugin,
     sources: List<ExtensionSourceItem>,
     incognitoMode: Boolean,
     onClickSourcePreferences: (sourceId: Long) -> Unit,
     onClickUninstall: () -> Unit,
-    onClickWebsite: (Extension.Available.Source) -> Unit,
+    onClickWebsite: (Extension.Source) -> Unit,
     onClickSource: (sourceId: Long) -> Unit,
     onClickIncognito: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
     var showNsfwWarning by remember { mutableStateOf(false) }
 
     ScrollbarLazyColumn(
         contentPadding = contentPadding,
     ) {
-        if (extension is Extension.Installed && extension.isObsolete) {
-            item {
-                WarningBanner(MR.strings.obsolete_extension_message)
-            }
-        }
-
         item {
             DetailsHeader(
                 extension = extension,
@@ -215,18 +202,15 @@ private fun ExtensionDetails(
 
 @Composable
 private fun DetailsHeader(
-    extension: Extension,
+    extension: Extension.JsPlugin,
     extIncognitoMode: Boolean,
     onClickAgeRating: () -> Unit,
     onClickUninstall: () -> Unit,
-    onClickWebsite: (Extension.Available.Source) -> Unit,
+    onClickWebsite: (Extension.Source) -> Unit,
     onExtIncognitoChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val websiteSource = (extension as? Extension.JsPlugin)
-        ?.sources
-        ?.firstOrNull()
-        ?.takeIf { it.baseUrl.isNotBlank() }
+    val websiteSource = extension.sources.firstOrNull()?.takeIf { it.baseUrl.isNotBlank() }
 
     Column {
         Column(
@@ -238,32 +222,13 @@ private fun DetailsHeader(
                     bottom = MaterialTheme.padding.small,
                 )
                 .clickable {
-                    val extDebugInfo = buildString {
-                        append(
-                            """
-                            Extension name: ${extension.name} (lang: ${extension.lang}; package: ${extension.pkgName})
-                            Extension version: ${extension.versionName} (lib: ${extension.libVersion}; version code: ${extension.versionCode})
-                            NSFW: ${extension.isNsfw}
-                            """.trimIndent(),
-                        )
+                    val extDebugInfo = """
+                        Extension name: ${extension.name} (lang: ${extension.lang}; package: ${extension.pkgName})
+                        Extension version: ${extension.versionName}
+                        NSFW: ${extension.isNsfw}
 
-                        if (extension is Extension.Installed) {
-                            append("\n\n")
-                            appendLine(
-                                """
-                                Update available: ${extension.hasUpdate}
-                                Orphaned: ${extension.isObsolete}
-                                Shared: ${extension.isShared}
-                                """.trimIndent(),
-                            )
-                            val store = extension.store
-                            if (store != null) {
-                                append("Repository: ${store.indexUrl}")
-                            }
-                        } else if (extension is Extension.JsPlugin) {
-                            append("\n\nRepository: ${extension.repoUrl}")
-                        }
-                    }
+                        Repository: ${extension.repoUrl}
+                    """.trimIndent()
                     context.copyToClipboard("Extension Debug information", extDebugInfo)
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -272,7 +237,6 @@ private fun DetailsHeader(
                 modifier = Modifier
                     .size(112.dp),
                 extension = extension,
-                density = DisplayMetrics.DENSITY_XXXHIGH,
             )
 
             Text(
@@ -281,12 +245,8 @@ private fun DetailsHeader(
                 textAlign = TextAlign.Center,
             )
 
-            val strippedPkgName = extension.pkgName
-                .removePrefix("eu.kanade.tachiyomi.extension.")
-                .removePrefix(JsPlugin.PKG_PREFIX)
-
             Text(
-                text = strippedPkgName,
+                text = extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -440,8 +400,6 @@ private fun SourceSwitchPreference(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Always show settings – all sources get the reverse-chapter toggle;
-                // ConfigurableSource ones additionally show their own preferences.
                 IconButton(onClick = { onClickSourcePreferences(source.source.id) }) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,

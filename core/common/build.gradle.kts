@@ -24,11 +24,8 @@ dependencies {
 
     api(libs.logcat)
 
-    api(libs.rxJava)
-
     api(libs.okhttp.core)
     api(libs.okhttp.logging)
-    api(libs.okhttp.brotli)
     api(libs.okhttp.dnsOverHttps)
     api(libs.okio)
 
@@ -39,8 +36,8 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.serialization.jsonOkio)
 
-    api(libs.androidx.preference)
     api(libs.injekt)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.webkit)
 
     implementation(libs.jsoup)

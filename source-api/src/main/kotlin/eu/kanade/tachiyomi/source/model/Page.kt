@@ -13,14 +13,9 @@ open class Page(
     val index: Int,
     val url: String = "",
     var imageUrl: String? = null,
-    @Transient var uri: Uri? = null, // Deprecated but can't be deleted due to extensions
+    @Transient var uri: Uri? = null,
 ) : ProgressListener {
 
-    /**
-     * Novel text content. This is a body property (not a constructor parameter)
-     * to preserve binary compatibility with extensions compiled against the
-     * upstream 4-param Page(index, url, imageUrl, uri) constructor.
-     */
     @Transient
     var chapterContent: ChapterContent? = null
         set(value) {
@@ -41,7 +36,7 @@ open class Page(
     @Transient
     var contentHints: SourceMetadata.ContentHints? = null
 
-    /** Compatibility view for text-only consumers; chapter policy stays on the page. */
+    /** Text-only view; chapter policy stays on the page. */
     var text: String?
         get() = chapterContent?.html
         set(value) {

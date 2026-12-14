@@ -14,6 +14,7 @@ import eu.kanade.presentation.browse.components.UninstallJsPluginDialog
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
@@ -47,53 +48,25 @@ fun novelExtensionsTab(
             ExtensionScreen(
                 state = state,
                 contentPadding = contentPadding,
-                searchQuery = state.searchQuery,
-                onLongClickItem = { extension ->
-                    if (extension is Extension.JsPlugin) {
-                        if (extension.isInstalled) {
-                            pendingUninstall = extension
-                        } else {
-                            extensionsViewModel.installJsPlugin(extension)
-                        }
-                    }
-                },
-                onClickItemCancel = {},
                 onClickUpdateAll = extensionsViewModel::updateAllExtensions,
                 onOpenWebView = { extension ->
-                    if (extension is Extension.JsPlugin) {
-                        extension.sources.firstOrNull()?.let { source ->
-                            scope.launch {
-                                navigator.push(
-                                    WebViewScreen(
-                                        url = extensionsViewModel.resolveWebViewUrl(extension),
-                                        initialTitle = source.name,
-                                        sourceId = source.id,
-                                    ),
-                                )
-                            }
+                    extension.sources.firstOrNull()?.let { source ->
+                        scope.launch {
+                            navigator.push(
+                                WebViewScreen(
+                                    url = extensionsViewModel.resolveWebViewUrl(extension),
+                                    initialTitle = source.name,
+                                    sourceId = source.id,
+                                ),
+                            )
                         }
                     }
                 },
-                onInstallExtension = {
-                    if (it is Extension.JsPlugin) extensionsViewModel.installJsPlugin(it)
-                },
-                onOpenExtension = {
-                    if (it is Extension.JsPlugin) {
-                        navigator.push(
-                            eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen(it.pkgName),
-                        )
-                    }
-                },
-                onTrustExtension = {},
-                onUninstallExtension = {
-                    if (it is Extension.JsPlugin && it.isInstalled) pendingUninstall = it
-                },
-                onUpdateExtension = {
-                    if (it is Extension.JsPlugin) extensionsViewModel.installJsPlugin(it)
-                },
+                onInstallOrUpdate = extensionsViewModel::installJsPlugin,
+                onOpenExtension = { navigator.push(ExtensionDetailsScreen(it.pkgName)) },
+                onUninstallExtension = { pendingUninstall = it },
                 onRefresh = extensionsViewModel::findAvailableExtensions,
                 onEmptyReposAction = { navigator.push(NovelExtensionReposScreen()) },
-                emptyReposLabel = MR.strings.extensionStores,
             )
 
             pendingUninstall?.let { plugin ->

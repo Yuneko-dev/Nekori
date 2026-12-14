@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.jsplugin.source
 
-import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.data.coil.isUnavailableCover
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
@@ -403,6 +402,8 @@ class JsSource private constructor(
     override fun toString(): String = "$name (${lang.uppercase()}) (JS)"
 
     val baseUrl: String get() = shared.metadata[partition()]?.baseUrl ?: plugin.baseUrl
+
+    fun browserHomeUrl(): String = domainForwarding.rewrite(baseUrl, fromJsPlugin = true)
 
     val iconUrl: String = plugin.assets.iconUrl
     val version: String = plugin.version
@@ -871,7 +872,6 @@ class JsSource private constructor(
         },
     )
 
-    @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getMangaDetails(manga: SManga): SManga = withContext(Dispatchers.IO) {
         try {
             // detailsCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
@@ -887,7 +887,6 @@ class JsSource private constructor(
         }
     }
 
-    @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getChapterList(manga: SManga): List<SChapter> = withContext(Dispatchers.IO) {
         try {
             ensureLoadedInHermes()
@@ -923,7 +922,7 @@ class JsSource private constructor(
             logcat(LogPriority.ERROR) { "[$id] getPageList: chapter.url is blank, cannot parse chapter" }
             return emptyList()
         }
-        // A novel chapter is always one page; the single fetch happens in fetchPageText.
+        // A novel chapter is always one page; the single fetch happens in fetchChapterContent.
         return listOf(Page(0, chapter.url, ""))
     }
 
@@ -994,12 +993,6 @@ class JsSource private constructor(
         }
     }
 
-    override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        applicationScope.launch {
-            setupPreferenceScreenAsync(screen)
-        }
-    }
-
     internal data class PluginSettingRow(
         val key: String,
         val definition: JsonObject,
@@ -1016,150 +1009,6 @@ class JsSource private constructor(
         )
         return nativePluginInputs(json.parseToJsonElement(result).jsonObject, settings = true)
             .map { (key, definition) -> PluginSettingRow(key, definition.jsonObject) }
-    }
-
-    suspend fun setupPreferenceScreenAsync(screen: PreferenceScreen) {
-        try {
-            val settings = withContext(Dispatchers.IO) { getPluginSettingRows() }
-
-            withContext(Dispatchers.Main.immediate) {
-                settings.forEach { (key, settingObj) ->
-                    val label = settingObj["label"].canonicalString()
-                    val type = settingObj["type"].canonicalString()
-
-                    when (type) {
-                        "Unsupported" -> {
-                            val pref = androidx.preference.Preference(screen.context).apply {
-                                isPersistent = false
-                                this.key = key
-                                title = label
-                                summary = settingObj["reason"]?.jsonPrimitive?.content ?: "TODO: Unsupported setting"
-                                isEnabled = false
-                                isSelectable = false
-                            }
-                            screen.addPreference(pref)
-                        }
-                        "Switch" -> {
-                            val defaultValue = settingObj["value"].canonicalBoolean()
-                            val pref = androidx.preference.SwitchPreferenceCompat(screen.context).apply {
-                                // Set isPersistent=false BEFORE key to prevent framework auto-load
-                                this.isPersistent = false
-                                this.key = key
-                                this.title = label
-                                this.setDefaultValue(defaultValue)
-                                setOnPreferenceChangeListener { _, newValue ->
-                                    val boolVal = newValue as? Boolean ?: false
-                                    applicationScope.launch(Dispatchers.IO) {
-                                        runCatching { setPluginSetting(key, JsonPrimitive(boolVal)) }
-                                            .onFailure {
-                                                logcat(LogPriority.ERROR, it) {
-                                                    "[$pluginId] Could not save setting '$key'"
-                                                }
-                                            }
-                                    }
-                                    true
-                                }
-                            }
-                            screen.addPreference(pref)
-                            // Set isChecked AFTER addPreference so onSetInitialValue doesn't override it
-                            pref.isChecked = defaultValue
-                        }
-                        "Text" -> {
-                            val defaultValue = settingObj["value"].canonicalString()
-                            val pref = androidx.preference.EditTextPreference(screen.context).apply {
-                                // Set isPersistent=false BEFORE key to prevent framework auto-load
-                                this.isPersistent = false
-                                this.key = key
-                                this.title = label
-                                this.setDefaultValue(defaultValue)
-                                setOnPreferenceChangeListener { p, newValue ->
-                                    val strVal = newValue.toString()
-                                    (p as? androidx.preference.EditTextPreference)?.summary = strVal
-                                    applicationScope.launch(Dispatchers.IO) {
-                                        runCatching { setPluginSetting(key, JsonPrimitive(strVal)) }
-                                            .onFailure {
-                                                logcat(LogPriority.ERROR, it) {
-                                                    "[$pluginId] Could not save setting '$key'"
-                                                }
-                                            }
-                                    }
-                                    true
-                                }
-                            }
-                            screen.addPreference(pref)
-                            // Set text/summary AFTER addPreference so onSetInitialValue doesn't override
-                            pref.text = defaultValue
-                            pref.summary = defaultValue
-                        }
-                        "Select" -> {
-                            val options = canonicalInputOptions(settingObj["options"])
-                            if (options.isEmpty()) return@forEach
-
-                            val allowedValues = options.map { it.second }.toSet()
-                            val defaultValue = settingObj["value"].canonicalString()
-                            require(defaultValue in allowedValues) { "Invalid effective picker value" }
-                            val pref = androidx.preference.ListPreference(screen.context).apply {
-                                isPersistent = false
-                                this.key = key
-                                title = label
-                                entries = options.map { it.first }.toTypedArray()
-                                entryValues = options.map { it.second }.toTypedArray()
-                                setDefaultValue(defaultValue)
-                                summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
-                                setOnPreferenceChangeListener { _, newValue ->
-                                    val value = newValue.toString()
-                                    applicationScope.launch(Dispatchers.IO) {
-                                        runCatching { setPluginSetting(key, JsonPrimitive(value)) }
-                                            .onFailure {
-                                                logcat(LogPriority.ERROR, it) {
-                                                    "[$pluginId] Could not save setting '$key'"
-                                                }
-                                            }
-                                    }
-                                    true
-                                }
-                            }
-                            screen.addPreference(pref)
-                            pref.value = defaultValue
-                        }
-                        "CheckboxGroup" -> {
-                            val options = canonicalInputOptions(settingObj["options"])
-                            if (options.isEmpty()) return@forEach
-
-                            val allowedValues = options.map { it.second }.toSet()
-                            val defaultValues = settingObj["value"].canonicalStringList().toSet()
-                            require(defaultValues.all(allowedValues::contains)) { "Invalid effective checkbox values" }
-                            val pref = androidx.preference.MultiSelectListPreference(screen.context).apply {
-                                isPersistent = false
-                                this.key = key
-                                title = label
-                                entries = options.map { it.first }.toTypedArray()
-                                entryValues = options.map { it.second }.toTypedArray()
-                                setDefaultValue(defaultValues)
-                                setOnPreferenceChangeListener { _, newValue ->
-                                    @Suppress("UNCHECKED_CAST")
-                                    val values = (newValue as? Set<String>).orEmpty()
-                                    applicationScope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            setPluginSetting(key, JsonArray(values.map(::JsonPrimitive)))
-                                        }.onFailure {
-                                            logcat(LogPriority.ERROR, it) {
-                                                "[$pluginId] Could not save setting '$key'"
-                                            }
-                                        }
-                                    }
-                                    true
-                                }
-                            }
-                            screen.addPreference(pref)
-                            pref.values = defaultValues
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Error setting up preference screen for ${plugin.name}" }
-        }
     }
 
     /** plugin.details with raw-result caching and in-flight dedup. */
@@ -1188,7 +1037,7 @@ class JsSource private constructor(
     }
 
     /**
-     * Drops the cached chapter HTML for [chapterUrl] so the next [fetchPageText] hits the plugin.
+     * Drops the cached chapter HTML for [chapterUrl] so the next [fetchChapterContent] hits the plugin.
      * Takes the same lock as the parse so an in-flight fetch can't repopulate a stale entry after
      * the eviction.
      */
@@ -1615,11 +1464,6 @@ class JsSource private constructor(
         }
     }
 
-    /** Text-only consumers (export/translation) cannot consume a checkpoint. */
-    override suspend fun fetchPageText(page: Page): String = fetchChapterContent(page).also {
-        it.requireDownloadable()
-    }.html
-
     override suspend fun fetchChapterContent(page: Page): ChapterContent = withContext(Dispatchers.IO) {
         checkCurrent(partition())
         // If the page already has text content (set by getPageList), return it directly
@@ -1629,7 +1473,7 @@ class JsSource private constructor(
 
         // Validate URL before calling plugin - avoid fetching base URL with empty path
         if (page.url.isBlank()) {
-            logcat(LogPriority.WARN) { "[$id] fetchPageText: page.url is blank, cannot parse chapter" }
+            logcat(LogPriority.WARN) { "[$id] fetchChapterContent: page.url is blank, cannot parse chapter" }
             throw IllegalStateException("Chapter content unavailable (empty URL)")
         }
 

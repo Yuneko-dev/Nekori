@@ -56,7 +56,6 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.model.AutoTrackState
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.more.settings.Preference
-import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.anilist.AnilistApi
@@ -72,7 +71,6 @@ import eu.kanade.tachiyomi.util.system.toast
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.history.repository.ReadingSessionRepository
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.padding
@@ -105,7 +103,6 @@ object SettingsTrackingScreen : SearchableSettings {
         val trackPreferences = remember { Injekt.get<TrackPreferences>() }
         val readerPreferences = remember { Injekt.get<ReaderPreferences>() }
         val trackerManager = remember { Injekt.get<TrackerManager>() }
-        val sourceManager = remember { Injekt.get<SourceManager>() }
 
         var dialog by remember { mutableStateOf<Any?>(null) }
         dialog?.run {
@@ -138,21 +135,6 @@ object SettingsTrackingScreen : SearchableSettings {
                     )
                 }
             }
-        }
-
-        val enhancedTrackers = trackerManager.trackers
-            .filter { it is EnhancedTracker }
-            .partition { service ->
-                val acceptedSources = (service as EnhancedTracker).getAcceptedSources()
-                sourceManager.getAll().any { it::class.qualifiedName in acceptedSources }
-            }
-        var enhancedTrackerInfo = stringResource(MR.strings.enhanced_tracking_info)
-        if (enhancedTrackers.second.isNotEmpty()) {
-            val missingSourcesInfo = stringResource(
-                MR.strings.enhanced_services_not_installed,
-                enhancedTrackers.second.joinToString { it.name },
-            )
-            enhancedTrackerInfo += "\n\n$missingSourcesInfo"
         }
 
         return listOf(
@@ -316,33 +298,6 @@ object SettingsTrackingScreen : SearchableSettings {
                         "Login via WebView. Cookies will be automatically extracted after successful login.",
                     ),
                 ),
-            ),
-            Preference.PreferenceGroup(
-                title = stringResource(TDMR.strings.settings_tracking_source_defined_group),
-                preferenceItems = listOf(
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = trackPreferences.migrationTriggersSourceTracker,
-                        title = stringResource(TDMR.strings.settings_tracking_run_source_trackers_title),
-                        subtitle = stringResource(TDMR.strings.settings_tracking_run_source_trackers_summary),
-                    ),
-                    Preference.PreferenceItem.InfoPreference(
-                        "Some sources implement their own tracking. They are notified when you mark chapters read, " +
-                            "favorite/unfavorite, or migrate. Failures don't block reading and don't affect the regular trackers above.",
-                    ),
-                ),
-            ),
-            Preference.PreferenceGroup(
-                title = stringResource(MR.strings.enhanced_services),
-                preferenceItems = (
-                    enhancedTrackers.first
-                        .map { service ->
-                            Preference.PreferenceItem.TrackerPreference(
-                                tracker = service,
-                                login = { (service as EnhancedTracker).loginNoop() },
-                                logout = service::logout,
-                            )
-                        } + listOf(Preference.PreferenceItem.InfoPreference(enhancedTrackerInfo))
-                    ),
             ),
         )
     }

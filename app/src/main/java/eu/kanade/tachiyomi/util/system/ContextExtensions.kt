@@ -11,7 +11,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
-import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.util.lang.truncateCenter
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -93,29 +92,6 @@ fun Context.createFileInCacheDir(name: String): File {
         createIn(cacheDir)
     }
 }
-
-/**
- * Gets document size of provided [Uri]
- *
- * @return document size of [uri] or null if size can't be obtained
- */
-fun Context.getUriSize(uri: Uri): Long? {
-    return UniFile.fromUri(this, uri)?.length()?.takeIf { it >= 0 }
-}
-
-/**
- * Returns true if [packageName] is installed.
- */
-fun Context.isPackageInstalled(packageName: String): Boolean {
-    return try {
-        packageManager.getApplicationInfo(packageName, 0)
-        true
-    } catch (e: PackageManager.NameNotFoundException) {
-        false
-    }
-}
-
-val Context.hasMiuiPackageInstaller get() = isPackageInstalled("com.miui.packageinstaller")
 
 fun Context.launchRequestPackageInstallsPermission() {
     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {

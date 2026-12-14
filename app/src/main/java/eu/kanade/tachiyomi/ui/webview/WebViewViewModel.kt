@@ -8,11 +8,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
-import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
@@ -40,18 +38,7 @@ class WebViewViewModel(
 
     private val source = sourceId?.let(sourceManager::get)
 
-    var headers = emptyMap<String, String>()
-
-    init {
-        (source as? HttpSource)?.let { source ->
-            try {
-                headers = source.headers.toMultimap().mapValues { it.value.getOrNull(0) ?: "" }
-            } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Failed to build headers" }
-            }
-        }
-        headers = headers.withDefaultUserAgent(network.defaultUserAgentProvider())
-    }
+    val headers = emptyMap<String, String>().withDefaultUserAgent(network.defaultUserAgentProvider())
 
     suspend fun usesPluginWebStorage(): Boolean =
         (source as? JsSource)?.usesWebStorage() == true

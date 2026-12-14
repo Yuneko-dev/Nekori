@@ -7,7 +7,6 @@ val migrations: List<Migration>
         SetupBackupCreateMigration(),
         SetupLibraryUpdateMigration(),
         SetupSyncDataMigration(),
-        TrustExtensionRepositoryMigration(),
         CategoryPreferencesCleanupMigration(),
         InstallationIdMigration(),
         NovelRateLimitPreferencesMigration(),

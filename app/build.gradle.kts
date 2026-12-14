@@ -300,7 +300,7 @@ android {
 
             isProfileable = true
 
-            proguardFiles("proguard-android-optimize.txt", "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 
             buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLatestCommitTime = true)}\"")
         }
@@ -484,9 +484,6 @@ dependencies {
     // Job scheduling
     implementation(libs.androidx.work)
 
-    // RxJava
-    implementation(libs.rxJava)
-
     // Networking
     implementation(libs.bundles.okhttp)
     implementation(libs.nanohttpd)
@@ -503,9 +500,6 @@ dependencies {
     // Disk
     implementation(libs.diskLruCache)
     implementation(libs.unifile)
-
-    // Preferences
-    implementation(libs.androidx.preference)
 
     // Dependency injection
     implementation(libs.injekt)
@@ -540,7 +534,7 @@ dependencies {
     testImplementation(libs.sqldelight.sqliteDriver)
     testRuntimeOnly(libs.junit.platform.launcher)
 
-    // Android Instrumentation Tests (for auto-discovery extension testing)
+    // Android instrumentation tests
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
 

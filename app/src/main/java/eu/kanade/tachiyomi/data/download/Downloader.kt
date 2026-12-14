@@ -4,7 +4,6 @@ import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
-import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.download.video.VideoChapterDownloader
 import eu.kanade.tachiyomi.data.library.LibraryUpdateNotifier
@@ -19,35 +18,32 @@ import eu.kanade.tachiyomi.network.interceptor.BackgroundRateLimitGuard
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
-import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.rateLimitHost
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterDirectives
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
+import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
+import eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy
+import eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase
 import eu.kanade.tachiyomi.util.storage.DiskUtil
-import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
-import eu.kanade.tachiyomi.util.storage.saveTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapMerge
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,11 +51,8 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.archive.ZipWriter
 import nl.adaptivity.xmlutil.serialization.XML
-import okhttp3.Response
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withIOContext
-import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
 import tachiyomi.core.metadata.comicinfo.ComicInfo
@@ -76,10 +69,8 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * This class is the one in charge of downloading chapters.
@@ -91,7 +82,6 @@ class Downloader(
     private val provider: DownloadProvider,
     private val cache: DownloadCache,
     private val sourceManager: SourceManager = Injekt.get(),
-    private val chapterCache: ChapterCache = Injekt.get(),
     private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
     private val translationPreferences: TranslationPreferences = Injekt.get(),
     private val translationService: TranslationService = Injekt.get(),
@@ -254,7 +244,7 @@ class Downloader(
     }
 
     /**
-     * Prepares the subscriptions to start downloading.
+     * Runs one chapter per novel, up to the configured number of parallel novels.
      */
     private fun launchDownloaderJob() {
         if (isRunning) return
@@ -268,41 +258,12 @@ class Downloader(
             ) { queue, parallelNovelCount, _ -> queue to parallelNovelCount }
                 .transformLatest { (queue, parallelNovelCount) ->
                     while (true) {
-                        val maxNovelActiveManga = parallelNovelCount.coerceAtLeast(1)
-
-                        var mangaActiveCount = 0
-                        var novelActiveCount = 0
-                        val usedMangaSourceIds = HashSet<Long>(DEFAULT_MANGA_DOWNLOAD_CONCURRENCY)
-                        val usedNovelMangaIds = HashSet<Long>(maxNovelActiveManga)
-
-                        val activeDownloads = buildList {
-                            for (download in queue) {
-                                // Ignore completed downloads, leave them in the queue
-                                if (download.status.value > Download.State.DOWNLOADING.value) continue
-
-                                if (download.source.isNovelSource()) {
-                                    if (download.mangaId in _pausedNovelMangaIds.value) continue
-                                    if (novelActiveCount >= maxNovelActiveManga) continue
-                                    if (usedNovelMangaIds.add(download.mangaId)) {
-                                        add(download)
-                                        novelActiveCount++
-                                    }
-                                } else {
-                                    if (mangaActiveCount >= DEFAULT_MANGA_DOWNLOAD_CONCURRENCY) continue
-                                    if (usedMangaSourceIds.add(download.source.id)) {
-                                        add(download)
-                                        mangaActiveCount++
-                                    }
-                                }
-
-                                if (
-                                    mangaActiveCount >= DEFAULT_MANGA_DOWNLOAD_CONCURRENCY &&
-                                    novelActiveCount >= maxNovelActiveManga
-                                ) {
-                                    break
-                                }
-                            }
-                        }
+                        val pausedIds = _pausedNovelMangaIds.value
+                        val activeDownloads = queue.asSequence()
+                            .filter { it.status.value <= Download.State.DOWNLOADING.value && it.mangaId !in pausedIds }
+                            .distinctBy { it.mangaId }
+                            .take(parallelNovelCount.coerceAtLeast(1))
+                            .toList()
                         emit(activeDownloads)
 
                         if (activeDownloads.isEmpty()) break
@@ -380,14 +341,12 @@ class Downloader(
             // Clean up unconditionally (success, error, or early throw before any progress
             // event) so a chapter that fails before novelChapterProgress ever runs doesn't
             // leave a stale total behind for this manga.
-            if (download.source.isNovelSource()) {
-                clearNovelChapterTotalIfDone(download.mangaId)
-            }
+            clearNovelChapterTotalIfDone(download.mangaId)
         }
     }
 
     /**
-     * Destroys the downloader subscriptions.
+     * Cancels the queue collector and its active downloads.
      */
     private fun cancelDownloaderJob() {
         downloaderJob?.cancel()
@@ -418,7 +377,7 @@ class Downloader(
             logcat { "queueChapters: Source is null or not CatalogueSource. sourceId=${manga.source}" }
             return
         }
-        logcat { "queueChapters: Source is ${source.name}, isNovelSource=${source.isNovelSource()}" }
+        logcat { "queueChapters: Source is ${source.name}" }
 
         // Use a background thread for the heavy lifting of checking file existence
         scope.launchIO {
@@ -531,13 +490,11 @@ class Downloader(
         val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)!!
         var isVideoDownload = false
         val chapterPolicies = mutableListOf<ChapterPolicySidecar.Entry>()
-        var chapterRequestScope: eu.kanade.tachiyomi.util.chapter.ChapterRequestScope? = null
+        var chapterRequestScope: ChapterRequestScope? = null
 
         try {
             val sourceContext = (download.source as? JsSource)?.forSession(null)?.captureDocumentContext()
-            chapterRequestScope = sourceContext?.let {
-                eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(it, networkHelper).newRequestScope()
-            }
+            chapterRequestScope = sourceContext?.let { PluginChapterRequestPolicy(it, networkHelper).newRequestScope() }
             if (!download.bypassRateLimit) {
                 networkHelper.rateLimitInterceptor.awaitDownload(download.source.rateLimitHost())
             }
@@ -554,7 +511,6 @@ class Downloader(
                     Page(
                         index = index,
                         url = page.url,
-                        imageUrl = page.imageUrl,
                         uri = page.uri,
                     ).also { it.copyChapterContentFrom(page) }
                 }
@@ -575,20 +531,15 @@ class Downloader(
                 }
             }
 
-            // Start downloading images/text, consider we can have downloaded images already
-            val isNovel = download.source.isNovelSource()
             // The chapter is only known to be a video chapter after its HTML is in hand, so the first
             // page's text is fetched up front and reused by whichever branch runs below.
             val firstPage = pageList.first()
-            val videoDirectives = if (isNovel) {
-                if (!fetchNovelPageText(firstPage, download)) {
-                    throw (firstPage.status as? Page.State.Error)?.error
-                        ?: Exception("Chapter is empty - the source returned no text")
-                }
-                firstPage.chapterContent?.let(NovelWebViewChapterDirectives::fromContent)?.takeIf { it.video != null }
-            } else {
-                null
+            if (!fetchNovelPageText(firstPage, download)) {
+                throw (firstPage.status as? Page.State.Error)?.error
+                    ?: Exception("Chapter is empty - the source returned no text")
             }
+            val firstContent = requireNotNull(firstPage.chapterContent)
+            val videoDirectives = NovelWebViewChapterDirectives.fromContent(firstContent).takeIf { it.video != null }
 
             check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
                 "Plugin context changed while fetching chapter download"
@@ -597,14 +548,14 @@ class Downloader(
             if (videoDirectives != null) {
                 isVideoDownload = true
                 videoChapterDownloader.download(
-                    html = firstPage.text!!,
+                    html = firstContent.html,
                     directives = videoDirectives,
                     pluginJavaScript = (download.source as? JsSource)?.customJS.orEmpty(),
                     directory = tmpDir,
                     baseUrl = videoChapterBaseUrl(download, sourceContext),
                     novelTitle = download.mangaTitle,
                     chapterTitle = download.chapterName,
-                    chapterPolicy = requireNotNull(firstPage.chapterPolicy),
+                    chapterPolicy = firstContent.policy,
                     requestScope = chapterRequestScope,
                     managedClient = if (sourceContext != null) networkHelper.jsPluginClient else null,
                 ) { done, total ->
@@ -616,61 +567,26 @@ class Downloader(
                     page.status = Page.State.Ready
                 }
             } else {
-                pageList.asFlow().flatMapMerge(
-                    concurrency = if (isNovel) 1 else DEFAULT_MANGA_PAGE_CONCURRENCY,
-                ) { page ->
-                    flow {
-                        // For novel sources, skip image URL fetching - we'll get text content instead
-                        if (!isNovel && page.imageUrl.isNullOrEmpty()) {
-                            page.status = Page.State.LoadPage
-                            try {
-                                val httpSource = download.source as? HttpSource
-                                if (httpSource != null && page.url.isNotBlank()) {
-                                    page.imageUrl = httpSource.getImageUrl(page)
-                                }
-                            } catch (e: Throwable) {
-                                page.status = Page.State.Error(e)
-                            }
-                        }
-
-                        withIOContext {
-                            getOrDownloadImage(
-                                page,
-                                download,
-                                tmpDir,
-                                chapterPolicies,
-                                sourceContext,
-                                chapterRequestScope,
-                            )
-                        }
-                        emit(page)
+                for (page in pageList) {
+                    currentCoroutineContext().ensureActive()
+                    if (page === firstPage || fetchNovelPageText(page, download)) {
+                        saveNovelPage(page, download, tmpDir, chapterPolicies, sourceContext, chapterRequestScope)
                     }
-                        .flowOn(Dispatchers.IO)
+                    notifier.onProgressChange(download, novelChapterProgress(download))
                 }
-                    .collect {
-                        // Do when page is downloaded.
-                        if (isNovel) {
-                            notifier.onProgressChange(download, novelChapterProgress(download))
-                        } else {
-                            notifier.onProgressChange(download)
-                        }
-                    }
             }
 
-            // Do after download completes
-
-            if (!isDownloadSuccessful(download, tmpDir)) {
-                val pageError = download.pages
-                    ?.mapNotNull { (it.status as? Page.State.Error)?.error }
-                    ?.firstOrNull()
+            currentCoroutineContext().ensureActive()
+            val failed = pageList.count { it.status != Page.State.Ready }
+            if (failed > 0) {
+                val pageError = pageList.firstNotNullOfOrNull { (it.status as? Page.State.Error)?.error }
                 if (pageError != null) {
                     download.setError(pageError)
                 } else {
-                    val failed = download.pages?.count { it.status !is Page.State.Ready } ?: 0
                     download.error = context.stringResource(
                         TDMR.strings.download_incomplete_error,
                         failed,
-                        download.pages?.size ?: 0,
+                        pageList.size,
                     )
                 }
                 download.status = Download.State.ERROR
@@ -678,7 +594,7 @@ class Downloader(
                 return
             }
 
-            if (isNovel && !isVideoDownload) ChapterPolicySidecar.write(tmpDir, chapterPolicies)
+            if (!isVideoDownload) ChapterPolicySidecar.write(tmpDir, chapterPolicies)
 
             val manga = getManga.await(download.mangaId)
             val chapter = getChapter.await(download.chapterId)
@@ -694,7 +610,7 @@ class Downloader(
             if (isVideoDownload) {
                 check(tmpDir.renameTo(chapterDirname)) { "Failed to finalize video chapter directory" }
             } else {
-                archiveChapter(mangaDir, chapterDirname, tmpDir, isNovel = download.source.isNovelSource())
+                archiveChapter(mangaDir, chapterDirname, tmpDir)
             }
 
             val mangaForCache = manga ?: Manga.create().copy(
@@ -708,9 +624,8 @@ class Downloader(
 
             download.status = Download.State.DOWNLOADED
 
-            // Queue for translation if enabled and is a novel source
+            // Queue text chapters for translation if enabled.
             if (!isVideoDownload &&
-                download.source.isNovelSource() &&
                 translationPreferences.translationEnabled().get() &&
                 translationPreferences.autoTranslateDownloads().get()
             ) {
@@ -736,142 +651,65 @@ class Downloader(
         }
     }
 
-    /**
-     * Gets the image from the filesystem if it exists or downloads it otherwise.
-     *
-     * @param page the page to download.
-     * @param download the download of the page.
-     * @param tmpDir the temporary directory of the download.
-     */
-    private suspend fun getOrDownloadImage(
+    private suspend fun saveNovelPage(
         page: Page,
         download: Download,
         tmpDir: UniFile,
         chapterPolicies: MutableList<ChapterPolicySidecar.Entry>,
         sourceContext: JsSource.DocumentContext?,
-        requestScope: eu.kanade.tachiyomi.util.chapter.ChapterRequestScope?,
+        requestScope: ChapterRequestScope?,
     ) {
-        val debugMsg = buildString {
-            append("getOrDownloadImage: page=")
-            append(page.number)
-            append(", url=")
-            append(page.url)
-            append(", imageUrl=")
-            append(page.imageUrl)
-            append(", text=")
-            append(page.text?.take(50))
-            append(", isNovelSource=")
-            append(download.source.isNovelSource())
+        val content = requireNotNull(page.chapterContent) { "Missing typed chapter content" }
+        check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
+            "Plugin context changed during chapter download"
         }
-        logcat { debugMsg }
-
-        // If the page has text, save it as a text file
-        if (download.source.isNovelSource() && !fetchNovelPageText(page, download)) return
-
-        if (!page.text.isNullOrBlank()) {
-            val content = requireNotNull(page.chapterContent) { "Missing typed chapter content" }
-            content.requireDownloadable()
-            check(sourceContext == null || sourceContext.source.isCurrent(sourceContext)) {
-                "Plugin context changed during chapter download"
-            }
-            val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
-            val filename = "%0${digitCount}d.html".format(Locale.ENGLISH, page.number)
-            logcat { "  -> Saving text to $filename" }
-
-            // Embed images if enabled
-            val htmlContent = if (novelDownloadPreferences.downloadChapterImages().get()) {
-                logcat { "  -> Embedding images in chapter HTML" }
-                val resolvedBase = sourceContext?.let {
-                    eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(it, page.url, page.workPath)
-                } ?: page.url.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                    ?: (download.source as? HttpSource)?.baseUrl
-                    ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
-                val baseUrl = eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy.prepare(
-                    resolvedBase,
-                    content.policy,
-                    { origin ->
-                        sourceContext?.let {
-                            eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(
-                                it,
-                                networkHelper,
-                            ).allowsOrigin(origin)
-                        } ?: false
-                    },
-                ).baseUrl
-                val embedder = ChapterImageEmbedder()
-                val imageRequestInit = sourceContext?.imageRequestInit
-                embedder.processHtml(page.text!!, baseUrl, tmpDir, imageRequestInit, requestScope) { completed, total ->
-                    page.progress = completed * 100 / total
-                    notifier.onProgressChange(download, completed to total)
-                }
-            } else {
-                page.text!!
-            }
-
-            val file = try {
-                tmpDir.createFile(filename)
-            } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Failed to create file $filename" }
-                null
-            }
-
-            if (file == null) {
-                page.status = Page.State.Error(Exception("Failed to create file $filename"))
-                return
-            }
-
-            file.openOutputStream().use { it.write(htmlContent.toByteArray()) }
-            chapterPolicies += ChapterPolicySidecar.Entry(
-                file = requireNotNull(file.name) { "Missing downloaded chapter filename" },
-                policy = content.policy,
-            )
-            page.uri = file.uri
-            page.progress = 100
-            page.status = Page.State.Ready
-            return
-        }
-
-        // If the image URL is empty, skip the page. Empty novel pages are already failed above.
-        if (page.imageUrl == null) {
-            logcat { "  -> No imageUrl and no text, skipping page ${page.number}" }
-            return
-        }
-
         val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
-        val filename = "%0${digitCount}d".format(Locale.ENGLISH, page.number)
-
-        // Try to find the image file
-        val imageFile = tmpDir.listFiles()?.firstOrNull {
-            isDownloadedPageImage(it.name ?: return@firstOrNull false, filename)
-        }
-
-        try {
-            // If the image is already downloaded, do nothing. Otherwise download from network
-            val file = when {
-                imageFile != null -> imageFile
-                chapterCache.isImageInCache(
-                    page.imageUrl!!,
-                ) -> copyImageFromCache(chapterCache.getImageFile(page.imageUrl!!), tmpDir, filename)
-                else -> {
-                    val httpSource = download.source as? HttpSource
-                        ?: throw IllegalStateException(
-                            "Image download requires HttpSource, got ${download.source::class.simpleName}",
-                        )
-                    downloadImage(page, httpSource, tmpDir, filename)
-                }
+        val filename = "%0${digitCount}d.html".format(Locale.ENGLISH, page.number)
+        val htmlContent = if (novelDownloadPreferences.downloadChapterImages().get()) {
+            val resolvedBase = sourceContext?.let {
+                resolvePluginChapterDocumentBase(it, page.url, page.workPath)
+            } ?: page.url.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
+            val baseUrl = NovelReaderDocumentPolicy.prepare(
+                resolvedBase,
+                content.policy,
+                { origin -> requestScope?.allowsOrigin(origin) == true },
+            ).baseUrl
+            ChapterImageEmbedder().processHtml(
+                content.html,
+                baseUrl,
+                tmpDir,
+                sourceContext?.imageRequestInit,
+                requestScope,
+            ) { completed, total ->
+                page.progress = completed * 100 / total
+                notifier.onProgressChange(download, completed to total)
             }
-
-            // When the page is ready, set page path, progress (just in case) and status
-            page.uri = file.uri
-            page.progress = 100
-            page.status = Page.State.Ready
-        } catch (e: Throwable) {
-            if (e is CancellationException) throw e
-            // Mark this page as error and allow to download the remaining
-            page.progress = 0
-            page.status = Page.State.Error(e)
-            notifier.onError(e.message, download.chapterName, download.mangaTitle, download.mangaId)
+        } else {
+            content.html
         }
+
+        val file = try {
+            tmpDir.createFile(filename)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to create file $filename" }
+            null
+        }
+        if (file == null) {
+            page.status = Page.State.Error(Exception("Failed to create file $filename"))
+            return
+        }
+
+        file.openOutputStream().use { it.write(htmlContent.toByteArray()) }
+        chapterPolicies += ChapterPolicySidecar.Entry(
+            file = requireNotNull(file.name) { "Missing downloaded chapter filename" },
+            policy = content.policy,
+        )
+        page.uri = file.uri
+        page.progress = 100
+        page.status = Page.State.Ready
     }
 
     /**
@@ -881,23 +719,18 @@ class Downloader(
      */
     private suspend fun videoChapterBaseUrl(download: Download, context: JsSource.DocumentContext?): String {
         if (context != null) {
-            return eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(
+            return resolvePluginChapterDocumentBase(
                 context,
                 download.chapterUrl,
                 getManga.await(download.mangaId)?.url,
             )
         }
-        val sourceBaseUrl = when (val source = download.source) {
-            is JsSource -> source.baseUrl.takeIf(String::isNotBlank)
-            is HttpSource -> source.baseUrl.takeIf(String::isNotBlank)
-            else -> null
-        }
         return NovelWebViewChapterMeta.resolveWebViewBaseUrl(
             chapterUrl = download.chapterUrl,
             novelUrl = getManga.await(download.mangaId)?.url,
-            sourceBaseUrl = sourceBaseUrl,
+            sourceBaseUrl = null,
         )?.let {
-            networkHelper.domainForwarding.rewrite(it, fromJsPlugin = download.source is JsSource)
+            networkHelper.domainForwarding.rewrite(it, fromJsPlugin = false)
         } ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
     }
 
@@ -942,7 +775,7 @@ class Downloader(
             page.status = Page.State.Error(error)
             return false
         }
-        if (page.text.isNullOrBlank() && page.imageUrl.isNullOrEmpty()) {
+        if (page.text.isNullOrBlank()) {
             logcat(LogPriority.ERROR) { "  -> Novel page ${page.number} returned no text; failing download" }
             page.status = Page.State.Error(Exception("Chapter is empty - the source returned no text"))
             return false
@@ -950,158 +783,15 @@ class Downloader(
         return true
     }
 
-    /**
-     * Downloads the image from network to a file in tmpDir.
-     *
-     * @param page the page to download.
-     * @param source the source of the page.
-     * @param tmpDir the temporary directory of the download.
-     * @param filename the filename of the image.
-     */
-    private suspend fun downloadImage(page: Page, source: HttpSource, tmpDir: UniFile, filename: String): UniFile {
-        page.status = Page.State.DownloadImage
-        page.progress = 0
-        return flow {
-            val file = tmpDir.findFile("$filename.tmp")
-                ?: tmpDir.createFile("$filename.tmp")!!
-
-            try {
-                source.getImage(page, file.length()).use {
-                    it.body.source().saveTo(
-                        // If the server supports partial downloads (HTTP 206),
-                        // append to the existing file.
-                        // Otherwise, start from scratch and overwrite the file.
-                        stream = file.openOutputStream(it.code == 206),
-                    )
-                    val extension = getImageExtension(it, file)
-                    file.renameTo("$filename.$extension")
-                }
-            } catch (e: HttpException) {
-                if (e.code == 416) {
-                    file.delete()
-                }
-                throw e
-            }
-            emit(file)
-        }
-            // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
-                if (attempt < 3) {
-                    delay((2L shl attempt.toInt()).seconds)
-                    true
-                } else {
-                    false
-                }
-            }
-            .first()
-    }
-
-    /**
-     * Copies the image from cache to file in tmpDir.
-     *
-     * @param cacheFile the file from cache.
-     * @param tmpDir the temporary directory of the download.
-     * @param filename the filename of the image.
-     */
-    private fun copyImageFromCache(cacheFile: File, tmpDir: UniFile, filename: String): UniFile {
-        // Delete temp file if it exists
-        tmpDir.findFile("$filename.tmp")?.delete()
-        val tmpFile = tmpDir.createFile("$filename.tmp")!!
-        cacheFile.inputStream().use { input ->
-            tmpFile.openOutputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        val extension = ImageUtil.findImageType(cacheFile.inputStream()) ?: return tmpFile
-        tmpFile.renameTo("$filename.${extension.extension}")
-        cacheFile.delete()
-        return tmpFile
-    }
-
-    /**
-     * Returns the extension of the downloaded image from the network response, or if it's null,
-     * analyze the file. If everything fails, assume it's a jpg.
-     *
-     * @param response the network response of the image.
-     * @param file the file where the image is already downloaded.
-     */
-    private fun getImageExtension(response: Response, file: UniFile): String {
-        val mime = response.body.contentType()?.run { if (type == "image") "image/$subtype" else null }
-        return ImageUtil.getExtensionFromMimeType(mime) { file.openInputStream() }
-    }
-
-    /**
-     * Checks if the download was successful.
-     *
-     * @param download the download to check.
-     * @param tmpDir the directory where the download is currently stored.
-     */
-    private fun isDownloadSuccessful(
-        download: Download,
-        tmpDir: UniFile,
-    ): Boolean {
-        // Page list hasn't been initialized
-        val downloadPageCount = download.pages?.size ?: return false
-
-        // Ensure that all pages have been downloaded (marked as Ready)
-        if (download.downloadedImages != downloadPageCount) {
-            logcat {
-                "isDownloadSuccessful: downloadedImages=${download.downloadedImages} != downloadPageCount=$downloadPageCount"
-            }
-            return false
-        }
-
-        // For novel sources, pages might not create files (empty pages)
-        if (download.source.isNovelSource()) {
-            // Just check that all pages are marked as Ready
-            return true
-        }
-
-        // Ensure that the chapter folder has all the pages (for manga)
-        val downloadedImagesCount = tmpDir.listFiles().orEmpty().count {
-            val fileName = it.name.orEmpty()
-            when {
-                fileName in listOf(COMIC_INFO_FILE, NOMEDIA_FILE) -> false
-                fileName.endsWith(".tmp") -> false
-                // Only count the first split page and not the others
-                fileName.contains("__") && !fileName.endsWith("__001.jpg") -> false
-                else -> true
-            }
-        }
-        return downloadedImagesCount == downloadPageCount
-    }
-
-    /**
-     * Checks if the file name matches a downloaded page image.
-     *
-     * @param fileName Name of the file to check
-     * @param pagePrefix Expected page prefix (e.g., "001")
-     */
-    private fun isDownloadedPageImage(fileName: String, pagePrefix: String): Boolean =
-        !fileName.endsWith(".tmp") && (
-            fileName.startsWith("$pagePrefix.") ||
-                fileName.startsWith("${pagePrefix}__001.")
-            )
-
-    /**
-     * Archives a chapter into a compressed file.
-     * Novels are archived as .zip files, manga chapters as .cbz files.
-     */
-    private fun archiveChapter(
-        mangaDir: UniFile,
-        dirname: String,
-        tmpDir: UniFile,
-        isNovel: Boolean = false,
-    ) {
-        val extension = if (isNovel) "zip" else "cbz"
-        val zip = mangaDir.createFile("$dirname.$extension$TMP_DIR_SUFFIX")!!
-        val compressionLevel = if (isNovel) novelDownloadPreferences.zipCompressionLevel().get() else 0
+    private fun archiveChapter(mangaDir: UniFile, dirname: String, tmpDir: UniFile) {
+        val zip = mangaDir.createFile("$dirname.zip$TMP_DIR_SUFFIX")!!
+        val compressionLevel = novelDownloadPreferences.zipCompressionLevel().get()
         ZipWriter(context, zip, compressionLevel).use { writer ->
             tmpDir.listFiles()?.forEach { file ->
                 writer.write(file)
             }
         }
-        zip.renameTo("$dirname.$extension")
+        zip.renameTo("$dirname.zip")
         tmpDir.delete()
     }
 
@@ -1119,12 +809,7 @@ class Downloader(
             .mapNotNull { track ->
                 track.remoteUrl.takeUnless { url -> url.isBlank() }?.trim()
             }
-            .plus(
-                when (source) {
-                    is HttpSource -> source.getChapterUrl(chapter.toSChapter()).trim()
-                    else -> chapter.url.trim()
-                },
-            )
+            .plus(chapter.url.trim())
             .distinct()
 
         val comicInfo = getComicInfo(
@@ -1151,9 +836,7 @@ class Downloader(
     }
 
     private fun novelChapterProgress(download: Download): Pair<Int, Int> {
-        val outstanding = queueState.value.count {
-            it.mangaId == download.mangaId && it.source.isNovelSource()
-        }
+        val outstanding = queueState.value.count { it.mangaId == download.mangaId }
         val total = novelChapterTotals.merge(download.mangaId, outstanding, ::maxOf)!!
         return (total - outstanding + 1).coerceIn(1, total) to total
     }
@@ -1163,9 +846,7 @@ class Downloader(
     // it, so a stale total can't leak into a later, unrelated download batch.
     private fun clearNovelChapterTotalIfDone(mangaId: Long) {
         val hasOutstanding = queueState.value.any {
-            it.mangaId == mangaId &&
-                it.source.isNovelSource() &&
-                it.status.value <= Download.State.DOWNLOADING.value
+            it.mangaId == mangaId && it.status.value <= Download.State.DOWNLOADING.value
         }
         if (!hasOutstanding) novelChapterTotals.remove(mangaId)
     }
@@ -1254,8 +935,6 @@ class Downloader(
         const val WARNING_NOTIF_TIMEOUT_MS = 30_000L
         const val CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD = 15
         private const val DOWNLOADS_QUEUED_WARNING_THRESHOLD = 30
-        private const val DEFAULT_MANGA_DOWNLOAD_CONCURRENCY = 5
-        private const val DEFAULT_MANGA_PAGE_CONCURRENCY = 5
         private const val MIN_RATE_LIMIT_RETRY_DELAY_MS = 3_500L
         private const val RATE_LIMITED_PLUGIN_ERROR_CODE = "Too many requests (429). Please try again later."
         private val HTTP_429_REGEX = Regex("""\b429\b""")

@@ -313,14 +313,7 @@ class MassImport(
         // No search-by-URL or slash-toggle fallbacks here: they never resolved anything reliably
         // and their failures (e.g. UnknownHostException from a slash-less baseUrl + url concat)
         // masked the real error from the direct details fetch.
-        var resolved: eu.kanade.tachiyomi.source.model.SManga? = null
-        if (source is eu.kanade.tachiyomi.source.online.ResolvableSource &&
-            source.getUriType(url) == eu.kanade.tachiyomi.source.online.UriType.Manga
-        ) {
-            resolved = runCatching { source.getManga(url) }.getOrNull()
-        }
-
-        val sManga = resolved ?: source.getMangaUpdate(
+        val sManga = source.getMangaUpdate(
             eu.kanade.tachiyomi.source.model.SManga.create().apply {
                 this.url = path
             },

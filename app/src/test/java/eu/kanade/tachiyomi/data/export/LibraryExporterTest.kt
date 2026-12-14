@@ -2,7 +2,7 @@ package eu.kanade.tachiyomi.data.export
 
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportProgress
-import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -40,9 +40,8 @@ class LibraryExporterTest {
         coEvery { categories.getAllMangaCategoryPairs() } returns listOf(1L to 5L, 1L to 99L, 1L to 6L)
         val counts = mockk<MangaRepository>()
         coEvery { counts.getFavoriteIdAndTotalCount() } returns listOf(1L to 0L)
-        val source = mockk<HttpSource>()
-        every { source.getMangaUrl(match { it.url == "/book" }) } returns "https://example.org/book"
-        every { source.getMangaUrl(match { it.url == "raw//two" }) } throws IllegalStateException()
+        val source = mockk<JsSource>()
+        every { source.baseUrl } returns "https://example.org"
         val sources = mockk<SourceManager>()
         every { sources.get(7L) } returns source
         every { sources.get(8L) } returns null
@@ -66,7 +65,7 @@ class LibraryExporterTest {
             val rows =
                 listOf(
                     first,
-                    first.copy(id = 2, url = "raw//two"),
+                    first.copy(id = 2, source = 8, url = "raw//two"),
                     first.copy(id = 3, source = 8, url = "#3", artist = " "),
                 )
             val writer = StringWriter()

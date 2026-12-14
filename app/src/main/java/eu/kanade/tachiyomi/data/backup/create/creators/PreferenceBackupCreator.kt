@@ -27,7 +27,9 @@ class PreferenceBackupCreator(
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
-        return preferenceStore.getAll().toBackupPreferences()
+        return preferenceStore.getAll()
+            .filterKeys { it != "extension_repos" && it != "disabled_extension_repos" && it != "ext_updates_count" }
+            .toBackupPreferences()
             .withPrivatePreferences(includePrivatePreferences)
             .filter { includePrivatePreferences || !TranslationPreferences.isSecretKey(it.key) }
     }

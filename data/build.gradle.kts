@@ -34,8 +34,6 @@ dependencies {
 
     implementation(libs.unifile)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.serialization.jsonOkio)
-    implementation(libs.kotlinx.serialization.protobuf)
 
     implementation(libs.injekt)
 

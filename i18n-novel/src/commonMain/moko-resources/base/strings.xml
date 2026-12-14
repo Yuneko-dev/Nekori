@@ -1172,9 +1172,6 @@
     <string name="settings_tracking_mark_read_ranobedb">Mark chapters as read on RanobeDB</string>
     <string name="settings_tracking_mark_read_summary_volumes">Automatically mark chapters/volumes as read when you read them in the app</string>
     <string name="settings_tracking_sync_reading_list_ranobedb">Keep reading list status in sync with RanobeDB</string>
-    <string name="settings_tracking_source_defined_group">Source-defined trackers</string>
-    <string name="settings_tracking_run_source_trackers_title">Run source trackers on migration</string>
-    <string name="settings_tracking_run_source_trackers_summary">Fire source-defined tracker events when migrating an entry</string>
     <string name="settings_tracking_login_to">Login to %1$s</string>
     <string name="settings_tracking_token_cookies_label">Token / Cookies</string>
     <string name="settings_tracking_login_failed">Login failed</string>
@@ -1425,9 +1422,6 @@
 
     <!-- Track search (wave 4) -->
     <string name="track_search_pick_alt_title">Pick alt title</string>
-
-    <!-- Source tracker dispatcher (wave 4) -->
-    <string name="tracker_dispatch_failure_toast">%1$s tracker failed: %2$s</string>
 
     <!-- Updates view model (wave 4) -->
     <string name="updates_cache_cleared">Updates cache cleared</string>

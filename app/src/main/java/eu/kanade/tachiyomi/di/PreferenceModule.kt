@@ -88,7 +88,7 @@ class PreferenceModule(val app: Application) : InjektModule {
             UiPreferences(get())
         }
         addSingletonFactory {
-            BasePreferences(app, get())
+            BasePreferences(get())
         }
     }
 }

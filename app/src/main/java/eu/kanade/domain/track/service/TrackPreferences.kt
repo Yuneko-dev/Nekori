@@ -97,12 +97,6 @@ class TrackPreferences(
         "0",
     )
 
-    // Source-defined trackers (SourceTracker interface)
-    val migrationTriggersSourceTracker: Preference<Boolean> = preferenceStore.getBoolean(
-        "source_tracker_run_on_migration",
-        true,
-    )
-
     // RanobeDB Settings
     val ranobeDbMarkChaptersAsRead: Preference<Boolean> = preferenceStore.getBoolean(
         "ranobedb_mark_chapters_read",

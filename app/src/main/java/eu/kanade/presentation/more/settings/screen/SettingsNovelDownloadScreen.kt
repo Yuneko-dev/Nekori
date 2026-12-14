@@ -42,9 +42,7 @@ import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.TriStateListDialog
 import eu.kanade.tachiyomi.source.CatalogueSource
-import eu.kanade.tachiyomi.source.RateLimited
 import eu.kanade.tachiyomi.source.filterUserEnabled
-import eu.kanade.tachiyomi.source.isNovelSource
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
@@ -510,14 +508,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         )
     }
 
-    /**
-     * A row in the overrides list: either a real saved [override], or a synthetic placeholder
-     * (never persisted, [isSaved] = false) for a source that declares [RateLimited] but has no
-     * saved override yet - shown so the user can see it's a 1.6-lib source using its own
-     * declared defaults, before they've customized anything.
-     */
-    private data class OverrideRow(val override: SourceOverride, val isSaved: Boolean)
-
     @Composable
     private fun PerExtensionOverridesDialog(
         prefs: NovelDownloadPreferences,
@@ -526,29 +516,12 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onEdit: (SourceOverride) -> Unit,
     ) {
         val sourceManager = remember { Injekt.get<SourceManager>() }
-        val rows = remember(prefs.sourceOverrides().collectAsState().value) {
-            val savedOverrides = prefs.getAllSourceOverrides()
-            val savedSourceIds = savedOverrides.map { it.sourceId }.toSet()
-
-            // Every installed novel source declaring RateLimited (a 1.6-lib source) shows up
-            // here even without a saved override, so it's visible that it's using its own
-            // declared defaults rather than looking like it's not throttled at all.
-            val unconfiguredRateLimited = sourceManager.getAll()
-                .filterIsInstance<CatalogueSource>()
-                .filterUserEnabled()
-                .filter { it.isNovelSource() && it is RateLimited && it.id !in savedSourceIds }
-                .map { source -> SourceOverride(sourceId = source.id, enabled = true) }
-
-            (
-                savedOverrides.map { OverrideRow(it, isSaved = true) } +
-                    unconfiguredRateLimited.map { OverrideRow(it, isSaved = false) }
-                )
-                .sortedWith(
-                    compareBy(String.CASE_INSENSITIVE_ORDER) { row ->
-                        sourceManager.get(row.override.sourceId)?.name
-                            ?: "zzz_${row.override.sourceId}"
-                    },
-                )
+        val overrides = remember(prefs.sourceOverrides().collectAsState().value) {
+            prefs.getAllSourceOverrides().sortedWith(
+                compareBy(String.CASE_INSENSITIVE_ORDER) { override ->
+                    sourceManager.get(override.sourceId)?.name ?: "zzz_${override.sourceId}"
+                },
+            )
         }
 
         AlertDialog(
@@ -559,7 +532,7 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (rows.isEmpty()) {
+                    if (overrides.isEmpty()) {
                         Text(
                             "No overrides configured. Tap + to add one.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -573,34 +546,20 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                                 .heightIn(max = 400.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(rows, key = { it.override.sourceId }) { row ->
-                                val override = row.override
-                                val source = sourceManager.get(override.sourceId)
-                                val sourceName = source?.name ?: "Unknown (#${override.sourceId})"
+                            items(overrides, key = { it.sourceId }) { override ->
+                                val sourceName = sourceManager.get(override.sourceId)?.name
+                                    ?: "Unknown (#${override.sourceId})"
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            if (row.isSaved) sourceName else "$sourceName (1.6, not overridden)",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        val details = if (row.isSaved) {
-                                            buildList {
-                                                override.permits?.let { add("Permits: $it") }
-                                                override.delayMillis?.let { add("Delay: ${it}ms") }
-                                                override.jitterMillis?.let { add("Jitter: 0-${it}ms") }
-                                            }.joinToString(", ")
-                                        } else {
-                                            val rateLimited = source as? RateLimited
-                                            buildList {
-                                                rateLimited?.recommendedPermits?.let { add("Declared permits: $it") }
-                                                rateLimited?.recommendedDelayMillis?.let {
-                                                    add("Declared delay: ${it}ms")
-                                                }
-                                            }.joinToString(", ")
-                                        }
+                                        Text(sourceName, style = MaterialTheme.typography.bodyMedium)
+                                        val details = buildList {
+                                            override.permits?.let { add("Permits: $it") }
+                                            override.delayMillis?.let { add("Delay: ${it}ms") }
+                                            override.jitterMillis?.let { add("Jitter: 0-${it}ms") }
+                                        }.joinToString(", ")
                                         if (details.isNotEmpty()) {
                                             Text(
                                                 details,
@@ -616,16 +575,12 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
-                                    if (row.isSaved) {
-                                        IconButton(onClick = {
-                                            prefs.removeSourceOverride(override.sourceId)
-                                        }) {
-                                            Icon(
-                                                Icons.Outlined.Delete,
-                                                contentDescription = stringResource(MR.strings.action_delete),
-                                                tint = MaterialTheme.colorScheme.error,
-                                            )
-                                        }
+                                    IconButton(onClick = { prefs.removeSourceOverride(override.sourceId) }) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = stringResource(MR.strings.action_delete),
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
                                     }
                                 }
                                 HorizontalDivider()
@@ -659,7 +614,7 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     ) {
         val sourceManager = remember { Injekt.get<SourceManager>() }
         val novelSources = remember {
-            val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource() }
+            val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource }
             val enabled = all.filterUserEnabled()
             val existingSource = existing?.let { override -> all.find { it.id == override.sourceId } }
             (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
@@ -667,19 +622,13 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         }
 
         var selectedSourceId by remember { mutableStateOf(existing?.sourceId ?: 0L) }
-        var delayMillis by remember { mutableIntStateOf(existing?.delayMillis ?: 3000) }
+        var delayMillis by remember { mutableIntStateOf((existing?.delayMillis ?: 3000).coerceAtLeast(0)) }
         var jitterMillis by remember { mutableIntStateOf(existing?.jitterMillis ?: 1000) }
         var permits by remember { mutableIntStateOf(existing?.permits ?: 1) }
         var sourceExpanded by remember { mutableStateOf(false) }
 
-        val selectedSource = novelSources.find { it.id == selectedSourceId }
-        val selectedSourceName = selectedSource?.name
+        val selectedSourceName = novelSources.find { it.id == selectedSourceId }?.name
             ?: if (selectedSourceId != 0L) "Source #$selectedSourceId" else "Select source..."
-        // An extension can declare its own floor via RateLimited; the user can't configure
-        // less delay than that, no matter what they drag the slider to.
-        val declaredMinimum = (selectedSource as? RateLimited)?.minimumDelayMillis?.toInt() ?: 0
-        val recommendedPermits = (selectedSource as? RateLimited)?.recommendedPermits
-        val effectiveDelay = delayMillis.coerceAtLeast(declaredMinimum)
 
         AlertDialog(
             onDismissRequest = onDismissRequest,
@@ -732,21 +681,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         }
                     }
 
-                    if (declaredMinimum > 0) {
-                        Text(
-                            "Extension declared minimum: ${declaredMinimum}ms",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (recommendedPermits != null) {
-                        Text(
-                            "Extension recommends: $recommendedPermits requests before delay",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
                     HorizontalDivider()
 
                     // Requests before delay
@@ -763,13 +697,13 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
                     // Base delay
                     Text(
-                        "Request delay: ${effectiveDelay}ms",
+                        "Request delay: ${delayMillis}ms",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Slider(
-                        value = effectiveDelay.toFloat(),
-                        onValueChange = { delayMillis = it.toInt().coerceAtLeast(declaredMinimum) },
-                        valueRange = declaredMinimum.toFloat()..maxOf(declaredMinimum, 30000).toFloat(),
+                        value = delayMillis.toFloat(),
+                        onValueChange = { delayMillis = it.toInt() },
+                        valueRange = 0f..30000f,
                         steps = 29,
                     )
 
@@ -793,7 +727,7 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         prefs.setSourceOverride(
                             SourceOverride(
                                 sourceId = selectedSourceId,
-                                delayMillis = effectiveDelay,
+                                delayMillis = delayMillis,
                                 jitterMillis = jitterMillis,
                                 permits = permits,
                                 enabled = true,

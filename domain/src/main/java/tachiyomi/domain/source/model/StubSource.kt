@@ -1,7 +1,7 @@
 package tachiyomi.domain.source.model
 
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.isNovelSource
+import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -17,10 +17,7 @@ data class StubSource(
     val isJsSource: Boolean = false,
 ) : Source {
 
-    // True for a stub whose real type was never learned - the extension it belongs to has
-    // neither been loaded on this device before (registerStubSource) nor is present in an
-    // installed extension repo's listing (extensionManager.getSourceData). Backup restores that
-    // reference such a source can't know if it's a manga or novel source.
+    // Restored entries may reference a source whose identity is not yet known on this device.
     val isInvalid: Boolean = name.isBlank() || lang.isBlank()
 
     override val supportsLatest: Boolean = false
@@ -41,6 +38,8 @@ data class StubSource(
 
     override suspend fun getPageList(chapter: SChapter): List<Page> =
         throw SourceNotInstalledException()
+
+    override suspend fun fetchChapterContent(page: Page): ChapterContent = throw SourceNotInstalledException()
 
     // Must match the loaded source's toString() so quotes/translations resolve to the same on-disk
     // directory whether the source is currently loaded or only stubbed (plugin not yet loaded).
@@ -64,7 +63,7 @@ data class StubSource(
                 id = source.id,
                 lang = source.lang,
                 name = source.name,
-                isNovelSource = source.isNovelSource(),
+                isNovelSource = source.isNovelSource,
                 isJsSource = source.hasJsMarker(),
             )
         }

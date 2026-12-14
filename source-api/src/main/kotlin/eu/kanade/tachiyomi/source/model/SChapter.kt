@@ -24,21 +24,10 @@ interface SChapter : Serializable {
 
     class Thumbnail(val url: String, val aspectRatio: Double = 1.0)
 
-    /**
-     * Local read state. Source implementations should NOT set this — it is populated
-     * by the app only when delivering SChapter instances to [SourceTracker] callbacks.
-     */
+    /** Local reading state supplied by the app for existing chapters. */
     var read: Boolean
-        get() = false
-        set(_) {}
 
-    /**
-     * Local last-page-read position. Source implementations should NOT set this — it is
-     * populated by the app only when delivering SChapter instances to [SourceTracker] callbacks.
-     */
     var last_page_read: Int
-        get() = 0
-        set(_) {}
 
     /**
      * Extra metadata associated with the chapter.
@@ -48,8 +37,6 @@ interface SChapter : Serializable {
      *
      * This allows apps to attach and ask for custom information without affecting the visible
      * chapter data.
-     *
-     * @since tachiyomix 1.6
      */
     var memo: JsonObject
 

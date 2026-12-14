@@ -3,8 +3,6 @@ package eu.kanade.tachiyomi.source.model
 /**
  * Define the update strategy for a single [SManga].
  * The strategy used will only take effect on the library update.
- *
- * @since extensions-lib 1.4
  */
 @Suppress("UNUSED")
 enum class UpdateStrategy {

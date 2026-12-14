@@ -51,9 +51,7 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.source.isLocalOrStub
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
-import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.NovelGlobalSearchScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
@@ -126,7 +124,7 @@ class MangaScreen(
         }
 
         val successState = state as MangaViewModel.State.Success
-        val hasWebViewSupport = successState.source is HttpSource || successState.source is JsSource
+        val hasWebViewSupport = successState.source is JsSource
         val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
 
         LaunchedEffect(successState.manga, viewModel.source) {
@@ -195,7 +193,7 @@ class MangaScreen(
                         viewModel.showTrackDialog()
                     }
                 },
-                onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!) } },
+                onTagSearch = { scope.launch { performSearch(navigator, it, global = false) } },
                 onFilterButtonClicked = viewModel::showSettingsDialog,
                 onSectionSelected = viewModel::selectSection,
                 onRetrySection = viewModel::retrySelectedPage,
@@ -211,7 +209,7 @@ class MangaScreen(
                         if (!global && source != null && query == source.getNameForMangaInfo()) {
                             navigator.push(BrowseSourceScreen(source.id, null))
                         } else {
-                            performSearch(navigator, query, global, successState.isNovel)
+                            performSearch(navigator, query, global)
                         }
                     }
                 },
@@ -606,14 +604,9 @@ class MangaScreen(
         navigator: Navigator,
         query: String,
         global: Boolean,
-        isNovel: Boolean = false,
     ) {
         if (global) {
-            if (isNovel) {
-                navigator.push(NovelGlobalSearchScreen(query))
-            } else {
-                navigator.push(GlobalSearchScreen(query))
-            }
+            navigator.push(NovelGlobalSearchScreen(query))
             return
         }
 
@@ -630,25 +623,6 @@ class MangaScreen(
                 navigator.pop()
                 previousController.search(query)
             }
-        }
-    }
-
-    /**
-     * Performs a genre search using the provided genre name.
-     *
-     * @param genreName the search genre to the parent controller
-     */
-    private suspend fun performGenreSearch(navigator: Navigator, genreName: String, source: Source) {
-        if (navigator.size < 2) {
-            return
-        }
-
-        val previousController = navigator.items[navigator.size - 2]
-        if (previousController is BrowseSourceScreen && source is HttpSource) {
-            navigator.pop()
-            previousController.searchGenre(genreName)
-        } else {
-            performSearch(navigator, genreName, global = false)
         }
     }
 

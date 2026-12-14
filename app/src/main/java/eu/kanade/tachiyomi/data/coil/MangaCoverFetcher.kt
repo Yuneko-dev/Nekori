@@ -22,11 +22,10 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsplugin.source.applyJsImageRequestInit
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
-import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.rateLimitHost
 import logcat.LogPriority
 import okhttp3.CacheControl
 import okhttp3.Call
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 import okio.FileSystem
@@ -192,19 +191,13 @@ class MangaCoverFetcher(
     }
 
     private suspend fun executeNetworkRequest(): Response {
-        val source = sourceLazy.value
-        val client = (source as? HttpSource)?.client ?: callFactoryLazy.value
+        val client = callFactoryLazy.value
         // Cover thumbnails only ever load while some screen is actually showing them (Browse,
         // Library, Updates, etc.) - background jobs never render Compose UI, so they never reach
         // this fetcher. Bypassing rate limiting here matches the same interactive-vs-background
         // reasoning as MangaViewModel's fetches, just applied to a shared, screen-agnostic
         // fetcher instead of a single call site.
-        val baseUrl = when (source) {
-            is HttpSource -> source.baseUrl
-            is JsSource -> source.baseUrl
-            else -> null
-        }
-        val host = baseUrl?.toHttpUrlOrNull()?.host
+        val host = sourceLazy.value.rateLimitHost()
         val response = InteractiveRateLimitBypass.bypassing(host) { client.newCall(newRequest()).await() }
         if (!response.isSuccessful && response.code != HTTP_NOT_MODIFIED) {
             response.close()
@@ -214,15 +207,10 @@ class MangaCoverFetcher(
     }
 
     private suspend fun newRequest(): Request {
-        val source = sourceLazy.value
-        val jsRequestInit = (source as? JsSource)?.getImageRequestInit()
+        val jsRequestInit = (sourceLazy.value as? JsSource)?.getImageRequestInit()
         val request = Request.Builder().apply {
             url(url!!)
-
-            when (source) {
-                is HttpSource -> headers(source.headers)
-                is JsSource -> jsRequestInit?.let { applyJsImageRequestInit(it) }
-            }
+            jsRequestInit?.let { applyJsImageRequestInit(it) }
         }
 
         when {

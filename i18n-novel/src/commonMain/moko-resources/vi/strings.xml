@@ -1019,9 +1019,6 @@
     <string name="settings_tracking_mark_read_ranobedb">Đánh dấu chương đã đọc trên RanobeDB</string>
     <string name="settings_tracking_mark_read_summary_volumes">Tự động đánh dấu chương/tập đã đọc khi bạn đọc chúng trong ứng dụng</string>
     <string name="settings_tracking_sync_reading_list_ranobedb">Giữ trạng thái danh sách đọc đồng bộ với RanobeDB</string>
-    <string name="settings_tracking_source_defined_group">Trình theo dõi do nguồn định nghĩa</string>
-    <string name="settings_tracking_run_source_trackers_title">Chạy trình theo dõi của nguồn khi di chuyển</string>
-    <string name="settings_tracking_run_source_trackers_summary">Kích hoạt sự kiện theo dõi do nguồn định nghĩa khi di chuyển hoặc di chuyển nhanh một mục</string>
     <string name="settings_tracking_login_to">Đăng nhập vào %1$s</string>
     <string name="settings_tracking_token_cookies_label">Token / Cookie</string>
     <string name="settings_tracking_login_failed">Đăng nhập thất bại</string>
@@ -1272,9 +1269,6 @@
 
     <!-- Track search (wave 4) -->
     <string name="track_search_pick_alt_title">Chọn tên khác</string>
-
-    <!-- Source tracker dispatcher (wave 4) -->
-    <string name="tracker_dispatch_failure_toast">Theo dõi %1$s thất bại: %2$s</string>
 
     <!-- Updates view model (wave 4) -->
     <string name="updates_cache_cleared">Đã xóa bộ nhớ đệm cập nhật</string>

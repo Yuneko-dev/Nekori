@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.jsplugin
 
-import android.content.Context
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
@@ -19,7 +18,7 @@ import tachiyomi.core.common.preference.InMemoryPreferenceStore
 
 class JsPluginIncognitoTest {
     private val preferenceStore = InMemoryPreferenceStore()
-    private val basePreferences = BasePreferences(mockk<Context>(relaxed = true), preferenceStore)
+    private val basePreferences = BasePreferences(preferenceStore)
     private val sourcePreferences = SourcePreferences(preferenceStore)
     private val securityPreferences = SecurityPreferences(preferenceStore)
     private val plugin = JsPlugin(

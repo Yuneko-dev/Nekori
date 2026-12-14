@@ -22,7 +22,6 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.saver.ImageSaver
 import eu.kanade.tachiyomi.data.track.TrackerManager
-import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import eu.kanade.tachiyomi.data.translation.AiSettingsStore
 import eu.kanade.tachiyomi.data.translation.ChapterSummaryService
 import eu.kanade.tachiyomi.data.translation.LlmGenerator
@@ -32,7 +31,6 @@ import eu.kanade.tachiyomi.discord.DiscordAuth
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.discord.DiscordSecureStore
 import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
-import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -153,7 +151,6 @@ class AppModule(val app: Application) : InjektModule {
         }
 
         addSingletonFactory<SourceManager> { AndroidSourceManager(get()) }
-        addSingletonFactory { ExtensionManager(app) }
 
         addSingletonFactory { RateLimitResolver(get()) }
         addSingletonFactory<RequestRateLimitPolicy> { SourceRateLimitPolicy(get(), get()) }
@@ -166,7 +163,6 @@ class AppModule(val app: Application) : InjektModule {
 
         addSingletonFactory { TrackerManager() }
         addSingletonFactory { DelayedTrackingStore(app) }
-        addSingletonFactory { SourceTrackerDispatcher(get(), get(), get(), get()) }
 
         addSingletonFactory { ImageSaver(app) }
 

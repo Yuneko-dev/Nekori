@@ -27,14 +27,7 @@ interface SManga : Serializable {
 
     var initialized: Boolean
 
-    /**
-     * Alternative titles for this manga/novel.
-     * Extensions should set this when alt titles are available from the source.
-     * Default implementation returns empty list for backward compatibility.
-     */
     var altTitles: List<String>
-        get() = emptyList()
-        set(_) {}
 
     /**
      * Extra metadata associated with the manga.
@@ -44,8 +37,6 @@ interface SManga : Serializable {
      *
      * This allows apps to attach and ask for custom information without affecting the visible
      * manga data.
-     *
-     * @since tachiyomix 1.6
      */
     var memo: JsonObject
 

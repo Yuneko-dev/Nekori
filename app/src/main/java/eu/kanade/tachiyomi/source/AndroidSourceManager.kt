@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.source
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,24 +96,19 @@ class AndroidSourceManager(
 
     override fun getAll() = sourcesMapFlow.value.values.toList()
 
-    override fun getOnlineSources() = sourcesMapFlow.value.values.filterIsInstance<HttpSource>()
-
     override fun getRateLimitCandidates(): List<RateLimitCandidate> {
         return sourcesMapFlow.value.values.mapNotNull { source ->
             val baseUrl = source.rateLimitBaseUrl() ?: return@mapNotNull null
             RateLimitCandidate(
                 sourceId = source.id,
                 baseUrl = baseUrl,
-                isNovel = source.isNovelSource(),
-                isUnmetered = source is UnmeteredSource,
-                declaredMinimumMillis = (source as? RateLimited)?.minimumDelayMillis ?: 0L,
             )
         }
     }
 
     override fun getStubSources(): List<StubSource> {
-        val onlineSourceIds = getOnlineSources().map { it.id }
-        return stubSourcesMap.values.filterNot { it.id in onlineSourceIds }
+        val installedIds = sourcesMapFlow.value.keys
+        return stubSourcesMap.values.filterNot { it.id in installedIds }
     }
 
     private fun registerStubSource(source: StubSource) {

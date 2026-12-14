@@ -144,7 +144,6 @@ class BrowseSourceInitializationTest {
             getFavorites = mockk(),
             getLibraryManga = mockk(),
             updateManga = mockk(),
-            addTracks = mockk(),
             getIncognitoState = incognito,
             manageFilterPresets = ManageFilterPresets(preferences),
             translationEngineManager = mockk(),

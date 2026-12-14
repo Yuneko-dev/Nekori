@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.store.DelayedTrackingStore
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.util.system.workManager
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withIOContext
@@ -29,17 +30,25 @@ class DelayedTrackingUpdateJob(private val context: Context, workerParams: Worke
 
         val getTracks = Injekt.get<GetTracks>()
         val trackChapter = Injekt.get<TrackChapter>()
+        val trackerManager = Injekt.get<TrackerManager>()
 
         val delayedTrackingStore = Injekt.get<DelayedTrackingStore>()
 
+        val unavailableTrackIds = mutableSetOf<Long>()
         withIOContext {
             delayedTrackingStore.getItems()
                 .mapNotNull {
                     val track = getTracks.awaitOne(it.trackId)
                     if (track == null) {
                         delayedTrackingStore.remove(it.trackId)
+                        return@mapNotNull null
                     }
-                    track?.copy(lastChapterRead = it.lastChapterRead.toDouble())
+                    // TrackChapter updates every linked service. Don't replay a retired service's queue entry.
+                    if (trackerManager.get(track.trackerId) == null) {
+                        unavailableTrackIds.add(it.trackId)
+                        return@mapNotNull null
+                    }
+                    track.copy(lastChapterRead = it.lastChapterRead.toDouble())
                 }
                 .forEach { track ->
                     logcat(LogPriority.DEBUG) {
@@ -49,7 +58,11 @@ class DelayedTrackingUpdateJob(private val context: Context, workerParams: Worke
                 }
         }
 
-        return if (delayedTrackingStore.getItems().isEmpty()) Result.success() else Result.retry()
+        return if (delayedTrackingStore.getItems().any { it.trackId !in unavailableTrackIds }) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     companion object {

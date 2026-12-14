@@ -3,9 +3,7 @@ package eu.kanade.tachiyomi.data.track
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.bangumi.Bangumi
 import eu.kanade.tachiyomi.data.track.hikka.Hikka
-import eu.kanade.tachiyomi.data.track.kavita.Kavita
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
-import eu.kanade.tachiyomi.data.track.komga.Komga
 import eu.kanade.tachiyomi.data.track.mangabaka.MangaBaka
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
@@ -13,7 +11,6 @@ import eu.kanade.tachiyomi.data.track.novellist.NovelList
 import eu.kanade.tachiyomi.data.track.novelupdates.NovelUpdates
 import eu.kanade.tachiyomi.data.track.ranobedb.RanobeDb
 import eu.kanade.tachiyomi.data.track.shikimori.Shikimori
-import eu.kanade.tachiyomi.data.track.suwayomi.Suwayomi
 import kotlinx.coroutines.flow.combine
 
 class TrackerManager {
@@ -21,7 +18,8 @@ class TrackerManager {
     companion object {
         const val ANILIST = 2L
         const val KITSU = 3L
-        const val KAVITA = 8L
+
+        // IDs 6 (Komga), 8 (Kavita) and 9 (Suwayomi) remain reserved for existing rows and backups.
         const val MANGABAKA = 11L
         const val NOVELUPDATES = 100L
         const val NOVELLIST = 101L
@@ -33,10 +31,7 @@ class TrackerManager {
     val kitsu = Kitsu(KITSU)
     val shikimori = Shikimori(4L)
     val bangumi = Bangumi(5L)
-    val komga = Komga(6L)
     val mangaUpdates = MangaUpdates(7L)
-    val kavita = Kavita(KAVITA)
-    val suwayomi = Suwayomi(9L)
     val hikka = Hikka(10L)
     val mangaBaka = MangaBaka(MANGABAKA)
 
@@ -51,10 +46,7 @@ class TrackerManager {
         kitsu,
         shikimori,
         bangumi,
-        komga,
         mangaUpdates,
-        kavita,
-        suwayomi,
         novelUpdates,
         novelList,
         ranobeDb,
@@ -73,7 +65,7 @@ class TrackerManager {
      * Trackers that are only for manga (no novel support).
      * These should be hidden when tracking novels.
      */
-    val mangaOnlyTrackers = listOf(kitsu, shikimori, bangumi, komga, kavita, suwayomi, hikka)
+    val mangaOnlyTrackers = listOf(kitsu, shikimori, bangumi, hikka)
 
     /**
      * Trackers that are only for novels.

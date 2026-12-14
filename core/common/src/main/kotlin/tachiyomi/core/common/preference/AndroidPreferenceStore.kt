@@ -2,7 +2,6 @@ package tachiyomi.core.common.preference
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.preference.PreferenceManager
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import tachiyomi.core.common.preference.AndroidPreference.BooleanPrimitive
@@ -17,7 +16,11 @@ import tachiyomi.core.common.preference.AndroidPreference.StringSetPrimitive
 
 class AndroidPreferenceStore(
     context: Context,
-    private val sharedPreferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context),
+    // Use the same file as AndroidX PreferenceManager so installed users keep their settings.
+    private val sharedPreferences: SharedPreferences = context.getSharedPreferences(
+        "${context.packageName}_preferences",
+        Context.MODE_PRIVATE,
+    ),
 ) : PreferenceStore {
 
     private val keyFlow = sharedPreferences.keyFlow

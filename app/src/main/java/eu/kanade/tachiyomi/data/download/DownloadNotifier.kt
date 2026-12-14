@@ -71,7 +71,7 @@ internal class DownloadNotifier(private val context: Context) {
      *
      * @param download download object containing download information.
      */
-    fun onProgressChange(download: Download, chapterProgress: Pair<Int, Int>? = null) {
+    fun onProgressChange(download: Download, chapterProgress: Pair<Int, Int>) {
         with(progressNotificationBuilder) {
             if (!isDownloading) {
                 setSmallIcon(android.R.drawable.stat_sys_download)
@@ -92,7 +92,7 @@ internal class DownloadNotifier(private val context: Context) {
                 )
             }
 
-            val (current, total) = chapterProgress ?: (download.downloadedImages to download.pages!!.size)
+            val (current, total) = chapterProgress
 
             val downloadingProgressText = context.stringResource(
                 MR.strings.chapter_downloading_progress,

@@ -75,25 +75,16 @@ class RateLimitResolverTest {
     }
 
     @Test
-    fun `declared minimum floors the resolved delay when higher than config`() {
+    fun `zero delay override replaces a positive global delay`() {
         val (prefs, resolver) = resolver()
         prefs.requestDelay().set(1000)
-        prefs.requestJitter().set(0)
+        prefs.setSourceOverride(NovelDownloadPreferences.Companion.SourceOverride(sourceId = 1L, delayMillis = 0))
 
-        resolver.resolve(sourceId = 1L, declaredMinimumMillis = 4000L).delayMillis shouldBe 4000L
+        resolver.resolve(sourceId = 1L).delayMillis shouldBe 0L
     }
 
     @Test
-    fun `declared minimum still applies when throttling is globally disabled`() {
-        val (prefs, resolver) = resolver()
-        prefs.enableRequestThrottling().set(false)
-        prefs.requestDelay().set(1000)
-
-        resolver.resolve(sourceId = 1L, declaredMinimumMillis = 1500L) shouldBe RateLimitSpec(delayMillis = 1500L)
-    }
-
-    @Test
-    fun `throttling disabled with no declared minimum resolves to NONE`() {
+    fun `throttling disabled resolves to NONE`() {
         val (prefs, resolver) = resolver()
         prefs.enableRequestThrottling().set(false)
         prefs.requestDelay().set(1000)

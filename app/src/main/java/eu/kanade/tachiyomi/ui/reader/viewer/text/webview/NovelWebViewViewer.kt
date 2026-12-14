@@ -2280,7 +2280,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val source = context?.source ?: activity.viewModel.getSource()
         val sourceBaseUrl = when (source) {
             is JsSource -> (context?.metadata?.baseUrl ?: source.baseUrl).takeIf(String::isNotBlank)
-            is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl.takeIf(String::isNotBlank)
             else -> null
         }
         // A source path is opaque. Its resolver owns the external URL and JS-scoped forwarding.
@@ -2426,11 +2425,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val nextChapter = currentChapters?.nextChapter?.takeIf { mode == "reader" }
         val visible = activity.isReaderChromeVisible()
         val source = activity.viewModel.getSource()
-        val sourceBaseUrl = when (source) {
-            is JsSource -> source.baseUrl
-            is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl
-            else -> null
-        }
+        val sourceBaseUrl = (source as? JsSource)?.baseUrl
         val activeId = activeChapter?.chapter?.id
         val chapterJson = NovelWebViewChapterMeta.buildChapterJson(
             if (mode == "reader") activeChapter else null,

@@ -12,8 +12,7 @@ import tachiyomi.domain.source.service.SourceManager
 /**
  * Concrete [RequestRateLimitPolicy] backed by the app's sources and preferences. Resolves a
  * request's target host back to the source that owns it, then asks [RateLimitResolver] for the
- * actual spec, floored by whatever minimum delay that source declares via
- * [eu.kanade.tachiyomi.source.RateLimited].
+ * configured spec.
  */
 class SourceRateLimitPolicy(
     private val sourceManager: SourceManager,
@@ -21,10 +20,10 @@ class SourceRateLimitPolicy(
 ) : RequestRateLimitPolicy {
 
     @Volatile
-    private var cachedByHost: Map<String, RateLimitCandidate> = emptyMap()
+    private var cachedByHost: Map<String, Long> = emptyMap()
 
     @Volatile
-    private var cachedByDomain: Map<String, RateLimitCandidate> = emptyMap()
+    private var cachedByDomain: Map<String, Long> = emptyMap()
 
     @Volatile
     private var cachedAtNanos: Long? = null
@@ -36,7 +35,7 @@ class SourceRateLimitPolicy(
     override fun specFor(host: String): RateLimitSpec {
         val normalized = host.normalizedRateLimitHost()
         val (byHost, byDomain) = indexes()
-        val candidate = byHost[normalized]
+        val sourceId = byHost[normalized]
             // Not this source's baseUrl host exactly, but a subdomain of the same registrable
             // domain (e.g. baseUrl example.com, request to api.example.com) - pace it as the
             // same source. It still gets its own dispatch window in the interceptor (keyed by
@@ -52,17 +51,8 @@ class SourceRateLimitPolicy(
                 return resolver.resolveDefault()
             }
 
-        // A source explicitly declaring it doesn't need traffic considerations (e.g. a
-        // self-hosted server) is honored regardless of novel/RateLimited status.
-        if (candidate.isUnmetered) return RateLimitSpec.NONE
-
-        // Preserve today's scope: throttling targets novel sources by default. A manga
-        // source is only paced if it opts in by declaring its own RateLimited minimum.
-        if (!candidate.isNovel && candidate.declaredMinimumMillis == 0L) return RateLimitSpec.NONE
-
-        val hypothetical = resolver.resolveIgnoringToggle(candidate.sourceId, candidate.declaredMinimumMillis)
-        logWouldThrottle(normalized, hypothetical)
-        return resolver.resolve(candidate.sourceId, candidate.declaredMinimumMillis)
+        logWouldThrottle(normalized, resolver.resolveIgnoringToggle(sourceId))
+        return resolver.resolve(sourceId)
     }
 
     /**
@@ -87,15 +77,15 @@ class SourceRateLimitPolicy(
      * every call, and resolving a host requires parsing every source's baseUrl - fine once,
      * wasteful when redone on every single HTTP request a job fires off. The installed source
      * set only actually changes when an extension is installed/uninstalled, so a short cache is
-     * safe: at worst a just-installed source goes unthrottled for up to [CACHE_TTL_NANOS].
+     * safe: a newly installed source may use global defaults for up to [CACHE_TTL_NANOS].
      *
      * [SourceManager.isInitialized] guards against a narrower race: this interceptor is wired up
      * very early in app startup, before the source manager has necessarily finished loading
      * extensions. Caching whatever (possibly empty) list it returns before then for the full TTL
-     * would leave a real source's requests unthrottled for that whole window - so until the
+     * would miss a source's overrides for that whole window - so until the
      * source manager reports itself initialized, every call recomputes instead of caching.
      */
-    private fun indexes(): Pair<Map<String, RateLimitCandidate>, Map<String, RateLimitCandidate>> {
+    private fun indexes(): Pair<Map<String, Long>, Map<String, Long>> {
         val now = System.nanoTime()
         cachedAtNanos?.let { cachedAt -> if (now - cachedAt < CACHE_TTL_NANOS) return cachedByHost to cachedByDomain }
 
@@ -109,35 +99,19 @@ class SourceRateLimitPolicy(
                 .mapNotNull { candidate ->
                     val host = candidate.baseUrl.toHttpUrlOrNull()?.host?.normalizedRateLimitHost()
                         ?: return@mapNotNull null
-                    host to candidate
+                    host to candidate.sourceId
                 }
+            // When plugins share a host or domain, keep the lowest source ID regardless of load order.
             cachedByHost = hosts
                 .groupBy({ it.first }, { it.second })
-                .mapValues { (_, candidates) -> candidates.mostRestrictive() }
+                .mapValues { (_, ids) -> ids.min() }
             cachedByDomain = hosts
-                .mapNotNull { (host, candidate) -> host.topPrivateDomainOrNull()?.let { it to candidate } }
+                .mapNotNull { (host, sourceId) -> host.topPrivateDomainOrNull()?.let { it to sourceId } }
                 .groupBy({ it.first }, { it.second })
-                .mapValues { (_, candidates) -> candidates.mostRestrictive() }
+                .mapValues { (_, ids) -> ids.min() }
             cachedAtNanos = if (sourceManager.isInitialized.value) recheckNow else null
             return cachedByHost to cachedByDomain
         }
-    }
-
-    /**
-     * Two installed sources sharing a baseUrl host (a multi-language extension variant, a custom
-     * source pointed at another extension's host, etc.) can't both occupy the same index slot.
-     * Rather than let map-building order silently pick a winner, prefer whichever candidate would
-     * apply the most conservative pacing - erring toward throttling the shared host protects the
-     * actual server even if one colliding source is misconfigured or opts out.
-     */
-    private fun List<RateLimitCandidate>.mostRestrictive(): RateLimitCandidate {
-        val metered = filterNot { it.isUnmetered }
-        val pool = metered.ifEmpty { this }
-        return pool.sortedWith(
-            compareByDescending<RateLimitCandidate> { it.declaredMinimumMillis }
-                .thenByDescending { it.isNovel }
-                .thenBy { it.sourceId },
-        ).first()
     }
 
     private companion object {

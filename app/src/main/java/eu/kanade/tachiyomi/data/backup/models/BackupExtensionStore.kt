@@ -2,8 +2,8 @@ package eu.kanade.tachiyomi.data.backup.models
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
-import mihon.domain.extension.model.ExtensionStore
 
+// Wire compatibility only: old backups can include APK repositories alongside novel data.
 @Serializable
 class BackupExtensionStore(
     @ProtoNumber(1) var indexUrl: String,
@@ -17,17 +17,3 @@ class BackupExtensionStore(
     // Fork fields use a reserved 8000+ ProtoNumber block so they never collide with new upstream fields.
     @ProtoNumber(8000) var isNovel: Boolean = false,
 )
-
-val backupExtensionStoreMapper = { store: ExtensionStore ->
-    BackupExtensionStore(
-        indexUrl = store.indexUrl,
-        name = store.name,
-        badgeLabel = store.badgeLabel,
-        signingKey = store.signingKey,
-        contactWebsite = store.contact.website,
-        contactDiscord = store.contact.discord,
-        isLegacy = store.isLegacy,
-        extensionListUrl = store.extensionListUrl,
-        isNovel = store.isNovel,
-    )
-}

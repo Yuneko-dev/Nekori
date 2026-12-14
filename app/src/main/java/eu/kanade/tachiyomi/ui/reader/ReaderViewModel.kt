@@ -38,7 +38,6 @@ import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
@@ -147,7 +146,6 @@ class ReaderViewModel @JvmOverloads constructor(
     private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
     private val trackPreferences: TrackPreferences = Injekt.get(),
     private val trackChapter: TrackChapter = Injekt.get(),
-    private val sourceTrackerDispatcher: eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher = Injekt.get(),
     private val getManga: GetManga = Injekt.get(),
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val getNextChapters: GetNextChapters = Injekt.get(),
@@ -1630,7 +1628,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
         return try {
             when (source) {
-                is HttpSource, is JsSource -> source.getMangaUrlOrNull(manga.toSManga())
+                is JsSource -> source.getMangaUrlOrNull(manga.toSManga())
                 else -> manga.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             }
         } catch (e: Exception) {
@@ -1647,7 +1645,6 @@ class ReaderViewModel @JvmOverloads constructor(
             when (source) {
                 // Assist/Discord updates must not start a plugin just to read a download.
                 is JsSource -> pluginWorkflow.source?.resolveUrl(sChapter.url)
-                is HttpSource -> source.getChapterUrl(sChapter)
                 else -> sChapter.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             }
         } catch (e: CancellationException) {
@@ -1994,21 +1991,12 @@ class ReaderViewModel @JvmOverloads constructor(
         if (sensitiveContentPolicy.isBlocked(SensitiveContentPolicy.Action.READING_PROGRESS, manga?.source)) return
 
         val manga = manga ?: return
-        val chapterId = readerChapter.chapter.id ?: return
+        if (readerChapter.chapter.id == null) return
         val context = Injekt.get<Application>()
 
         viewModelScope.launchNonCancellable {
             if (trackPreferences.autoUpdateTrack.get()) {
                 trackChapter.await(context, manga.id, readerChapter.chapter.chapter_number.toDouble())
-            }
-
-            try {
-                val chapter = getChaptersByMangaId.await(manga.id).find { it.id == chapterId }
-                if (chapter != null) {
-                    sourceTrackerDispatcher.notifyChaptersRead(manga, listOf(chapter))
-                }
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN, e) { "Reader SourceTrackerDispatcher dispatch failed" }
             }
         }
     }
@@ -2211,7 +2199,6 @@ class ReaderViewModel @JvmOverloads constructor(
             } ?: eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.resolveWebViewBaseUrl(
                 chapter.url,
                 m.url,
-                (s as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl,
             ) ?: eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
             val baseUrl = eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy.prepare(
                 resolvedBase,

@@ -4,7 +4,6 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,15 +36,8 @@ class LocalNovelPageLoader(
         val work = chapter.chapter.manga_id?.takeIf { it > 0 }?.let { Injekt.get<GetManga>().await(it) }
         val hints = work?.let { SourceMetadata.contentHints(it.memo, chapter.chapter.memo) }
 
-        // For HttpSource novels, the "page list" is just a single stub page.
-        // Calling source.getPageList() would trigger an unnecessary HTTP request.
-        val pages = when {
-            source is HttpSource && source.isNovelSource -> {
-                listOf(Page(0, chapter.chapter.url))
-            }
-            else -> (source as? CatalogueSource)?.getPageList(chapter.chapter)
-                ?: listOf(Page(0, chapter.chapter.url))
-        }
+        val pages = (source as? CatalogueSource)?.getPageList(chapter.chapter)
+            ?: listOf(Page(0, chapter.chapter.url))
 
         return pages.mapIndexed { index, page ->
             ReaderPage(index, page.url, page.imageUrl).also { readerPage ->

@@ -93,8 +93,6 @@ abstract class SearchViewModel(
             )
     }
 
-    protected open fun getSelectedSources(): List<Source> = getEnabledSources()
-
     fun updateSearchQuery(query: String?) {
         mutableState.update { it.copy(searchQuery = query) }
     }
@@ -122,7 +120,7 @@ abstract class SearchViewModel(
 
         searchJob?.cancel()
 
-        val sources = getSelectedSources()
+        val sources = getEnabledSources()
 
         // Reuse previous results if possible
         if (sameQuery) {
@@ -187,7 +185,7 @@ abstract class SearchViewModel(
     }
 
     private fun updateItem(source: Source, result: SearchItemResult) {
-        if (source !in getSelectedSources()) return
+        if (source !in getEnabledSources()) return
         updateItems(state.value.items + (source to result))
     }
 

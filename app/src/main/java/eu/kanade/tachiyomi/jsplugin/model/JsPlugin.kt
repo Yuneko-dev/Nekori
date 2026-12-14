@@ -53,7 +53,7 @@ data class JsPlugin(
      * Generate a stable Long ID for Source compatibility
      */
     fun sourceId(): Long {
-        // Use same hashing approach as HttpSource for consistency
+        // Keep this identity stable across installs, backups and source refreshes.
         val key = "${name.lowercase()}/$lang/js"
         return key.hashCode().toLong() and Long.MAX_VALUE
     }

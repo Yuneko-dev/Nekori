@@ -1,54 +1,38 @@
 package eu.kanade.presentation.browse
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.browse.components.BaseBrowseItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.presentation.browse.components.ExtensionPill
 import eu.kanade.presentation.browse.components.PluginTypePill
-import eu.kanade.presentation.components.WarningBanner
-import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionScreenState
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
-import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.PullRefresh
@@ -65,19 +49,13 @@ import tachiyomi.presentation.core.util.plus
 fun ExtensionScreen(
     state: ExtensionScreenState,
     contentPadding: PaddingValues,
-    searchQuery: String?,
-    onLongClickItem: (Extension) -> Unit,
-    onClickItemCancel: (Extension) -> Unit,
-    onOpenWebView: (Extension) -> Unit,
-    onInstallExtension: (Extension) -> Unit,
-    onUninstallExtension: (Extension) -> Unit,
-    onUpdateExtension: (Extension) -> Unit,
-    onTrustExtension: (Extension.Untrusted) -> Unit,
-    onOpenExtension: (Extension) -> Unit,
+    onOpenWebView: (Extension.JsPlugin) -> Unit,
+    onInstallOrUpdate: (Extension.JsPlugin) -> Unit,
+    onUninstallExtension: (Extension.JsPlugin) -> Unit,
+    onOpenExtension: (Extension.JsPlugin) -> Unit,
     onClickUpdateAll: () -> Unit,
     onRefresh: () -> Unit,
     onEmptyReposAction: () -> Unit,
-    emptyReposLabel: StringResource = MR.strings.extensionStores,
 ) {
     PullRefresh(
         refreshing = state.isRefreshing,
@@ -87,7 +65,7 @@ fun ExtensionScreen(
         when {
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
             state.isEmpty -> {
-                val msg = if (!searchQuery.isNullOrEmpty()) {
+                val msg = if (!state.searchQuery.isNullOrEmpty()) {
                     MR.strings.no_results_found
                 } else {
                     MR.strings.empty_screen
@@ -97,202 +75,62 @@ fun ExtensionScreen(
                     modifier = Modifier.padding(contentPadding),
                     actions = listOf(
                         EmptyScreenAction(
-                            stringRes = emptyReposLabel,
+                            stringRes = MR.strings.extensionStores,
                             icon = Icons.Outlined.Settings,
                             onClick = onEmptyReposAction,
                         ),
                     ),
                 )
             }
-            else -> {
-                ExtensionContent(
-                    state = state,
-                    contentPadding = contentPadding,
-                    onLongClickItem = onLongClickItem,
-                    onClickItemCancel = onClickItemCancel,
-                    onOpenWebView = onOpenWebView,
-                    onInstallExtension = onInstallExtension,
-                    onUninstallExtension = onUninstallExtension,
-                    onUpdateExtension = onUpdateExtension,
-                    onTrustExtension = onTrustExtension,
-                    onOpenExtension = onOpenExtension,
-                    onClickUpdateAll = onClickUpdateAll,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExtensionContent(
-    state: ExtensionScreenState,
-    contentPadding: PaddingValues,
-    onLongClickItem: (Extension) -> Unit,
-    onClickItemCancel: (Extension) -> Unit,
-    onOpenWebView: (Extension) -> Unit,
-    onInstallExtension: (Extension) -> Unit,
-    onUninstallExtension: (Extension) -> Unit,
-    onUpdateExtension: (Extension) -> Unit,
-    onTrustExtension: (Extension.Untrusted) -> Unit,
-    onOpenExtension: (Extension) -> Unit,
-    onClickUpdateAll: () -> Unit,
-) {
-    val context = LocalContext.current
-    var trustState by remember { mutableStateOf<Extension.Untrusted?>(null) }
-    val installGranted = if (state.installer == null) {
-        true
-    } else {
-        rememberRequestPackageInstallsPermissionState(initialValue = true)
-    }
-
-    FastScrollLazyColumn(
-        contentPadding = contentPadding + topSmallPaddingValues,
-    ) {
-        if (!installGranted && state.installer?.requiresSystemPermission == true &&
-            state.items.any { (_, items) -> items.any { it.extension is Extension.Available } }
-        ) {
-            item(key = "extension-permissions-warning") {
-                WarningBanner(
-                    textRes = MR.strings.ext_permission_install_apps_warning,
-                    modifier = Modifier.clickable {
-                        context.launchRequestPackageInstallsPermission()
-                    },
-                )
-            }
-        }
-
-        state.items.forEach { (header, items) ->
-            item(
-                contentType = "header",
-                key = "extensionHeader-${header.hashCode()}",
+            else -> FastScrollLazyColumn(
+                contentPadding = contentPadding + topSmallPaddingValues,
             ) {
-                when (header) {
-                    is ExtensionUiModel.Header.Resource -> {
-                        val action: @Composable RowScope.() -> Unit =
-                            if (header.textRes == MR.strings.ext_updates_pending) {
-                                {
-                                    Button(onClick = { onClickUpdateAll() }) {
-                                        Text(
-                                            text = stringResource(MR.strings.ext_update_all),
-                                            style = LocalTextStyle.current.copy(
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                            ),
-                                        )
-                                    }
-                                }
-                            } else {
-                                {}
-                            }
-                        ExtensionHeader(
-                            textRes = header.textRes,
-                            modifier = Modifier.animateItem(),
-                            action = action,
-                        )
+                state.items.forEach { (header, items) ->
+                    item(
+                        contentType = "header",
+                        key = "extensionHeader-${header.hashCode()}",
+                    ) {
+                        ExtensionHeader(header, onClickUpdateAll, Modifier.animateItem())
                     }
-                    is ExtensionUiModel.Header.Text -> {
-                        ExtensionHeader(
-                            text = header.text,
+
+                    items(
+                        items = items,
+                        contentType = { "item" },
+                        key = { it.key },
+                    ) { item ->
+                        ExtensionItem(
                             modifier = Modifier.animateItem(),
+                            item = item,
+                            onOpenWebView = onOpenWebView,
+                            onInstallOrUpdate = onInstallOrUpdate,
+                            onUninstallExtension = onUninstallExtension,
+                            onOpenExtension = onOpenExtension,
                         )
                     }
                 }
             }
-
-            items(
-                items = items,
-                contentType = { "item" },
-                key = { it.key },
-            ) { item ->
-                ExtensionItem(
-                    modifier = Modifier.animateItem(),
-                    item = item,
-                    onClickItem = {
-                        when (it) {
-                            is Extension.Available -> onInstallExtension(it)
-                            is Extension.Installed -> onOpenExtension(it)
-                            is Extension.Untrusted -> {
-                                trustState = it
-                            }
-                            is Extension.JsPlugin -> {
-                                if (it.isInstalled) {
-                                    onOpenExtension(it)
-                                } else {
-                                    onInstallExtension(it)
-                                }
-                            }
-                        }
-                    },
-                    onLongClickItem = onLongClickItem,
-                    onClickItemSecondaryAction = {
-                        when (it) {
-                            is Extension.Available -> onOpenWebView(it)
-                            is Extension.Installed -> onOpenExtension(it)
-                            is Extension.JsPlugin -> onOpenWebView(it)
-                            else -> {}
-                        }
-                    },
-                    onClickItemCancel = onClickItemCancel,
-                    onClickItemAction = {
-                        when (it) {
-                            is Extension.Available -> onInstallExtension(it)
-                            is Extension.Installed -> {
-                                if (it.hasUpdate) {
-                                    onUpdateExtension(it)
-                                } else {
-                                    onOpenExtension(it)
-                                }
-                            }
-                            is Extension.Untrusted -> {
-                                trustState = it
-                            }
-                            is Extension.JsPlugin -> {
-                                if (it.isInstalled && it.hasUpdate) {
-                                    onUpdateExtension(it)
-                                } else if (it.isInstalled) {
-                                    onOpenExtension(it)
-                                } else {
-                                    onInstallExtension(it)
-                                }
-                            }
-                        }
-                    },
-                )
-            }
         }
-    }
-    val currentTrustState = trustState
-    if (currentTrustState != null) {
-        ExtensionTrustDialog(
-            onClickConfirm = {
-                onTrustExtension(currentTrustState)
-                trustState = null
-            },
-            onClickDismiss = {
-                onUninstallExtension(currentTrustState)
-                trustState = null
-            },
-            onDismissRequest = {
-                trustState = null
-            },
-        )
     }
 }
 
 @Composable
 private fun ExtensionItem(
     item: ExtensionUiModel.Item,
-    onClickItem: (Extension) -> Unit,
-    onLongClickItem: (Extension) -> Unit,
-    onClickItemCancel: (Extension) -> Unit,
-    onClickItemAction: (Extension) -> Unit,
-    onClickItemSecondaryAction: (Extension) -> Unit,
+    onOpenWebView: (Extension.JsPlugin) -> Unit,
+    onInstallOrUpdate: (Extension.JsPlugin) -> Unit,
+    onUninstallExtension: (Extension.JsPlugin) -> Unit,
+    onOpenExtension: (Extension.JsPlugin) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val (extension, installStep) = item
     BaseBrowseItem(
         modifier = modifier,
-        onClickItem = { onClickItem(extension) },
-        onLongClickItem = { onLongClickItem(extension) },
+        onClickItem = {
+            if (extension.isInstalled) onOpenExtension(extension) else onInstallOrUpdate(extension)
+        },
+        onLongClickItem = {
+            if (extension.isInstalled) onUninstallExtension(extension) else onInstallOrUpdate(extension)
+        },
         icon = {
             if (installStep.isCompleted()) {
                 ExtensionIcon(extension, Modifier.size(40.dp))
@@ -307,10 +145,9 @@ private fun ExtensionItem(
             ExtensionItemActions(
                 extension = extension,
                 installStep = installStep,
-                onClickItem = onClickItem,
-                onClickItemCancel = onClickItemCancel,
-                onClickItemAction = onClickItemAction,
-                onClickItemSecondaryAction = onClickItemSecondaryAction,
+                onOpenWebView = onOpenWebView,
+                onInstallOrUpdate = onInstallOrUpdate,
+                onOpenExtension = onOpenExtension,
             )
         },
     ) {
@@ -336,12 +173,7 @@ private fun ExtensionItemContent(
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
-        val repoName = when (extension) {
-            is Extension.JsPlugin -> extension.repoName
-            is Extension.Installed -> extension.store?.name
-            is Extension.Available -> extension.store.name
-            is Extension.Untrusted -> null
-        }
+        val repoName = extension.repoName
         if (!repoName.isNullOrBlank()) {
             Text(
                 text = repoName,
@@ -368,24 +200,15 @@ private fun ExtensionItemContent(
             val status = when (installStep) {
                 InstallStep.Pending -> MR.strings.ext_pending
                 InstallStep.Downloading -> MR.strings.ext_downloading
-                InstallStep.Installing -> MR.strings.ext_installing
-                else -> null
+                InstallStep.Idle, InstallStep.Error -> null
             }
             if (status != null) ExtensionPill(stringResource(status), MaterialTheme.colorScheme.primary)
-            if (extension is Extension.JsPlugin) PluginTypePill(extension.defaultContentType)
-            if (extension is Extension.Untrusted) {
-                ExtensionPill(stringResource(MR.strings.ext_untrusted), MaterialTheme.colorScheme.error)
-            }
-            if ((extension is Extension.Installed && extension.isObsolete) ||
-                (extension is Extension.JsPlugin && extension.isObsolete)
-            ) {
+            PluginTypePill(extension.defaultContentType)
+            if (extension.isObsolete) {
                 ExtensionPill(stringResource(MR.strings.ext_obsolete), MaterialTheme.colorScheme.error)
             }
             if (extension.isNsfw) {
                 ExtensionPill(stringResource(MR.strings.ext_nsfw_short), MaterialTheme.colorScheme.error)
-            }
-            if (extension is Extension.Installed && !extension.isShared) {
-                ExtensionPill(stringResource(MR.strings.ext_installer_private))
             }
         }
     }
@@ -393,123 +216,49 @@ private fun ExtensionItemContent(
 
 @Composable
 private fun ExtensionItemActions(
-    extension: Extension,
+    extension: Extension.JsPlugin,
     installStep: InstallStep,
-    onClickItem: (Extension) -> Unit,
-    modifier: Modifier = Modifier,
-    onClickItemCancel: (Extension) -> Unit = {},
-    onClickItemAction: (Extension) -> Unit = {},
-    onClickItemSecondaryAction: (Extension) -> Unit = {},
+    onOpenWebView: (Extension.JsPlugin) -> Unit,
+    onInstallOrUpdate: (Extension.JsPlugin) -> Unit,
+    onOpenExtension: (Extension.JsPlugin) -> Unit,
 ) {
-    val isIdle = installStep.isCompleted()
+    if (!installStep.isCompleted()) return
 
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-    ) {
-        when {
-            !isIdle -> {
-                if (extension !is Extension.JsPlugin) {
-                    IconButton(onClick = { onClickItemCancel(extension) }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(MR.strings.action_cancel),
-                        )
-                    }
-                }
+    if (installStep == InstallStep.Error && (!extension.isInstalled || extension.hasUpdate)) {
+        IconButton(onClick = { onInstallOrUpdate(extension) }) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = stringResource(MR.strings.action_retry),
+            )
+        }
+        return
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
+        if (extension.isInstalled) {
+            IconButton(onClick = { onOpenExtension(extension) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = stringResource(MR.strings.action_settings),
+                )
             }
-            installStep == InstallStep.Error -> {
-                IconButton(onClick = { onClickItemAction(extension) }) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(MR.strings.action_retry),
-                    )
-                }
+        }
+        if (extension.sources.isNotEmpty()) {
+            IconButton(onClick = { onOpenWebView(extension) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = stringResource(MR.strings.action_open_in_web_view),
+                )
             }
-            installStep == InstallStep.Idle -> {
-                when (extension) {
-                    is Extension.Installed -> {
-                        IconButton(onClick = { onClickItemSecondaryAction(extension) }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = stringResource(MR.strings.action_settings),
-                            )
-                        }
-
-                        if (extension.hasUpdate) {
-                            IconButton(onClick = { onClickItemAction(extension) }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.GetApp,
-                                    contentDescription = stringResource(MR.strings.ext_update),
-                                )
-                            }
-                        }
-                    }
-                    is Extension.Untrusted -> {
-                        IconButton(onClick = { onClickItemAction(extension) }) {
-                            Icon(
-                                imageVector = Icons.Outlined.VerifiedUser,
-                                contentDescription = stringResource(MR.strings.ext_trust),
-                            )
-                        }
-                    }
-                    is Extension.Available -> {
-                        if (extension.sources.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onClickItemSecondaryAction(extension) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Public,
-                                    contentDescription = stringResource(MR.strings.action_open_in_web_view),
-                                )
-                            }
-                        }
-
-                        IconButton(onClick = { onClickItemAction(extension) }) {
-                            Icon(
-                                imageVector = Icons.Outlined.GetApp,
-                                contentDescription = stringResource(MR.strings.ext_install),
-                            )
-                        }
-                    }
-                    is Extension.JsPlugin -> {
-                        if (extension.isInstalled) {
-                            IconButton(onClick = { onClickItem(extension) }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = stringResource(MR.strings.action_settings),
-                                )
-                            }
-                        }
-                        if (extension.sources.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onClickItemSecondaryAction(extension) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Public,
-                                    contentDescription = stringResource(MR.strings.action_open_in_web_view),
-                                )
-                            }
-                        }
-                        if (extension.isInstalled) {
-                            if (extension.hasUpdate) {
-                                IconButton(onClick = { onClickItemAction(extension) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.GetApp,
-                                        contentDescription = stringResource(MR.strings.ext_update),
-                                    )
-                                }
-                            }
-                        } else {
-                            IconButton(onClick = { onClickItemAction(extension) }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.GetApp,
-                                    contentDescription = stringResource(MR.strings.ext_install),
-                                )
-                            }
-                        }
-                    }
-                }
+        }
+        if (!extension.isInstalled || extension.hasUpdate) {
+            IconButton(onClick = { onInstallOrUpdate(extension) }) {
+                Icon(
+                    imageVector = Icons.Outlined.GetApp,
+                    contentDescription = stringResource(
+                        if (extension.isInstalled) MR.strings.ext_update else MR.strings.ext_install,
+                    ),
+                )
             }
         }
     }
@@ -517,61 +266,28 @@ private fun ExtensionItemActions(
 
 @Composable
 private fun ExtensionHeader(
-    textRes: StringResource,
+    header: ExtensionUiModel.Header,
+    onClickUpdateAll: () -> Unit,
     modifier: Modifier = Modifier,
-    action: @Composable RowScope.() -> Unit = {},
-) {
-    ExtensionHeader(
-        text = stringResource(textRes),
-        modifier = modifier,
-        action = action,
-    )
-}
-
-@Composable
-private fun ExtensionHeader(
-    text: String,
-    modifier: Modifier = Modifier,
-    action: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
         modifier = modifier.padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = text,
+            text = when (header) {
+                is ExtensionUiModel.Header.Resource -> stringResource(header.textRes)
+                is ExtensionUiModel.Header.Text -> header.text
+            },
             modifier = Modifier
                 .padding(vertical = 8.dp)
                 .weight(1f),
             style = MaterialTheme.typography.header,
         )
-        action()
+        if (header is ExtensionUiModel.Header.Resource && header.textRes == MR.strings.ext_updates_pending) {
+            Button(onClick = onClickUpdateAll) {
+                Text(stringResource(MR.strings.ext_update_all))
+            }
+        }
     }
-}
-
-@Composable
-private fun ExtensionTrustDialog(
-    onClickConfirm: () -> Unit,
-    onClickDismiss: () -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    AlertDialog(
-        title = {
-            Text(text = stringResource(MR.strings.untrusted_extension))
-        },
-        text = {
-            Text(text = stringResource(MR.strings.untrusted_extension_message))
-        },
-        confirmButton = {
-            TextButton(onClick = onClickConfirm) {
-                Text(text = stringResource(MR.strings.ext_trust))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onClickDismiss) {
-                Text(text = stringResource(MR.strings.ext_uninstall))
-            }
-        },
-        onDismissRequest = onDismissRequest,
-    )
 }

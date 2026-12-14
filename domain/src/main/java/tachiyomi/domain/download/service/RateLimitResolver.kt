@@ -3,10 +3,7 @@ package tachiyomi.domain.download.service
 import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
 
 /**
- * Resolves the actual rate-limit spec to apply to a given source, combining global defaults,
- * any per-source override, and a source's own declared minimum delay. This is the single place
- * that logic lives, replacing what used to be duplicated across the download, library update,
- * and mass import jobs.
+ * Resolves the rate-limit spec for a source from global defaults and any per-source override.
  *
  * Jitter randomization happens in the interceptor at the point a wait is actually enforced, not
  * here - with request bursts (permits > 1), most calls resolve a spec without ever waiting, so
@@ -15,22 +12,10 @@ import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
 class RateLimitResolver(
     private val prefs: NovelDownloadPreferences,
 ) {
-    /**
-     * @param declaredMinimumMillis the source's own [eu.kanade.tachiyomi.source.RateLimited]
-     * minimum, if any. The resolved delay never goes below this, even if the user has
-     * throttling disabled or configured a lower override - an extension author's stated
-     * minimum is a floor, not a suggestion.
-     */
-    fun resolve(sourceId: Long, declaredMinimumMillis: Long = 0L): RateLimitSpec {
-        if (!prefs.enableRequestThrottling().get()) {
-            return if (declaredMinimumMillis > 0) {
-                RateLimitSpec(delayMillis = declaredMinimumMillis)
-            } else {
-                RateLimitSpec.NONE
-            }
-        }
+    fun resolve(sourceId: Long): RateLimitSpec {
+        if (!prefs.enableRequestThrottling().get()) return RateLimitSpec.NONE
 
-        return resolveIgnoringToggle(sourceId, declaredMinimumMillis)
+        return resolveIgnoringToggle(sourceId)
     }
 
     /**
@@ -54,7 +39,7 @@ class RateLimitResolver(
      * the paced client (i.e. wasn't exempted via `rateLimitExempt()`) but happens to only be
      * getting caught right now because someone has throttling disabled for testing.
      */
-    fun resolveIgnoringToggle(sourceId: Long, declaredMinimumMillis: Long = 0L): RateLimitSpec {
+    fun resolveIgnoringToggle(sourceId: Long): RateLimitSpec {
         val override = prefs.getSourceOverride(sourceId)
         val (delay, jitter, permits) = if (override?.enabled == true) {
             Triple(
@@ -67,7 +52,7 @@ class RateLimitResolver(
         }
 
         return RateLimitSpec(
-            delayMillis = maxOf(delay.toLong(), declaredMinimumMillis),
+            delayMillis = delay.toLong().coerceAtLeast(0L),
             jitterMillis = jitter.toLong(),
             permits = permits.coerceAtLeast(1),
         )

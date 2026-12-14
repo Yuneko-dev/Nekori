@@ -15,7 +15,6 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.browse.ExtensionDetailsScreen
 import eu.kanade.presentation.browse.components.UninstallJsPluginDialog
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
@@ -64,13 +63,7 @@ data class ExtensionDetailsScreen(
             onClickEnableAll = { viewModel.toggleSources(true) },
             onClickDisableAll = { viewModel.toggleSources(false) },
             onClickClearCookies = viewModel::clearCookies,
-            onClickUninstall = {
-                if (extension is Extension.JsPlugin) {
-                    showUninstallDialog = true
-                } else {
-                    viewModel.uninstallExtension()
-                }
-            },
+            onClickUninstall = { showUninstallDialog = true },
             onClickWebsite = { source ->
                 navigator.push(
                     WebViewScreen(
@@ -84,7 +77,7 @@ data class ExtensionDetailsScreen(
             onClickIncognito = viewModel::toggleIncognito,
         )
 
-        if (showUninstallDialog && extension is Extension.JsPlugin) {
+        if (showUninstallDialog && extension != null) {
             UninstallJsPluginDialog(
                 plugin = extension,
                 onDismissRequest = { showUninstallDialog = false },

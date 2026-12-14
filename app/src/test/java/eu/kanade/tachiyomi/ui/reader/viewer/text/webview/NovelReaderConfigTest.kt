@@ -142,7 +142,7 @@ class NovelReaderConfigTest {
             val context = loaded.getValue("context").jsonObject
             assertEquals("https://plugin.test", context.getValue("sourceBaseUrl").jsonPrimitive.content)
             assertEquals("12", loaded.getValue("layout").jsonObject.getValue("chapterId").jsonPrimitive.content)
-            every { activity.viewModel.getSource() } returns mockk<eu.kanade.tachiyomi.source.online.HttpSource> {
+            every { activity.viewModel.getSource() } returns mockk<eu.kanade.tachiyomi.jsplugin.source.JsSource> {
                 every { baseUrl } returns "https://http.test"
                 every { id } returns 28L
             }

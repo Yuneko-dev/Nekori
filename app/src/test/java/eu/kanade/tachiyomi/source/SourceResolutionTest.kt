@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.source
 
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.source.online.HttpSource
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -44,7 +43,6 @@ class SourceResolutionTest {
         override fun get(sourceKey: Long): Source? = sources.value.find { it.id == sourceKey }
         override fun getOrStub(sourceKey: Long): Source = throw UnsupportedOperationException()
         override fun getAll(): List<Source> = sources.value
-        override fun getOnlineSources(): List<HttpSource> = emptyList()
         override fun getRateLimitCandidates(): List<RateLimitCandidate> = emptyList()
         override fun getStubSources(): List<StubSource> = emptyList()
     }

@@ -8,18 +8,15 @@ import eu.kanade.tachiyomi.source.isNovelSource
 
 class NovelGlobalSearchViewModel(
     initialQuery: String,
-    initialExtensionFilter: String?,
 ) : SearchViewModel(State(searchQuery = initialQuery)) {
 
     companion object {
         val INITIAL_QUERY_KEY = CreationExtras.Key<String>()
-        val INITIAL_EXTENSION_FILTER_KEY = CreationExtras.Key<String?>()
 
         val Factory = viewModelFactory {
             initializer {
                 NovelGlobalSearchViewModel(
                     initialQuery = get(INITIAL_QUERY_KEY)!!,
-                    initialExtensionFilter = get(INITIAL_EXTENSION_FILTER_KEY),
                 )
             }
         }

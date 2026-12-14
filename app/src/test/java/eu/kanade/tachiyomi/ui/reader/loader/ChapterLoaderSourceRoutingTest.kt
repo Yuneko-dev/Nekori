@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import io.mockk.Called
@@ -50,7 +51,8 @@ class ChapterLoaderSourceRoutingTest {
         every { provider.findChapterDir("One", null, path, "Book", stub) } returns null
         every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns true
         every { downloads.buildPageList(stub, any(), any(), any()) } returns listOf(Page(0, path))
-        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Online" })
+        val online = ChapterContent(type = "image", html = "<img src='page.jpg'>", noPrefetch = true)
+        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { chapterContent = online })
         var binds = 0
         val reader = ChapterLoader(
             mockk(),
@@ -70,7 +72,10 @@ class ChapterLoaderSourceRoutingTest {
         assertEquals(0, binds)
         reader.loadChapter(chapter, forceFromSource = true)
         assertEquals(1, binds)
-        assertEquals("Online", chapter.pages!!.single().text)
+        val page = chapter.pages!!.single()
+        assertSame(online, page.chapterContent)
+        assertEquals(Page.State.Ready, page.status)
+        coVerify(exactly = 0) { leased.fetchChapterContent(any()) }
         coVerify(exactly = 0) { registered.getPageList(any()) }
     }
 

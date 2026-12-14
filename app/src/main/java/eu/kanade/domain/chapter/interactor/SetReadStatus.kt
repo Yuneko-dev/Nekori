@@ -1,7 +1,6 @@
 package eu.kanade.domain.chapter.interactor
 
 import eu.kanade.domain.download.interactor.DeleteDownload
-import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withNonCancellableContext
 import tachiyomi.core.common.util.system.logcat
@@ -15,8 +14,6 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class SetReadStatus(
     private val downloadPreferences: NovelDownloadPreferences,
@@ -27,8 +24,6 @@ class SetReadStatus(
     private val translatedChapterRepository: TranslatedChapterRepository,
     private val sourceManager: SourceManager,
 ) {
-
-    private val sourceTrackerDispatcher: SourceTrackerDispatcher by lazy { Injekt.get() }
 
     private val mapper = { chapter: Chapter, read: Boolean ->
         ChapterUpdate(
@@ -86,19 +81,6 @@ class SetReadStatus(
                     chapters = chapters.toTypedArray(),
                 )
             }
-        }
-
-        try {
-            chaptersByManga.forEach { (mangaId, chapters) ->
-                val manga = mangaRepository.getMangaById(mangaId)
-                if (read) {
-                    sourceTrackerDispatcher.notifyChaptersRead(manga, chapters)
-                } else {
-                    sourceTrackerDispatcher.notifyChaptersUnread(manga, chapters)
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "SourceTrackerDispatcher fan-out failed" }
         }
 
         Result.Success

@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Reorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -591,7 +592,7 @@ fun QuotesSheet(
                 ) {
                     if (hasMoreContent) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_arrow_down_24dp),
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
                             contentDescription = stringResource(TDMR.strings.reader_quotes_scroll_more),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(16.dp),

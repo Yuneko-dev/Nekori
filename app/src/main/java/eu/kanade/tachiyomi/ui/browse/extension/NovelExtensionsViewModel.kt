@@ -120,7 +120,6 @@ class NovelExtensionsViewModel(
     fun updateAllExtensions() {
         state.value.items.values.flatten()
             .map { it.extension }
-            .filterIsInstance<Extension.JsPlugin>()
             .filter { it.hasUpdate }
             .forEach(::installJsPlugin)
     }
@@ -201,8 +200,6 @@ internal fun JsPlugin.toExtension(
     repositories: Map<String, JsPluginRepository> = emptyMap(),
     checkedForAbsence: Set<String> = emptySet(),
 ): Extension.JsPlugin {
-    val availableVersion = version.toVersionCode()
-    val langCode = langCode()
     val repoUrl = repositoryUrl ?: installed?.repositoryUrl.orEmpty()
     val normalized = JsPluginManager.normalizeRepositoryUrl(repoUrl)
     val repo = repositories[normalized]
@@ -210,16 +207,12 @@ internal fun JsPlugin.toExtension(
         name = name,
         pkgName = pkgName(),
         versionName = version,
-        versionCode = availableVersion,
-        libVersion = 0.0,
-        lang = langCode,
+        lang = langCode(),
         contentWarning = contentWarning,
         defaultContentType = defaultContentType,
-        isNovel = true,
         sources = listOf(
-            Extension.Available.Source(
+            Extension.Source(
                 id = sourceId(),
-                lang = langCode,
                 name = name,
                 baseUrl = baseUrl,
             ),
@@ -233,8 +226,3 @@ internal fun JsPlugin.toExtension(
         hasUpdate = installed != null && JsPluginManager.isNewerVersion(version, installed.installedVersion),
     )
 }
-
-private fun String.toVersionCode(): Long =
-    split('.')
-        .take(4)
-        .fold(0L) { result, part -> result * 1000 + (part.toLongOrNull() ?: 0L) }

@@ -46,6 +46,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep the reader's text-selection toolbar and system bars visible in immersive mode, except during video fullscreen.
 
 ### Improved
+- Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.
 - Reuse a bounded set of local EPUB readers within each chapter search or word count, preserving the selected chapter scope.
 - Reopen novel reader settings on the last used tab within the current app session.
 - Bound synchronous find-and-replace work with shared, finite worker capacity; report skipped rules, defer optional translation when containment skips rules, and disclose affected chapters in original EPUB export notifications.
@@ -57,6 +58,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
 
 ### Removed
+- Remove tracking settings for unsupported APK extensions. Existing tracking records are preserved.
 - Remove Quick Migrate, including direct source swaps, the Manga/Novel target picker and its background jobs. Standard source migration with Copy/Migrate remains available.
 
 ### Fixed

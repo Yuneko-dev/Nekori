@@ -84,12 +84,5 @@ class NetworkHelper(
      */
     val jsPluginClient: OkHttpClient = client.markJsPluginOrigin()
 
-    /**
-     * @deprecated Since extension-lib 1.5
-     */
-    @Deprecated("The regular client handles Cloudflare by default")
-    @Suppress("UNUSED")
-    val cloudflareClient: OkHttpClient = client
-
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 }

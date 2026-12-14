@@ -504,7 +504,6 @@ class BrowseSourceLocalDeletionTest {
             getFavorites = mockk(),
             getLibraryManga = library,
             updateManga = update,
-            addTracks = mockk(),
             getIncognitoState = mockk<GetIncognitoState> { every { await(LocalNovelSource.ID) } returns true },
             manageFilterPresets = ManageFilterPresets(sourcePreferences),
             translationEngineManager = mockk(),

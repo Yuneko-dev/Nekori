@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitUiReady
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -109,16 +108,10 @@ class ChapterLoader(
         // Both direct and late-resolved JS sources need the same workflow, including forced reloads.
         val resolved = if (source is StubSource) resolveStub(source) else source
         val live = if (resolved is JsSource) bindPlugin(resolved) else resolved
-        return when {
-            live is HttpSource -> HttpPageLoader(chapter, live)
-            live is LocalNovelSource || live.isNovelSource -> LocalNovelPageLoader(
-                chapter,
-                live,
-                forceFromSource,
-                manga.url,
-            )
-            else -> error(context.stringResource(MR.strings.loader_not_implemented_error))
+        if (live !is LocalNovelSource && !live.isNovelSource) {
+            error(context.stringResource(MR.strings.loader_not_implemented_error))
         }
+        return LocalNovelPageLoader(chapter, live, forceFromSource, manga.url)
     }
 
     private suspend fun resolveStub(stub: StubSource): Source {

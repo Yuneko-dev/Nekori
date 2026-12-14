@@ -95,7 +95,6 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -1105,7 +1104,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         val source = viewModel.getSource()
-        val hasWebViewSupport = source is HttpSource || source is JsSource
+        val hasWebViewSupport = source is JsSource
         val isNovelViewer = state.viewer is NovelWebViewViewer
 
         if (isNovelViewer) {

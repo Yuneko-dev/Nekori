@@ -12,14 +12,11 @@ import eu.kanade.domain.extension.interactor.GetExtensionSources
 import eu.kanade.domain.source.interactor.ToggleIncognito
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.extension.toExtension
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.channels.Channel
@@ -43,7 +40,6 @@ class ExtensionDetailsViewModel(
     pkgName: String,
     context: Context,
     private val network: NetworkHelper = Injekt.get(),
-    private val extensionManager: ExtensionManager = Injekt.get(),
     private val getExtensionSources: GetExtensionSources = Injekt.get(),
     private val toggleSource: ToggleSource = Injekt.get(),
     private val toggleIncognito: ToggleIncognito = Injekt.get(),
@@ -77,38 +73,21 @@ class ExtensionDetailsViewModel(
     init {
         viewModelScope.launch {
             launch {
-                if (pkgName.startsWith(JsPlugin.PKG_PREFIX)) {
-                    combine(
-                        jsPluginManager.installedPlugins,
-                        jsPluginManager.registration,
-                    ) { installed, registration ->
-                        installed.firstOrNull { it.plugin.pkgName() == pkgName } to (registration != null)
-                    }.collectLatest { (installed, scanned) ->
-                        if (installed == null) {
-                            if (scanned) notifyUninstalled()
-                        } else {
-                            mutableState.update { state ->
-                                state.copy(
-                                    extension = installed.plugin.toExtension(
-                                        installed = installed,
-                                        iconUrl = jsPluginManager.getIconUrl(installed.plugin),
-                                    ),
-                                )
-                            }
-                        }
+                combine(
+                    jsPluginManager.installedPlugins,
+                    jsPluginManager.registration,
+                ) { installed, registration ->
+                    installed.firstOrNull { it.plugin.pkgName() == pkgName } to (registration != null)
+                }.collectLatest { (installed, scanned) ->
+                    if (installed == null) {
+                        if (scanned) notifyUninstalled()
+                        return@collectLatest
                     }
-                } else {
-                    extensionManager.installedExtensionsFlow
-                        .map { it.firstOrNull { extension -> extension.pkgName == pkgName } }
-                        .collectLatest { extension ->
-                            if (extension == null) {
-                                notifyUninstalled()
-                                return@collectLatest
-                            }
-                            mutableState.update { state ->
-                                state.copy(extension = extension)
-                            }
-                        }
+                    val extension = installed.plugin.toExtension(
+                        installed = installed,
+                        iconUrl = jsPluginManager.getIconUrl(installed.plugin),
+                    )
+                    mutableState.update { it.copy(extension = extension) }
                 }
             }
             launch {
@@ -116,7 +95,8 @@ class ExtensionDetailsViewModel(
                     .distinctUntilChanged()
                     .collectLatest { extension ->
                         extension ?: return@collectLatest
-                        getExtensionSources.subscribe(extension.sources())
+                        val pluginSources = extension.sources.mapNotNull { jsPluginManager.getSource(it.id) }
+                        getExtensionSources.subscribe(pluginSources)
                             .map {
                                 it.sortedWith(
                                     compareBy(
@@ -154,13 +134,7 @@ class ExtensionDetailsViewModel(
 
     fun clearCookies() {
         val urls = state.value.sources
-            .flatMap { item ->
-                when (val source = item.source) {
-                    is HttpSource -> listOf(source.baseUrl, source.getHomeUrl())
-                    is JsSource -> listOf(source.baseUrl)
-                    else -> emptyList()
-                }
-            }
+            .mapNotNull { (it.source as? JsSource)?.baseUrl }
             .filter { it.isNotEmpty() }
             .distinct()
 
@@ -178,16 +152,12 @@ class ExtensionDetailsViewModel(
 
     fun uninstallExtension() {
         val extension = state.value.extension ?: return
-        when (extension) {
-            is Extension.Installed -> extensionManager.uninstallExtension(extension)
-            is Extension.JsPlugin -> viewModelScope.launch {
-                if (jsPluginManager.uninstallPlugin(extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX))) {
-                    notifyUninstalled()
-                } else {
-                    _events.send(ExtensionDetailsEvent.UninstallFailed)
-                }
+        viewModelScope.launch {
+            if (jsPluginManager.uninstallPlugin(extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX))) {
+                notifyUninstalled()
+            } else {
+                _events.send(ExtensionDetailsEvent.UninstallFailed)
             }
-            else -> Unit
         }
     }
 
@@ -208,15 +178,9 @@ class ExtensionDetailsViewModel(
         }
     }
 
-    private fun Extension.sources(): List<Source> = when (this) {
-        is Extension.Installed -> sources
-        is Extension.JsPlugin -> sources.mapNotNull { jsPluginManager.getSource(it.id) }
-        else -> emptyList()
-    }
-
     @Immutable
     data class State(
-        val extension: Extension? = null,
+        val extension: Extension.JsPlugin? = null,
         val isIncognito: Boolean = false,
         private val _sources: List<ExtensionSourceItem>? = null,
     ) {

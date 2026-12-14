@@ -4,7 +4,6 @@ import androidx.core.net.toUri
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
 
 fun resolveRelativeUrl(baseUrl: String, pathOrUrl: String): String {
     val value = pathOrUrl.trim()
@@ -57,7 +56,6 @@ fun resolveRelativeUrl(baseUrl: String, pathOrUrl: String): String {
 fun Source.getMangaUrlOrNull(manga: SManga): String? {
     return try {
         when (this) {
-            is HttpSource -> getMangaUrl(manga)
             is JsSource -> resolveRelativeUrl(baseUrl, manga.url)
             else -> manga.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         }

@@ -303,7 +303,6 @@ class MangaTranslationDeletionTest {
                 updateMangaNotes = mockk(),
                 getCategories = categories,
                 getTracks = mockk(),
-                addTracks = mockk(),
                 setMangaCategories = mockk(),
                 storageManager = mockk(),
                 mangaRepository = mockk(),

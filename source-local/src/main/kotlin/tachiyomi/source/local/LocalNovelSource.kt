@@ -5,6 +5,7 @@ import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.UnmeteredSource
+import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -165,7 +166,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     }
 
     // Novel details related
-    @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getMangaDetails(manga: SManga): SManga = withIOContext {
         coverManager.find(manga.url)?.let {
             manga.thumbnail_url = it.uri.toString()
@@ -229,7 +229,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     }
 
     // Chapters
-    @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun getChapterList(manga: SManga): List<SChapter> = withIOContext {
         val allChapters = mutableListOf<SChapter>()
 
@@ -409,7 +408,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return listOf(Page(0, chapter.url))
     }
 
-    // Novel source - fetch page text
+    override suspend fun fetchChapterContent(page: Page): ChapterContent =
+        ChapterContent.fromLegacy(fetchPageText(page))
+
     override suspend fun fetchPageText(page: Page): String {
         try {
             return openChapterTextReader(listOf(page.url)).use { reader ->
