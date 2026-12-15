@@ -269,6 +269,64 @@ class NovelWebViewImageCacheTest {
         assertNotNull(response, "Prefetched image must be served from cache")
         assert(loadCount == 0) { "Counting loader must not be called when cache is warm" }
     }
+
+    @Test
+    fun `intercept blocks parent path traversal`(@TempDir tempDir: Path) {
+        val cache = makeCache(tempDir.toFile())
+        val loader = fakeLoader("../../secret.png" to byteArrayOf(1), "dir\\..\\secret.png" to byteArrayOf(1))
+        val scheme = NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE
+        assertNull(cache.interceptAndClose("$scheme..%2F..%2Fsecret.png", 1L, loader))
+        assertNull(cache.interceptAndClose("${scheme}dir%5C..%5Csecret.png", 1L, loader))
+    }
+
+    @Test
+    fun `schedulePrefetch ignores parent path traversal`(@TempDir tempDir: Path) = runBlocking {
+        var loaded = 0
+        val loader = object : PageLoader() {
+            override var isLocal = true
+            override suspend fun getPages(): List<ReaderPage> = emptyList()
+            override suspend fun getPageDataStream(url: String): java.io.InputStream? {
+                loaded++
+                return ByteArrayInputStream(byteArrayOf(1))
+            }
+        }
+        val scope = CoroutineScope(Dispatchers.IO)
+        val cache = makeCache(tempDir.toFile(), scope)
+
+        cache.schedulePrefetch(
+            content = """<img src="${NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE}..%2F..%2Fsecret.png">""",
+            chapterId = 1L,
+            loader = loader,
+        )
+        delay(200)
+        assertEquals(0, loaded)
+    }
+
+    @Test
+    fun `schedulePrefetch stops url matching at css parens, entities, and srcset commas`(@TempDir tempDir: Path) =
+        runBlocking {
+            val requested = mutableListOf<String>()
+            val loader = object : PageLoader() {
+                override var isLocal = true
+                override suspend fun getPages(): List<ReaderPage> = emptyList()
+                override suspend fun getPageDataStream(url: String): java.io.InputStream? {
+                    requested += url
+                    return ByteArrayInputStream(byteArrayOf(1))
+                }
+            }
+            val scope = CoroutineScope(Dispatchers.IO)
+            val cache = makeCache(tempDir.toFile(), scope)
+            val scheme = NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE
+            cache.schedulePrefetch(
+                content = """<div style="background:url($scheme${"bg.png"})"></div>""" +
+                    """<div style="background:url(&quot;${scheme}q.png&quot;)"></div>""" +
+                    """<img srcset="${scheme}a.jpg, ${scheme}b.jpg 2x">""",
+                chapterId = 9L,
+                loader = loader,
+            )
+            delay(300)
+            assertEquals(setOf("bg.png", "q.png", "a.jpg", "b.jpg"), requested.toSet())
+        }
 }
 
 private fun NovelWebViewImageCache.interceptAndClose(

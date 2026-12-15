@@ -125,6 +125,11 @@ internal object ChapterHtmlSanitizer {
                 if (unsafe.isNotEmpty()) changed = true
             }
 
+            // Lazy-load scripts never run here, so their real url is moved into place.
+            if (element.normalName() == "img" && ChapterHtmlBaseAndSafelist.promoteLazySource(element)) {
+                changed = true
+            }
+
             // Native loading="lazy" never fires inside the custom scroll/paged-transform containers.
             if (target == RenderTarget.WEB_VIEW &&
                 (element.normalName() == "img" || element.normalName() == "iframe") &&

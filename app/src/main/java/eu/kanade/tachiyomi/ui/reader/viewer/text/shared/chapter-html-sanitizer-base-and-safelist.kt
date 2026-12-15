@@ -2,6 +2,12 @@
 
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
+import mihon.core.archive.HtmlAssetRewriter
+import mihon.core.archive.LAZY_SRC_ATTRIBUTES
+import mihon.core.archive.NOVEL_IMAGE_SCHEME
+import mihon.core.archive.isPlaceholderSrc
+import mihon.core.archive.lazyImageSource
+import mihon.core.archive.srcsetCandidates
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Attribute
@@ -11,9 +17,11 @@ import org.jsoup.safety.Safelist
 
 internal object ChapterHtmlBaseAndSafelist {
     private const val PLACEHOLDER_BASE = "https://chapter.nekori.invalid/"
-    private const val BASE_RESOLVED_SELECTOR = "[src], [href], [poster], [data-src], [srcset], [data-srcset]"
-    private val baseResolvedAttributes = listOf("src", "href", "poster", "data-src")
+
+    // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
+    private val baseResolvedAttributes = listOf("src", "href", "xlink:href", "poster") + LAZY_SRC_ATTRIBUTES
     private val srcsetAttributes = listOf("srcset", "data-srcset")
+    private val baseResolvedSelector = (baseResolvedAttributes + srcsetAttributes).joinToString { "[$it]" }
     private val schemePrefix = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     private val mediaProtocols = arrayOf("http", "https", "data", "tsundoku-novel-image")
 
@@ -28,7 +36,7 @@ internal object ChapterHtmlBaseAndSafelist {
             return base.resolve(value)?.toString()
         }
         var resolved = false
-        for (element in root.select(BASE_RESOLVED_SELECTOR)) {
+        for (element in root.select(baseResolvedSelector)) {
             for (key in baseResolvedAttributes) {
                 val absolute = resolve(element.attr(key).trim()) ?: continue
                 element.attr(key, absolute)
@@ -51,44 +59,27 @@ internal object ChapterHtmlBaseAndSafelist {
         return resolved
     }
 
-    // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors
-    // run to the next comma outside parentheses, so "a.jpg 1x,b.jpg 2x" is two candidates while a comma
-    // inside a url stays part of it.
-    internal fun srcsetCandidates(value: String): List<Pair<String, String?>> {
-        val candidates = mutableListOf<Pair<String, String?>>()
-        var i = 0
-        while (i < value.length) {
-            while (i < value.length && (value[i].isHtmlSpace() || value[i] == ',')) i++
-            if (i >= value.length) break
-            val urlStart = i
-            while (i < value.length && !value[i].isHtmlSpace()) i++
-            var url = value.substring(urlStart, i)
-            if (url.endsWith(',')) {
-                url = url.trimEnd(',')
-                if (url.isNotEmpty()) candidates += url to null
-                continue
-            }
-            val descriptorStart = i
-            var depth = 0
-            while (i < value.length) {
-                val c = value[i]
-                if (c == '(') {
-                    depth++
-                } else if (c == ')' && depth > 0) {
-                    depth--
-                } else if (c == ',' && depth == 0) {
-                    break
-                }
-                i++
-            }
-            val descriptor = value.substring(descriptorStart, i).trim { it.isHtmlSpace() }.ifEmpty { null }
-            candidates += url to descriptor
+    internal fun promoteLazySource(img: Element): Boolean {
+        val lazy = lazyImageSource(img::attr)
+        val lazySet = img.attr("data-srcset").trim()
+        var changed = false
+        if (lazy != null && lazy != img.attr("src") && isPlaceholderSrc(img.attr("src"))) {
+            img.attr("src", lazy)
+            changed = true
         }
-        return candidates
+        // A download saves one size in src; the web sizes would win over it and fail offline.
+        val onlySrcSaved = NOVEL_IMAGE_SCHEME !in lazySet &&
+            (img.attr("src").startsWith(NOVEL_IMAGE_SCHEME) || img.hasAttr(HtmlAssetRewriter.ORIGINAL_SRC_ATTR))
+        // Blank, or the transparent data: image some lazy loaders leave there.
+        val placeholderSet = srcsetCandidates(img.attr("srcset")).all { it.first.startsWith("data:", true) }
+        val newSet = if (onlySrcSaved) "" else lazySet
+        val isLazy = lazy != null || lazySet.isNotEmpty() || onlySrcSaved
+        if (isLazy && placeholderSet && img.attr("srcset") != newSet) {
+            if (newSet.isEmpty()) img.removeAttr("srcset") else img.attr("srcset", newSet)
+            changed = true
+        }
+        return changed
     }
-
-    // HTML splits srcset on ASCII whitespace only; a no-break space stays part of the url.
-    private fun Char.isHtmlSpace() = this == ' ' || this == '\t' || this == '\n' || this == '\u000C' || this == '\r'
 
     // Relative links only survive cleaning when resolvable, so clean against a placeholder base;
     // preserveRelativeLinks keeps them relative in the output.

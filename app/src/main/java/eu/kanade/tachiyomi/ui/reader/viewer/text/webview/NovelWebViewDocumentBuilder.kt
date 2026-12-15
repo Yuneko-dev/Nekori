@@ -187,9 +187,10 @@ internal object NovelWebViewDocumentBuilder {
         return start to "</$CHAPTER_TAG_NAME>"
     }
 
+    // The parser moves a leading <style> or <link> into <head>, so it's carried over.
     internal fun extractBodyOrFallback(html: String): String = try {
         val doc = org.jsoup.Jsoup.parse(html)
-        val embeddedStyles = doc.head().select("style, link[rel=stylesheet]").joinToString("\n") { it.outerHtml() }
+        val embeddedStyles = doc.head().select("style, link[rel~=(?i)stylesheet]").joinToString("\n") { it.outerHtml() }
         val body = doc.body()
         val bodyHtml = when {
             body.hasText() -> body.html()

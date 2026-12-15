@@ -356,6 +356,19 @@ class EpubReaderContentTest {
         }
     }
 
+    @Test
+    fun `reader content rewrites inline style and style block css urls`() {
+        val html = """
+            <html><head><style>.bg { background-image: url('../Images/one.jpg'); }</style></head>
+            <body><div style="background: url(../Images/two.jpg)"></div></body></html>
+        """.trimIndent()
+        EpubReader(archive(html)).use { reader ->
+            val out = reader.getChapterContent(chapterPath)
+            assertTrue(out.contains(novelImageUrl("OEBPS/Images/one.jpg")), out)
+            assertTrue(out.contains(novelImageUrl("OEBPS/Images/two.jpg")), out)
+        }
+    }
+
     private class CloseCountingInputStream(private val closeFailure: IOException? = null) :
         ByteArrayInputStream(byteArrayOf()) {
         var closeCount = 0

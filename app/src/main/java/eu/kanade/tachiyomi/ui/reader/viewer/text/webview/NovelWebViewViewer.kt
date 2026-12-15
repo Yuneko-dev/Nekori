@@ -42,7 +42,9 @@ import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.translation.ChapterSummaryService
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsplugin.source.applyJsImageRequestInit
+import eu.kanade.tachiyomi.network.CrossSiteRedirectInterceptor
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.forwardedHeaders
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ChapterEditTarget
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -2343,9 +2345,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     head()
                 }
             }.build()
-            val client = if (currentSourceContext != null) networkHelper.jsPluginClient else networkHelper.client
+            val baseClient = if (currentSourceContext != null) networkHelper.jsPluginClient else networkHelper.client
+            val client = baseClient.newBuilder()
+                .addNetworkInterceptor(CrossSiteRedirectInterceptor)
+                .build()
             val call = requestOwner?.newCall(client, networkRequest)
-                ?: networkHelper.client.newCall(networkRequest)
+                ?: client.newCall(networkRequest)
             val response = try {
                 call.execute()
             } catch (error: Throwable) {
@@ -2359,7 +2364,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 contentType?.charset()?.name() ?: "UTF-8",
                 response.code,
                 response.message.ifBlank { "OK" },
-                response.headers.toMultimap().mapValues { (_, values) -> values.joinToString(", ") },
+                forwardedHeaders(response.headers),
                 object : java.io.FilterInputStream(responseBody.byteStream()) {
                     override fun close() {
                         try {

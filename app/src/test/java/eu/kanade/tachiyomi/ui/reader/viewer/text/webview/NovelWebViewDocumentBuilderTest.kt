@@ -211,6 +211,20 @@ class NovelWebViewDocumentBuilderTest {
     }
 
     @Test
+    fun extractBodyRetainsHoistedStylesAndCaseInsensitiveStylesheetLinks() {
+        val hoisted = NovelWebViewDocumentBuilder.extractBodyOrFallback(
+            "<style>.red { color: red }</style><p class=\"red\">Text</p>",
+        )
+        assertTrue(hoisted.contains(".red { color: red }"))
+        assertTrue(hoisted.contains("<p class=\"red\">Text</p>"))
+
+        val linked = NovelWebViewDocumentBuilder.extractBodyOrFallback(
+            "<html><head><link rel=\"STYLESHEET\" href=\"s.css\"></head><body><p>T</p></body></html>",
+        )
+        assertTrue(linked.contains("s.css"))
+    }
+
+    @Test
     fun readerLanguageUsesAppLocaleThenSystemLocale() {
         assertEquals("vi", readerLanguageTag(LocaleListCompat.forLanguageTags("vi"), Locale.ENGLISH))
         assertEquals("pt-BR", readerLanguageTag(LocaleListCompat.getEmptyLocaleList(), Locale.forLanguageTag("pt-BR")))

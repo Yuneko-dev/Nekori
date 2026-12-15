@@ -91,6 +91,7 @@ internal class NovelWebViewImageCache(
             fallbackChapterId to encodedSuffix
         }
         val imagePath = runCatching { URLDecoder.decode(encodedImagePath, "UTF-8") }.getOrNull() ?: return null
+        if (hasParentTraversal(imagePath)) return null
 
         val source = chapterId?.let { chapterLoaderMap[it] } ?: fallbackLoader?.let { AssetSource(it, fallbackChapter) }
         val cacheKey = buildCacheKey(chapterId, imagePath)
@@ -138,6 +139,7 @@ internal class NovelWebViewImageCache(
                     }
                 val imagePath = runCatching { URLDecoder.decode(encodedImagePath, "UTF-8") }.getOrNull()
                     ?: return@forEach
+                if (hasParentTraversal(imagePath)) return@forEach
                 val order = synchronized(lock) { ++nextWaiterOrder }
                 prefetch(chapterId, imagePath, source, order)
             }
@@ -261,8 +263,11 @@ internal class NovelWebViewImageCache(
         }
 
     companion object {
+        private fun hasParentTraversal(imagePath: String): Boolean =
+            imagePath.split('/', '\\').any { it == ".." }
+
         private const val MAX_CONCURRENT_PREFETCHES = 3
         const val URL_SCHEME_NOVEL_IMAGE = NOVEL_IMAGE_SCHEME
-        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}([^\"'<>\\s]+)")
+        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}([^\"'<>\\s)&,]+)")
     }
 }

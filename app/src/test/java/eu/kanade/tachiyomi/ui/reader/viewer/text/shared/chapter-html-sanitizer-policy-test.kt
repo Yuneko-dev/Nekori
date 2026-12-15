@@ -65,7 +65,7 @@ class ChapterHtmlSanitizerPolicyTest {
 
     @Test
     fun `srcset tokenization distinguishes HTML whitespace and preserves grouped descriptor commas`() {
-        val candidates = ChapterHtmlBaseAndSafelist.srcsetCandidates(
+        val candidates = mihon.core.archive.srcsetCandidates(
             "\tfirst\u00A0cover.jpg\u000C1x,\r\nsecond.jpg fn(a,(b,c)), third.jpg",
         )
 
