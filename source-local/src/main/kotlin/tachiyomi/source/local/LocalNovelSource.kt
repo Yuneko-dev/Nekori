@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.serialization.json.Json
@@ -211,6 +212,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Error setting novel details from local metadata for ${manga.title}" }
         }
@@ -293,6 +296,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                             },
                         )
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     logcat(LogPriority.ERROR, e) { "Error reading epub for ${chapterFile.name}" }
                     val fallback = createSimpleChapter(manga, chapterFile)
@@ -472,6 +477,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                 }
                 else -> null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error fetching image $imagePath for ${chapter.url}" }
             null

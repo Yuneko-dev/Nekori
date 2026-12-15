@@ -34,6 +34,7 @@ import eu.kanade.tachiyomi.crash.CrashActivity
 import eu.kanade.tachiyomi.crash.GlobalExceptionHandler
 import eu.kanade.tachiyomi.data.coil.BufferedSourceFetcher
 import eu.kanade.tachiyomi.data.coil.ChapterThumbnailImage
+import eu.kanade.tachiyomi.data.coil.CoverRequestInterceptor
 import eu.kanade.tachiyomi.data.coil.CoverThemeInterceptor
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher
 import eu.kanade.tachiyomi.data.coil.MangaCoverKeyer
@@ -76,6 +77,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.security.Security
+import kotlin.concurrent.thread
 
 class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory {
 
@@ -121,6 +123,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 logcat(LogPriority.ERROR, e) { "Failed to warm up WebView user agent" }
             }
         }
+
+        // Injekt modules and the code after them read the default preferences straight away. Loading them takes a disk
+        // read, so start it on another thread while modules are imported; the first read then waits less or not at all
+        thread(name = "PreferencesPreload") {
+            getSharedPreferences("${packageName}_preferences", MODE_PRIVATE)
+        }
+        // The first use of Dispatchers.Main finds its factory with a ServiceLoader, which reads the APK
+        thread(name = "MainDispatcherPreload") { Dispatchers.Main }
 
         Injekt.importModule(PreferenceModule(this))
         Injekt.importModule(AppModule(this))
@@ -248,6 +258,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 add(MangaCoverKeyer())
                 add(MangaKeyer())
                 add(Keyer<ChapterThumbnailImage> { data, _ -> "chapter-thumbnail:${data.sourceId}:${data.url}" })
+                // Interceptor
+                add(CoverRequestInterceptor())
             }
 
             memoryCache(

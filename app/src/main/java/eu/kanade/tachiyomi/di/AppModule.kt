@@ -1,17 +1,22 @@
 package eu.kanade.tachiyomi.di
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.ProcessLifecycleOwner
-import androidx.lifecycle.lifecycleScope
+import androidx.core.content.getSystemService
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import app.cash.sqldelight.db.SqlDriver
+import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConcurrencyModel.MultipleReadersSingleWriter
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConfiguration
+import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConnectionFactory
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDatabaseType
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDriver
 import com.eygraber.sqldelight.androidx.driver.FileProvider
 import eu.kanade.domain.track.store.DelayedTrackingStore
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.cache.ChapterCache
@@ -36,15 +41,18 @@ import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.source.AndroidSourceManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.plus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
+import logcat.LogPriority
 import nl.adaptivity.xmlutil.XmlDeclMode
 import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.storage.AndroidStorageFolderProvider
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
 import tachiyomi.data.Chapters
@@ -62,6 +70,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
+import tsundoku.telemetry.TelemetryConfig
 import uy.kohesive.injekt.api.InjektModule
 import uy.kohesive.injekt.api.InjektRegistrar
 import uy.kohesive.injekt.api.addSingleton
@@ -83,12 +92,22 @@ class AppModule(val app: Application) : InjektModule {
             synchronized(lock) {
                 sqlDriverRef?.get()?.let { return@synchronized it }
 
+                val isLowRam = app.getSystemService<ActivityManager>()?.isLowRamDevice == true
                 AndroidxSqliteDriver(
-                    driver = BundledSQLiteDriver(),
+                    connectionFactory = object : AndroidxSqliteConnectionFactory {
+                        override val driver: SQLiteDriver = BundledSQLiteDriver()
+
+                        override fun createConnection(name: String): SQLiteConnection {
+                            return driver.open(name).apply {
+                                execSQL("PRAGMA busy_timeout = 3000")
+                            }
+                        }
+                    },
                     databaseType = AndroidxSqliteDatabaseType.FileProvider(app, "tachiyomi.db"),
                     schema = Database.Schema,
                     configuration = AndroidxSqliteConfiguration(
                         isForeignKeyConstraintsEnabled = true,
+                        concurrencyModel = MultipleReadersSingleWriter(isWal = true, walCount = if (isLowRam) 1 else 4),
                     ),
                 )
                     .also { sqlDriverRef = WeakReference(it) }
@@ -136,15 +155,28 @@ class AppModule(val app: Application) : InjektModule {
             ProtoBuf
         }
 
-        addSingletonFactory<CoroutineScope> { ProcessLifecycleOwner.get().lifecycleScope + SupervisorJob() }
+        addSingletonFactory<CoroutineScope> {
+            // Work here outlives the screen that started it, so a failure would crash the app on whatever screen is
+            // open by then. Debug builds still crash so the bug gets noticed.
+            val handler = CoroutineExceptionHandler { _, throwable ->
+                if (BuildConfig.DEBUG) {
+                    val thread = Thread.currentThread()
+                    thread.uncaughtExceptionHandler?.uncaughtException(thread, throwable)
+                } else {
+                    logcat(LogPriority.ERROR, throwable) { "Uncaught exception in the app scope" }
+                    TelemetryConfig.recordException(throwable)
+                }
+            }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
+        }
 
         addSingletonFactory { ChapterCache(app, get()) }
-        addSingletonFactory { CoverCache(app) }
+        addSingletonFactory { CoverCache(app, get()) }
         addSingletonFactory { LibrarySettingsCache(app) }
         addSingletonFactory { BackupRestoreStatus() }
         addSingletonFactory { LibraryUpdateStatus() }
 
-        addSingletonFactory { NetworkHelper(app, get()) }
+        addSingletonFactory { NetworkHelper(app, get(), get()) }
         addSingletonFactory {
             val networkHelper = get<NetworkHelper>()
             JsRuntime(app, networkHelper.jsPluginClient, networkHelper::defaultUserAgentProvider)

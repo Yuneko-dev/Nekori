@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.network.interceptor.PerHostDynamicRateLimitIntercepto
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.markJsPluginOrigin
+import kotlinx.coroutines.CoroutineScope
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -18,6 +19,7 @@ import kotlin.time.Duration.Companion.seconds
 class NetworkHelper(
     private val context: Context,
     private val preferences: NetworkPreferences,
+    private val scope: CoroutineScope,
 ) {
 
     val cookieJar = AndroidCookieJar()
@@ -25,7 +27,7 @@ class NetworkHelper(
     val rateLimitInterceptor = PerHostDynamicRateLimitInterceptor()
     val domainForwarding = DomainForwarding(preferences.domainForwarding)
 
-    private val clientBuilder: OkHttpClient.Builder = run {
+    private fun clientBuilder(): OkHttpClient.Builder {
         val builder = OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .connectTimeout(30.seconds)
@@ -47,6 +49,7 @@ class NetworkHelper(
             val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.HEADERS
                 redactHeader("Authorization")
+                redactHeader("Auth")
                 redactHeader("Cookie")
                 redactHeader("Set-Cookie")
             }
@@ -68,21 +71,23 @@ class NetworkHelper(
             PREF_DOH_SHECAN -> builder.dohShecan()
         }
 
-        builder.socketFactory(RoutingSocketFactory { preferences.dpiBypass.get() })
+        return builder.socketFactory(RoutingSocketFactory { preferences.dpiBypass.get() })
     }
 
-    val client = clientBuilder
-        .addInterceptor(
-            CloudflareInterceptor(context, cookieJar, ::defaultUserAgentProvider),
-        )
-        .build()
+    val client: OkHttpClient by lazy {
+        clientBuilder()
+            .addInterceptor(
+                CloudflareInterceptor(context, cookieJar, scope, ::defaultUserAgentProvider),
+            )
+            .build()
+    }
 
     /**
      * The client the JS runtime hands to React Native's networking, so plugin traffic is
      * distinguishable from the app's own requests to the same hosts (see [markJsPluginOrigin]).
      * Derived from [client], so it shares its connection pool, cache, cookie jar and interceptors.
      */
-    val jsPluginClient: OkHttpClient = client.markJsPluginOrigin()
+    val jsPluginClient: OkHttpClient by lazy { client.markJsPluginOrigin() }
 
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 }

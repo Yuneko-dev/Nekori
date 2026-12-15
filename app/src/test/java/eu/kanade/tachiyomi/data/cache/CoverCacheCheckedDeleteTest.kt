@@ -5,6 +5,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.domain.manga.model.Manga
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 
@@ -133,12 +137,64 @@ class CoverCacheCheckedDeleteTest {
         assertFalse(secondCustom.exists())
     }
 
-    private fun cache(): CoverCache = CoverCache(
-        mockk<Context> {
+    @Test
+    fun `setCustomCoverToCache and deleteFromCacheChecked update hasCustomCover`() {
+        val cache = cache()
+
+        assertFalse(cache.hasCustomCover(manga.id))
+        cache.setCustomCoverToCache(manga, ByteArrayInputStream("custom".toByteArray()))
+        assertTrue(cache.hasCustomCover(manga.id))
+
+        cache.deleteFromCacheChecked(manga, deleteCustomCover = true)
+
+        assertFalse(cache.hasCustomCover(manga.id))
+    }
+
+    @Test
+    fun `deleteFromCacheChecked preserves hasCustomCover when file deletion fails`() {
+        val cache = spyk(cache())
+        cache.setCustomCoverToCache(manga, ByteArrayInputStream("custom".toByteArray()))
+        val refused = mockk<File> {
+            every { name } returns cache.getCustomCoverFile(manga.id).name
+            every { exists() } returns true
+            every { delete() } returns false
+        }
+        every { cache.getCustomCoverFile(manga.id) } returns refused
+
+        assertThrows<IOException> { cache.deleteFromCacheChecked(manga, deleteCustomCover = true) }
+
+        assertTrue(cache.hasCustomCover(manga.id))
+    }
+
+    @Test
+    fun `deletedWhileIndexing keeps covers deleted during initial scan out of hasCustomCover`() {
+        val other = manga.copy(id = 12L, url = "raw//other#path")
+        // Seed files on disk before the indexed CoverCache starts scanning.
+        val seed = cache()
+        seed.getCustomCoverFile(manga.id).writeText("first")
+        seed.getCustomCoverFile(other.id).writeText("second")
+
+        val dispatcher = StandardTestDispatcher()
+        val cache = cache(CoroutineScope(dispatcher))
+
+        cache.deleteFromCacheChecked(manga, deleteCustomCover = true)
+        assertTrue(cache.deleteCustomCover(other.id))
+
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(cache.hasCustomCover(manga.id))
+        assertFalse(cache.hasCustomCover(other.id))
+    }
+
+    private fun cache(
+        scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
+    ): CoverCache = CoverCache(
+        context = mockk<Context> {
             every { getExternalFilesDir(any()) } answers {
                 File(filesDir, firstArg<String>()).apply { mkdirs() }
             }
             every { filesDir } returns this@CoverCacheCheckedDeleteTest.filesDir
         },
+        scope = scope,
     )
 }

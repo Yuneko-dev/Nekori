@@ -38,7 +38,13 @@ class CoverThemeInterceptor : Interceptor {
         if (
             !Injekt.get<UiPreferences>().themeCoverBased.get() ||
             CoverThemeCache.contains(cover) ||
-            (hasMissingRemoteCover && !Injekt.get<CoverCache>().getCustomCoverFile(cover.mangaId).exists())
+            (
+                hasMissingRemoteCover && !(
+                    cover.isMangaFavorite && Injekt.get<CoverCache>().hasCustomCover(
+                        cover.mangaId,
+                    )
+                    )
+                )
         ) {
             return chain.proceed()
         }

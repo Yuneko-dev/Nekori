@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import kotlin.time.Duration.Companion.seconds
@@ -18,6 +19,13 @@ val Context.workManager: WorkManager
 // reattachment needs to see it as active rather than idle.
 fun WorkManager.isRunning(tag: String, includeEnqueued: Boolean = false): Boolean {
     val list = this.getWorkInfosByTag(tag).get()
+    return list.any {
+        it.state == WorkInfo.State.RUNNING || (includeEnqueued && it.state == WorkInfo.State.ENQUEUED)
+    }
+}
+
+suspend fun WorkManager.awaitIsRunning(tag: String, includeEnqueued: Boolean = false): Boolean {
+    val list = getWorkInfosByTagFlow(tag).first()
     return list.any {
         it.state == WorkInfo.State.RUNNING || (includeEnqueued && it.state == WorkInfo.State.ENQUEUED)
     }
