@@ -13,8 +13,10 @@ import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUSearchResult
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUSeriesDetail
 import eu.kanade.tachiyomi.network.DELETE
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.PUT
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.util.lang.htmlDecode
@@ -28,6 +30,7 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import tachiyomi.core.common.util.lang.withIOContext
 import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
@@ -44,10 +47,12 @@ class MangaUpdatesApi(
     }
 
     suspend fun getSeriesListItem(track: Track): Pair<MUListItem, MURating?> {
-        val listItem = with(json) {
-            authClient.newCall(GET("$BASE_URL/v1/lists/series/${track.remote_id}"))
-                .awaitSuccess()
-                .parseAs<MUListItem>()
+        val listItem = withIOContext {
+            with(json) {
+                authClient.newCall(GET("$BASE_URL/v1/lists/series/${track.remote_id}"))
+                    .awaitSuccess()
+                    .parseAs<MUListItem>()
+            }
         }
 
         val rating = getSeriesRating(track)
@@ -56,109 +61,125 @@ class MangaUpdatesApi(
     }
 
     suspend fun addSeriesToList(track: Track, hasReadChapters: Boolean) {
-        val status = if (hasReadChapters) READING_LIST else WISH_LIST
-        val body = buildJsonArray {
-            addJsonObject {
-                putJsonObject("series") {
-                    put("id", track.remote_id)
+        withIOContext {
+            val status = if (hasReadChapters) READING_LIST else WISH_LIST
+            val body = buildJsonArray {
+                addJsonObject {
+                    putJsonObject("series") {
+                        put("id", track.remote_id)
+                    }
+                    put("list_id", status)
                 }
-                put("list_id", status)
             }
+            authClient.newCall(
+                POST(
+                    url = "$BASE_URL/v1/lists/series",
+                    body = body.toString().toRequestBody(CONTENT_TYPE),
+                ),
+            )
+                .awaitSuccess()
+                .use {
+                    if (it.code == 200) {
+                        track.status = status
+                        track.last_chapter_read = 1.0
+                    }
+                }
         }
-        authClient.newCall(
-            POST(
-                url = "$BASE_URL/v1/lists/series",
-                body = body.toString().toRequestBody(CONTENT_TYPE),
-            ),
-        )
-            .awaitSuccess()
-            .let {
-                if (it.code == 200) {
-                    track.status = status
-                    track.last_chapter_read = 1.0
-                }
-            }
     }
 
     suspend fun updateSeriesListItem(track: Track) {
-        val body = buildJsonArray {
-            addJsonObject {
-                putJsonObject("series") {
-                    put("id", track.remote_id)
-                }
-                put("list_id", track.status)
-                putJsonObject("status") {
-                    put("chapter", track.last_chapter_read.toInt())
+        withIOContext {
+            val body = buildJsonArray {
+                addJsonObject {
+                    putJsonObject("series") {
+                        put("id", track.remote_id)
+                    }
+                    put("list_id", track.status)
+                    putJsonObject("status") {
+                        put("chapter", track.last_chapter_read.toInt())
+                    }
                 }
             }
-        }
-        authClient.newCall(
-            POST(
-                url = "$BASE_URL/v1/lists/series/update",
-                body = body.toString().toRequestBody(CONTENT_TYPE),
-            ),
-        )
-            .awaitSuccess()
+            authClient.newCall(
+                POST(
+                    url = "$BASE_URL/v1/lists/series/update",
+                    body = body.toString().toRequestBody(CONTENT_TYPE),
+                ),
+            )
+                .awaitSuccess()
+                .close()
 
-        updateSeriesRating(track)
+            updateSeriesRating(track)
+        }
     }
 
     suspend fun deleteSeriesFromList(track: DomainTrack) {
-        val body = buildJsonArray {
-            add(track.remoteId)
+        withIOContext {
+            val body = buildJsonArray {
+                add(track.remoteId)
+            }
+            authClient.newCall(
+                POST(
+                    url = "$BASE_URL/v1/lists/series/delete",
+                    body = body.toString().toRequestBody(CONTENT_TYPE),
+                ),
+            )
+                .awaitSuccess()
+                .close()
         }
-        authClient.newCall(
-            POST(
-                url = "$BASE_URL/v1/lists/series/delete",
-                body = body.toString().toRequestBody(CONTENT_TYPE),
-            ),
-        )
-            .awaitSuccess()
     }
 
     suspend fun getSeriesAssociatedTitles(remoteId: Long): List<String> {
         return try {
-            with(json) {
-                authClient.newCall(GET("$BASE_URL/v1/series/$remoteId"))
-                    .awaitSuccess()
-                    .parseAs<MUSeriesDetail>()
-                    .associated.mapNotNull { it.title?.htmlDecode() }
+            withIOContext {
+                with(json) {
+                    authClient.newCall(GET("$BASE_URL/v1/series/$remoteId"))
+                        .awaitSuccess()
+                        .parseAs<MUSeriesDetail>()
+                        .associated.mapNotNull { it.title?.htmlDecode() }
+                }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
 
     private suspend fun getSeriesRating(track: Track): MURating? {
         return try {
-            with(json) {
-                authClient.newCall(GET("$BASE_URL/v1/series/${track.remote_id}/rating"))
-                    .awaitSuccess()
-                    .parseAs<MURating>()
+            withIOContext {
+                with(json) {
+                    authClient.newCall(GET("$BASE_URL/v1/series/${track.remote_id}/rating"))
+                        .awaitSuccess()
+                        .parseAs<MURating>()
+                }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
     private suspend fun updateSeriesRating(track: Track) {
         if (track.score < 0.0) return
-        if (track.score != 0.0) {
-            val body = buildJsonObject {
-                put("rating", track.score)
+        withIOContext {
+            if (track.score != 0.0) {
+                val body = buildJsonObject {
+                    put("rating", track.score)
+                }
+                authClient.newCall(
+                    PUT(
+                        url = "$BASE_URL/v1/series/${track.remote_id}/rating",
+                        body = body.toString().toRequestBody(CONTENT_TYPE),
+                    ),
+                )
+                    .awaitSuccess()
+                    .close()
+            } else {
+                authClient.newCall(
+                    DELETE(url = "$BASE_URL/v1/series/${track.remote_id}/rating"),
+                )
+                    .awaitSuccess()
+                    .close()
             }
-            authClient.newCall(
-                PUT(
-                    url = "$BASE_URL/v1/series/${track.remote_id}/rating",
-                    body = body.toString().toRequestBody(CONTENT_TYPE),
-                ),
-            )
-                .awaitSuccess()
-        } else {
-            authClient.newCall(
-                DELETE(url = "$BASE_URL/v1/series/${track.remote_id}/rating"),
-            )
-                .awaitSuccess()
         }
     }
 
@@ -174,17 +195,19 @@ class MangaUpdatesApi(
             )
         }
 
-        return with(json) {
-            client.newCall(
-                POST(
-                    url = "$BASE_URL/v1/series/search",
-                    body = body.toString().toRequestBody(CONTENT_TYPE),
-                ),
-            )
-                .awaitSuccess()
-                .parseAs<MUSearchResult>()
-                .results
-                .map { it.record }
+        return withIOContext {
+            with(json) {
+                client.newCall(
+                    POST(
+                        url = "$BASE_URL/v1/series/search",
+                        body = body.toString().toRequestBody(CONTENT_TYPE),
+                    ),
+                )
+                    .awaitSuccess()
+                    .parseAs<MUSearchResult>()
+                    .results
+                    .map { it.record }
+            }
         }
     }
 
@@ -203,17 +226,35 @@ class MangaUpdatesApi(
             )
         }
 
-        return with(json) {
-            client.newCall(
-                POST(
-                    url = "$BASE_URL/v1/series/search",
-                    body = body.toString().toRequestBody(CONTENT_TYPE),
-                ),
-            )
-                .awaitSuccess()
-                .parseAs<MUSearchResult>()
-                .results
-                .map { it.record }
+        return withIOContext {
+            with(json) {
+                client.newCall(
+                    POST(
+                        url = "$BASE_URL/v1/series/search",
+                        body = body.toString().toRequestBody(CONTENT_TYPE),
+                    ),
+                )
+                    .awaitSuccess()
+                    .parseAs<MUSearchResult>()
+                    .results
+                    .map { it.record }
+            }
+        }
+    }
+
+    suspend fun getSeriesDetails(id: Long): MURecord? {
+        return withIOContext {
+            val url = "$BASE_URL/v1/series/$id"
+
+            with(json) {
+                client.newCall(GET(url))
+                    .await()
+                    .use { response ->
+                        if (response.code == 404) return@with null
+                        if (!response.isSuccessful) throw HttpException(response.code)
+                        response.parseAs<MURecord>()
+                    }
+            }
         }
     }
 
@@ -222,24 +263,28 @@ class MangaUpdatesApi(
             put("username", username)
             put("password", password)
         }
-        return with(json) {
-            client.newCall(
-                PUT(
-                    url = "$BASE_URL/v1/account/login",
-                    body = body.toString().toRequestBody(CONTENT_TYPE),
-                ),
-            )
-                .awaitSuccess()
-                .parseAs<MULoginResponse>()
-                .context
+        return withIOContext {
+            with(json) {
+                client.newCall(
+                    PUT(
+                        url = "$BASE_URL/v1/account/login",
+                        body = body.toString().toRequestBody(CONTENT_TYPE),
+                    ),
+                )
+                    .awaitSuccess()
+                    .parseAs<MULoginResponse>()
+                    .context
+            }
         }
     }
 
     suspend fun getCurrentUser(): MUCurrentUser {
-        return with(json) {
-            authClient.newCall(GET("$BASE_URL/v1/account/profile"))
-                .awaitSuccess()
-                .parseAs<MUCurrentUser>()
+        return withIOContext {
+            with(json) {
+                authClient.newCall(GET("$BASE_URL/v1/account/profile"))
+                    .awaitSuccess()
+                    .parseAs<MUCurrentUser>()
+            }
         }
     }
 

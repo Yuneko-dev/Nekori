@@ -12,6 +12,7 @@ class MyAnimeListInterceptor(private val myanimelist: MyAnimeList) : Interceptor
 
     private val json: Json by injectLazy()
 
+    @Volatile
     private var oauth: MALOAuth? = myanimelist.loadOAuth()
     private val tokenExpired get() = myanimelist.getIfAuthExpired()
 
@@ -21,17 +22,18 @@ class MyAnimeListInterceptor(private val myanimelist: MyAnimeList) : Interceptor
         }
         val originalRequest = chain.request()
 
-        if (oauth?.isExpired() == true) {
-            refreshToken(chain)
+        var currAuth = oauth
+        if (currAuth?.isExpired() == true) {
+            currAuth = refreshToken(chain)
         }
 
-        if (oauth == null) {
+        if (currAuth == null) {
             throw IOException("MAL: User is not authenticated")
         }
 
         // Add the authorization header to the original request
         val authRequest = originalRequest.newBuilder()
-            .addHeader("Authorization", "Bearer ${oauth!!.accessToken}")
+            .addHeader("Authorization", "Bearer ${currAuth.accessToken}")
             // TODO(antsy): Add back custom user agent when they stop blocking us for no apparent reason
             // .header("User-Agent", "Nekori v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
             .build()
@@ -59,6 +61,7 @@ class MyAnimeListInterceptor(private val myanimelist: MyAnimeList) : Interceptor
         }
 
         if (response.code == 401) {
+            response.close()
             myanimelist.setAuthExpired()
             throw MALTokenExpired()
         }
@@ -72,10 +75,7 @@ class MyAnimeListInterceptor(private val myanimelist: MyAnimeList) : Interceptor
             }
         }
             .getOrNull()
-            ?.also {
-                this.oauth = it
-                myanimelist.saveOAuth(it)
-            }
+            ?.also(::setAuth)
             ?: throw MALTokenRefreshFailed()
     }
 }

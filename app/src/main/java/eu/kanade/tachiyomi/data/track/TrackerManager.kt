@@ -19,7 +19,8 @@ class TrackerManager {
         const val ANILIST = 2L
         const val KITSU = 3L
 
-        // IDs 6 (Komga), 8 (Kavita) and 9 (Suwayomi) remain reserved for existing rows and backups.
+        // IDs 6 (Komga), 8 (Kavita), 9 (Suwayomi) and 12 (Comick) remain reserved for existing rows and backups.
+        // 12L reserved for Comick
         const val MANGABAKA = 11L
         const val NOVELUPDATES = 100L
         const val NOVELLIST = 101L
@@ -41,6 +42,7 @@ class TrackerManager {
     val ranobeDb = RanobeDb(RANOBEDB)
 
     val trackers = listOf(
+        mangaBaka,
         myAnimeList,
         aniList,
         kitsu,
@@ -50,7 +52,6 @@ class TrackerManager {
         novelUpdates,
         novelList,
         ranobeDb,
-        mangaBaka,
         hikka,
     )
 

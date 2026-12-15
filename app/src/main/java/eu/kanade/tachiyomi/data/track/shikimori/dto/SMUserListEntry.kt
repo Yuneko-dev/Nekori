@@ -38,7 +38,7 @@ data class SMUserListManga(
             if (userRate != null) {
                 // null if not in user's list, must not throw here because it'd break adding titles
                 // throws in the findLibManga method of ShikimoriApi if null and shouldn't be
-                remote_id = userRate.rateId.toLong()
+                remote_id = this@SMUserListManga.id.toLong()
                 library_id = userRate.rateId.toLong()
                 last_chapter_read = userRate.chapters.toDouble()
                 score = userRate.score

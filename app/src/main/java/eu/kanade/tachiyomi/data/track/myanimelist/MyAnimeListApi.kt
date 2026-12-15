@@ -149,7 +149,8 @@ class MyAnimeListApi(
                     .await()
 
                 if (!response.isSuccessful) {
-                    if (response.body.string().contains("invalid_content")) {
+                    val errorBody = response.use { it.body.string() }
+                    if (errorBody.contains("invalid_content")) {
                         // MAL returns unapproved titles in search but does not allow adding them to the list
                         // returns 400 with this body: {"message":"Invalid content","error":"invalid_content"}
                         // These unapproved titles cannot be filtered out in search and are also returned by the
@@ -172,6 +173,7 @@ class MyAnimeListApi(
             authClient
                 .newCall(DELETE(mangaUrl(track.remoteId).toString()))
                 .awaitSuccess()
+                .close()
         }
     }
 

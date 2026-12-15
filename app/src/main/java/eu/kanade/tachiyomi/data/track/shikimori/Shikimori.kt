@@ -53,7 +53,11 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
             }
         }
 
-        return api.updateLibManga(track, getUsername())
+        return if (track.library_id != null) {
+            api.updateLibManga(track)
+        } else {
+            api.addLibManga(track, getUsername())
+        }
     }
 
     override suspend fun delete(track: DomainTrack) {

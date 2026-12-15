@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.PUT
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.jsonMime
 import eu.kanade.tachiyomi.network.parseAs
@@ -99,6 +100,23 @@ class HikkaApi(
         }
     }
 
+    suspend fun getMangaDetails(slug: String): TrackSearch? {
+        return withIOContext {
+            val url = "$BASE_API_URL/manga/$slug"
+
+            with(json) {
+                authClient.newCall(GET(url))
+                    .await()
+                    .use { response ->
+                        if (response.code == 404) return@with null
+                        if (!response.isSuccessful) throw HttpException(response.code)
+                        response.parseAs<HKManga>()
+                            .toTrack(trackId)
+                    }
+            }
+        }
+    }
+
     suspend fun getRead(track: Track): HKRead? {
         return withIOContext {
             val slug = track.tracking_url.split("/")[4]
@@ -143,6 +161,7 @@ class HikkaApi(
 
             authClient.newCall(DELETE(url.toString()))
                 .awaitSuccess()
+                .close()
         }
     }
 

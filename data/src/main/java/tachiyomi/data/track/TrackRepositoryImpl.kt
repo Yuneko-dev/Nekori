@@ -52,7 +52,7 @@ class TrackRepositoryImpl(
     private suspend fun insertValues(vararg tracks: Track) {
         database.transaction {
             tracks.forEach { mangaTrack ->
-                database.manga_syncQueries.insert(
+                database.manga_syncQueries.upsert(
                     mangaId = mangaTrack.mangaId,
                     syncId = mangaTrack.trackerId,
                     remoteId = mangaTrack.remoteId,

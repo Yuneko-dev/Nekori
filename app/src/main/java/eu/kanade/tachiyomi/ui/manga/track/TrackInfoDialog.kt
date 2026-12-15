@@ -59,6 +59,8 @@ import eu.kanade.tachiyomi.util.lang.convertEpochMillisZone
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -803,6 +805,8 @@ data class TrackerSearchScreen(
             }
         }
 
+        private var searchJob: Job? = null
+
         val supportsPrivateTracking = tracker.supportsPrivateTracking
 
         private val isNovelSource: Boolean by lazy {
@@ -827,7 +831,8 @@ data class TrackerSearchScreen(
         }
 
         fun trackingSearch(query: String) {
-            viewModelScope.launch {
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
                 // To show loading state
                 mutableState.update { it.copy(queryResult = null, selected = null) }
 
@@ -841,6 +846,7 @@ data class TrackerSearchScreen(
                         }
                         Result.success(results)
                     } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
                         Result.failure(e)
                     }
                 }

@@ -6,11 +6,13 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMCollectionResponse
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMSearchResult
+import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMSubject
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMUser
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
@@ -52,6 +54,7 @@ class BangumiApi(
             // Returns with 202 Accepted on success with no body
             authClient.newCall(POST(url, body = body, headers = headersOf("Content-Type", APP_JSON)))
                 .awaitSuccess()
+                .close()
             track
         }
     }
@@ -76,6 +79,7 @@ class BangumiApi(
             // Returns with 204 No Content
             authClient.newCall(request)
                 .awaitSuccess()
+                .close()
 
             track
         }
@@ -106,6 +110,24 @@ class BangumiApi(
                     .data
                     .filter { it.platform == null || it.platform == "漫画" }
                     .map { it.toTrackSearch(trackId) }
+            }
+        }
+    }
+
+    suspend fun getMangaDetails(id: Int): TrackSearch? {
+        return withIOContext {
+            val url = "$API_URL/v0/subjects/$id"
+
+            with(json) {
+                authClient.newCall(GET(url, headers = headersOf("Content-Type", APP_JSON)))
+                    .await()
+                    .use { response ->
+                        if (response.code == 404) return@with null
+                        if (!response.isSuccessful) throw HttpException(response.code)
+                        response.parseAs<BGMSubject>()
+                            .takeIf { it.platform == null || it.platform == "漫画" }
+                            ?.toTrackSearch(trackId)
+                    }
             }
         }
     }

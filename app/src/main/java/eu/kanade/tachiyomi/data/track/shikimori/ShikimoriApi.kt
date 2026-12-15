@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.data.track.shikimori.dto.SMUserListResult
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMUserResult
 import eu.kanade.tachiyomi.network.DELETE
 import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.PUT
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.jsonMime
 import eu.kanade.tachiyomi.network.parseAs
@@ -65,13 +66,39 @@ class ShikimoriApi(
         }
     }
 
-    suspend fun updateLibManga(track: Track, userId: String): Track = addLibManga(track, userId)
+    suspend fun updateLibManga(track: Track): Track {
+        return withIOContext {
+            val payload = buildJsonObject {
+                putJsonObject("user_rate") {
+                    put("chapters", track.last_chapter_read.toInt())
+                    put("score", track.score.toInt())
+                    put("status", track.toShikimoriStatus())
+                }
+            }
+
+            with(json) {
+                authClient.newCall(
+                    PUT(
+                        "$API_URL/v2/user_rates/${track.library_id}",
+                        body = payload.toString().toRequestBody(jsonMime),
+                    ),
+                )
+                    .awaitSuccess()
+                    .parseAs<SMAddMangaResponse>()
+                    .let {
+                        track.library_id = it.id
+                    }
+                track
+            }
+        }
+    }
 
     suspend fun deleteLibManga(track: DomainTrack) {
         withIOContext {
             authClient
                 .newCall(DELETE("$API_URL/v2/user_rates/${track.libraryId}"))
                 .awaitSuccess()
+                .close()
         }
     }
 
@@ -181,27 +208,29 @@ class ShikimoriApi(
     }
 
     suspend fun getCurrentUser(): SMUser {
-        return with(json) {
-            val query = """
-            |{
-                |currentUser {
-                    |id
-                    |nickname
+        return withIOContext {
+            with(json) {
+                val query = """
+                |{
+                    |currentUser {
+                        |id
+                        |nickname
+                    |}
                 |}
-            |}
-            """.trimMargin()
-            val payload = buildJsonObject {
-                put("query", query)
+                """.trimMargin()
+                val payload = buildJsonObject {
+                    put("query", query)
+                }
+                authClient.newCall(
+                    POST(
+                        GRAPHQL_API_URL,
+                        body = payload.toString().toRequestBody(jsonMime),
+                    ),
+                )
+                    .awaitSuccess()
+                    .parseAs<SMUserResult>()
+                    .data.currentUser
             }
-            authClient.newCall(
-                POST(
-                    GRAPHQL_API_URL,
-                    body = payload.toString().toRequestBody(jsonMime),
-                ),
-            )
-                .awaitSuccess()
-                .parseAs<SMUserResult>()
-                .data.currentUser
         }
     }
 
