@@ -90,11 +90,16 @@ data class PluginBrowseState(
             pending?.query != null -> pending.query
             else -> committedQuery
         }
+        val nextPresetId = if (pending == null && !filtersNeedReview && draftValues == appliedValues) {
+            presetId
+        } else {
+            pending?.presetId
+        }
         return copy(
             request = listing(query, draftValues),
             filtersNeedReview = false,
             toolbarQuery = query,
-            presetId = pending?.presetId,
+            presetId = nextPresetId,
             appliedPresetQuery = if (pending != null) pending.query else appliedPresetQuery,
             pending = null,
         )

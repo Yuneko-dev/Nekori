@@ -1329,8 +1329,6 @@
 
     <!-- Browse: filter presets -->
     <string name="browse_filter_presets_title">Filter Presets</string>
-    <string name="browse_filter_preset_auto_apply">Auto-apply default preset when opening source</string>
-    <string name="browse_filter_preset_save_current">Save Current Filters as Preset</string>
     <string name="browse_filter_preset_none_saved">No saved presets</string>
     <string name="browse_filter_preset_default_label">Default preset</string>
     <string name="browse_filter_preset_remove_default_cd">Remove default</string>
@@ -1341,7 +1339,12 @@
     <string name="browse_filter_preset_set_default_label">Set as default preset</string>
     <string name="browse_filter_include_search_text">Also include current search text</string>
     <string name="browse_filter_preset_search_text">Search: %1$s</string>
-    <string name="browse_filter_preset_search_not_default">Includes search text, so it cannot be the default</string>
+    <string name="browse_filter_preset_favorite">Mark as favorite</string>
+    <string name="browse_filter_preset_unfavorite">Remove from favorites</string>
+    <string name="browse_filter_preset_duplicate_title">Preset already exists</string>
+    <string name="browse_filter_preset_duplicate_name">A preset named \"%1$s\" already exists.</string>
+    <string name="browse_filter_preset_duplicate_filters">\"%1$s\" already has these filters.</string>
+    <string name="browse_filter_preset_add_anyway">Add anyway</string>
     <string name="browse_filter_save_preset_cd">Save preset</string>
     <string name="browse_filter_presets_cd">Presets</string>
 

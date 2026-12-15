@@ -143,4 +143,23 @@ class BrowseSourcePresetStateTest {
         assertNull(changed.toolbarQuery)
         assertEquals(Listing.Popular, changed.listing)
     }
+
+    @Test
+    fun `unchanged Apply preserves active filterPresetId while nested group edit clears it`() {
+        fun grouped(checked: Boolean) = FilterList(
+            object : Filter.Group<Filter.CheckBox>("Tags", listOf(object : Filter.CheckBox("Action", checked) {})) {},
+        )
+        val active = State(
+            listing = Listing.Search(null, grouped(true), filterPresetId = 9L),
+            filters = grouped(true),
+            pendingFilters = grouped(true),
+            dialog = Dialog.Filter,
+        )
+
+        val unchanged = BrowseSourcePresetState.apply(active)
+        assertEquals(9L, (unchanged.listing as Listing.Search).filterPresetId)
+
+        val edited = BrowseSourcePresetState.apply(active.copy(pendingFilters = grouped(false)))
+        assertNull((edited.listing as Listing.Search).filterPresetId)
+    }
 }

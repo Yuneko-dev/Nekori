@@ -88,4 +88,12 @@ class PluginBrowseStateTest {
         assertEquals(" O'Brien /# ", state.committedQuery)
         assertEquals(PluginHomepageAction.Latest, (state.search("").request as SubmittedPluginListing.Homepage).action)
     }
+
+    @Test
+    fun `unchanged Apply preserves presetId while edited draft clears it`() {
+        val active = initial().stage(7L, null, values("filtered")).apply().openFilters()
+
+        assertEquals(7L, active.apply().presetId)
+        assertNull(active.copy(draftValues = values("changed")).apply().presetId)
+    }
 }

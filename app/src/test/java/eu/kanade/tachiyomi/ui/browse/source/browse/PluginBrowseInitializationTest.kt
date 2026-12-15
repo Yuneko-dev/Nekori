@@ -321,15 +321,16 @@ class PluginBrowseInitializationTest {
         assertStalePreset(asDefault = false)
 
     @Test
-    fun `stale default blocks unfiltered browsing and failed reset keeps the current draft and error`() =
+    fun `stale default blocks unfiltered browsing and reset clears to source defaults`() =
         assertStalePreset(asDefault = true)
 
     private fun assertStalePreset(asDefault: Boolean) = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val saved = CanonicalPluginPresets.encode(picker("removed"))
-        preferences.filterPresets(42).set(FilterPresetList(listOf(FilterPreset(1, 42, "old", saved, isDefault = true))))
+        preferences.filterPresets(
+            42,
+        ).set(FilterPresetList(listOf(FilterPreset(1, 42, "old", saved, isDefault = asDefault))))
         preferences.filterPresetQueries(42).set(mapOf(1L to "never run"))
-        preferences.autoApplyFilterPresets.set(asDefault)
         coEvery { source.readHomepage("workflow") } returns
             PluginHomepage(persistentListOf(PluginHomepageEntry.Popular))
         coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns picker("current")
@@ -350,10 +351,9 @@ class PluginBrowseInitializationTest {
             assertNull(blocked.dialog)
             if (asDefault) {
                 model.openFilterDialog()
-                val draft = model.state.value.pluginBrowse!!.draftValues
                 model.resetFilters()
-                assertTrue(model.state.value.pluginFormError)
-                assertEquals(draft, model.state.value.pluginBrowse!!.draftValues)
+                assertFalse(model.state.value.pluginFormError)
+                assertEquals(picker("current").values, model.state.value.pluginBrowse!!.draftValues)
                 model.dismissFilterDialog()
                 assertTrue(model.state.value.blockedByPluginFilters)
             }
@@ -379,7 +379,6 @@ class PluginBrowseInitializationTest {
             ),
         )
         preferences.filterPresetQueries(42).set(mapOf(1L to "must not submit"))
-        preferences.autoApplyFilterPresets.set(true)
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         coEvery { source.readHomepage("workflow") } coAnswers {
@@ -423,4 +422,34 @@ class PluginBrowseInitializationTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun `reset clears to source defaults despite default preset and duplicate check matches canonical state`() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val defaultValues = inputs.values.put("raw/#", PluginInputValue.StringValue("default filter"))
+            val encodedDefault = CanonicalPluginPresets.encode(inputs, defaultValues)
+            preferences.filterPresets(42).set(
+                FilterPresetList(listOf(FilterPreset(1, 42, "Default", encodedDefault, isDefault = true))),
+            )
+            coEvery { source.readHomepage("workflow") } returns PluginHomepage(persistentListOf())
+            coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+            val model = model()
+            try {
+                val state = awaitIo { model.state.first { it.filtersInitialized } }
+                assertEquals(1L, state.activeFilterPresetId)
+                model.openFilterDialog()
+                assertEquals("Default", model.findDuplicateFilterPreset("other", false, false)?.name)
+                model.applyFilters()
+                assertEquals(1L, model.state.value.activeFilterPresetId)
+                model.openFilterDialog()
+                model.resetFilters()
+                assertEquals(inputs.values, model.state.value.pluginBrowse!!.draftValues)
+                model.applyFilters()
+                assertNull(model.state.value.activeFilterPresetId)
+            } finally {
+                model.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
 }

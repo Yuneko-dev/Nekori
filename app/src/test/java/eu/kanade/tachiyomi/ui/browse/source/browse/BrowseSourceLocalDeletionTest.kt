@@ -481,6 +481,26 @@ class BrowseSourceLocalDeletionTest {
             verify(exactly = 0) { covers.deleteFromCache(any<Manga>(), any()) }
         }
 
+    @Test
+    fun `invertSelection toggles visible local rows and keeps delete authority`() = runBlocking {
+        val first = entry("First.epub", directory = false)
+        val second = entry("Second.epub", directory = false)
+        createModel()
+        val rows = load(pagingSource(model.beginLocalNovelPager()))
+        model.toggleSelectionMode()
+        model.toggleSelection(rows.first())
+
+        model.invertSelection(rows)
+        withTimeout(5_000) {
+            model.state.first { it.selection.size == 1 && it.selection.single().url == "Second.epub" }
+        }
+
+        assertTrue(model.showDeleteLocalNovelsDialog())
+        assertEquals(LocalNovelDeleteResult(deleted = 1), delete(confirmation()))
+        verify(exactly = 0) { first.delete() }
+        verify(exactly = 1) { second.delete() }
+    }
+
     private suspend fun createModel() {
         val preferences = InMemoryPreferenceStore()
         val sourcePreferences = SourcePreferences(preferences)

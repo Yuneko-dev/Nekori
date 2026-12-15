@@ -114,6 +114,4 @@ class SourcePreferences(
     )
 
     private val presetJson = Json { ignoreUnknownKeys = true }
-
-    val autoApplyFilterPresets: Preference<Boolean> = preferenceStore.getBoolean("auto_apply_filter_presets", true)
 }

@@ -54,6 +54,7 @@ fun BrowseSourceToolbar(
     onImportEpubClick: () -> Unit,
     onSettingsClick: (() -> Unit)?,
     onSearch: (String) -> Unit,
+    overflowActions: List<AppBar.OverflowAction> = emptyList(),
     scrollBehavior: TopAppBarScrollBehavior? = null,
     showPageNumber: Boolean = false,
     currentPage: Int = 1,
@@ -102,6 +103,7 @@ fun BrowseSourceToolbar(
                             onClick = { selectingDisplayMode = true },
                         ),
                     )
+                    addAll(overflowActions)
                     if (isLocalSource) {
                         add(
                             AppBar.OverflowAction(

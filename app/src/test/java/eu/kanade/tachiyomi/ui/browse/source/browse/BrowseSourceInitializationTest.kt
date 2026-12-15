@@ -103,12 +103,11 @@ class BrowseSourceInitializationTest {
                     preset(10, queryValues),
                     preset(20, filterOnlyValues),
                     preset(30, latestValues),
-                    preset(40, defaultValues, isDefault = true),
+                    preset(40, defaultValues, isDefault = autoDefault),
                 ),
             ),
         )
         preferences.filterPresetQueries(42).set(mapOf(10L to "dragon", 30L to "phoenix"))
-        preferences.autoApplyFilterPresets.set(autoDefault)
         definitionsAvailable.set(cachedDefinitions)
         fun definitions() = if (emptyDefinitions) FilterList() else filters()
         // Preserve the historical FilterList hydration/replay contract for the non-JS path.
@@ -281,7 +280,7 @@ class BrowseSourceInitializationTest {
         vm.openFilterDialog()
         vm.resetFilters()
         vm.applyFilters()
-        assertActive(vm.state.value, "dragon", null, null, defaultValues)
+        assertActive(vm.state.value, "dragon", null, null, sourceValues)
     }
 
     @Test
@@ -374,7 +373,7 @@ class BrowseSourceInitializationTest {
         assertActive(state, "dragon", 10, "dragon", queryValues)
         assertTrue(state.pendingPreset?.dropsQuery == true)
         assertNull(state.pendingQuery)
-        assertFilters(defaultValues, state.pendingFilters)
+        assertFilters(sourceValues, state.pendingFilters)
         assertFilters(queryValues, state.pendingPreset!!.previousFilters)
 
         vm.dismissFilterDialog()
@@ -383,7 +382,7 @@ class BrowseSourceInitializationTest {
         assertFilters(queryValues, vm.state.value.pendingFilters)
         vm.resetFilters()
         vm.applyFilters()
-        assertActive(vm.state.value, "", null, null, defaultValues)
+        assertActive(vm.state.value, "", null, null, sourceValues)
     }
 
     @Test
@@ -440,7 +439,7 @@ class BrowseSourceInitializationTest {
         assertNull(state.appliedPresetQuery)
         assertNull(state.pendingPreset)
         assertNull(state.toolbarQuery)
-        assertFilters(defaultValues, state.pendingFilters)
+        assertFilters(sourceValues, state.pendingFilters)
     }
 
     @Test

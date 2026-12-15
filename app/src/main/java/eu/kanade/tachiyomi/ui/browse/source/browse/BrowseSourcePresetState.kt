@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
 import eu.kanade.domain.source.model.FilterPreset
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Dialog
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
@@ -52,8 +53,25 @@ internal object BrowseSourcePresetState {
         // Null preserves the current query; an empty string explicitly clears it.
         val query = pending?.query ?: "".takeIf { pending?.dropsQuery == true }
         val owner = if (pending != null) pending.query else state.appliedPresetQuery
-        return commitSearch(state, query, state.pendingFilters, presetId ?: pending?.presetId, state.filters, owner)
+        val unchangedPresetId = (state.listing as? Listing.Search)?.filterPresetId.takeIf {
+            pending == null && state.pendingFilters.map(::filterState) == state.filters.map(::filterState)
+        }
+        return commitSearch(
+            state,
+            query,
+            state.pendingFilters,
+            presetId ?: pending?.presetId ?: unchangedPresetId,
+            state.filters,
+            owner,
+        )
             .copy(dialog = null)
+    }
+
+    private fun filterState(filter: Any?): Any? = when (filter) {
+        is Filter.Group<*> -> filter.state.map(::filterState)
+        is Filter.Sort -> filter.state?.let { it.index to it.ascending }
+        is Filter<*> -> filter.state
+        else -> null
     }
 
     fun applyPreset(state: State, preset: FilterPreset, filters: FilterList): State =

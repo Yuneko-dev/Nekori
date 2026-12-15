@@ -9,6 +9,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.presentation.components.AdaptiveSheet
 import mihon.presentation.source.PluginInputField
 import mihon.presentation.source.PluginInputSuggestions
@@ -36,7 +37,8 @@ internal fun PluginFilterDialog(
     onUncommittedTextChange: (String, PluginPendingText?) -> Unit,
     onSuggestionQuery: (String, String) -> Unit,
     onOpenPresets: () -> Unit,
-    onSavePreset: (String, Boolean, Boolean) -> Unit,
+    findDuplicatePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset?,
+    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit,
 ) {
     if (state.inputs.values.isEmpty()) {
         AdaptiveSheet(onDismissRequest = onDismiss) {
@@ -52,6 +54,7 @@ internal fun PluginFilterDialog(
         onReset = onReset,
         onApply = onApply,
         onOpenPresets = onOpenPresets,
+        findDuplicatePreset = findDuplicatePreset,
         onSavePreset = onSavePreset,
         currentQuery = state.pendingQuery,
         canSubmit = canSubmit,

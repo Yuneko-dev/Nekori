@@ -20,8 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -103,9 +104,12 @@ fun SourceFilterDialog(
     onReset: () -> Unit,
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
-    onOpenPresets: () -> Unit,
-    currentSearchQuery: String?,
-    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
+    onOpenPresets: (() -> Unit)? = null,
+    currentSearchQuery: String? = null,
+    findDuplicatePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset? =
+        { _, _, _ -> null },
+    onSavePreset: ((name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit)? =
+        null,
     onFetchFilterSuggestions: FilterSuggestionsFetcher? = null,
 ) {
     SourceFilterSheet(
@@ -119,6 +123,7 @@ fun SourceFilterDialog(
             onDismissRequest()
         },
         onOpenPresets = onOpenPresets,
+        findDuplicatePreset = findDuplicatePreset,
         onSavePreset = onSavePreset,
         currentQuery = currentSearchQuery,
     ) { resetVersion ->
@@ -142,9 +147,12 @@ internal fun SourceFilterSheet(
     onDismiss: () -> Unit,
     onReset: () -> Boolean,
     onApply: () -> Unit,
-    onOpenPresets: () -> Unit,
-    onSavePreset: (String, Boolean, Boolean) -> Unit,
-    currentQuery: String?,
+    onOpenPresets: (() -> Unit)? = null,
+    findDuplicatePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset? =
+        { _, _, _ -> null },
+    onSavePreset: ((name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit)? =
+        null,
+    currentQuery: String? = null,
     canSubmit: Boolean = true,
     content: LazyListScope.(reset: Int) -> Unit,
 ) {
@@ -158,11 +166,18 @@ internal fun SourceFilterSheet(
                         TextButton(onClick = { if (onReset()) reset++ }) {
                             Text(stringResource(MR.strings.action_reset))
                         }
-                        IconButton(onClick = { save = true }, enabled = canSubmit) {
-                            Icon(Icons.Filled.Save, stringResource(TDMR.strings.browse_filter_save_preset_cd))
+                        if (onSavePreset != null) {
+                            IconButton(onClick = { save = true }, enabled = canSubmit) {
+                                Icon(Icons.Outlined.Save, stringResource(TDMR.strings.browse_filter_save_preset_cd))
+                            }
                         }
-                        IconButton(onClick = onOpenPresets) {
-                            Icon(Icons.Outlined.BookmarkBorder, stringResource(TDMR.strings.browse_filter_presets_cd))
+                        if (onOpenPresets != null) {
+                            IconButton(onClick = onOpenPresets) {
+                                Icon(
+                                    Icons.Outlined.BookmarkBorder,
+                                    stringResource(TDMR.strings.browse_filter_presets_cd),
+                                )
+                            }
                         }
                         Spacer(Modifier.weight(1f))
                         Button(onClick = onApply, enabled = canSubmit) {
@@ -175,12 +190,13 @@ internal fun SourceFilterSheet(
             content(reset)
         }
     }
-    if (save) {
+    if (save && onSavePreset != null) {
         SavePresetDialog(
             hasSearchText = !currentQuery.isNullOrBlank(),
+            findDuplicate = findDuplicatePreset,
             onDismiss = { save = false },
-            onSave = { name, default, query ->
-                onSavePreset(name, default, query)
+            onSave = { name, default, query, favorite ->
+                onSavePreset(name, default, query, favorite)
                 save = false
             },
         )
