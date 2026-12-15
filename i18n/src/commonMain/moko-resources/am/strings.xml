@@ -216,8 +216,6 @@
     <string name="pref_page_transitions">የገጽ ሽግግሮች</string>
     <string name="pref_cutout_short">በመቁረጥ አካባቢ ውስጥ ይዘትን አሳይ</string>
     <string name="pref_fullscreen">ሙሉ ማያ</string>
-    <string name="ext_nsfw_warning">18+ ይዘትን ይያዝ</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="action_sort_alpha">በፊደል ደርድር</string>
     <string name="information_webview_required">ለታቺዮሚ የድር እይታ ያስፈልጋል</string>
     <string name="information_cloudflare_bypass_failure">ክላዉድ ፍሌር ን ማለፍ አልተሳካም</string>

@@ -403,8 +403,6 @@
     <string name="backup_restore_missing_trackers">Traceurs non connectés :</string>
     <string name="pref_remove_bookmarked_chapters">Permettre la suppression des chapitres marqués d\'un marque-page</string>
     <string name="pref_category_delete_chapters">Suppression des chapitres</string>
-    <string name="ext_nsfw_warning">Les sources de cette extension peuvent contenir du contenu NSFW (18+)</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="parental_controls_info">Ceci n\'empêche pas les extensions de diffuser du contenu +18 dans l\'application.</string>
     <string name="no_chapters_error">Aucun chapitre trouvé</string>
     <string name="confirm_set_chapter_settings">Appliquer ce paramétrage par défaut ?</string>
@@ -581,7 +579,6 @@
     <string name="empty_screen">Eh bien, c\'est gênant</string>
     <string name="ext_info_version">Version</string>
     <string name="ext_info_language">Langue</string>
-    <string name="ext_info_age_rating">Classification par âge</string>
     <string name="reading_list">Liste de lecture</string>
     <string name="wish_list">Liste de souhaits</string>
     <string name="on_hold_list">Liste d\'attente</string>

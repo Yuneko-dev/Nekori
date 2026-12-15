@@ -202,10 +202,19 @@ class LibraryViewModel(
                 searchMangaMetadata = searchMangaMetadata,
             )
 
+            val tracks = combine(getCategories.subscribe(), getTrackingFiltersFlow()) { categories, trackingFilters ->
+                trackingFilters.values.any { it != TriState.DISABLED } ||
+                    categories.any { it.sort.type == LibrarySort.Type.TrackerMean }
+            }
+                .distinctUntilChanged()
+                .flatMapLatest { needsTracks ->
+                    if (needsTracks) getTracksPerManga.subscribe() else flowOf(emptyMap())
+                }
+
             val filteredLibraryDataFlow = combine(
                 categoriesFlow,
                 getFavoritesFlow(displayPreferencesFlow),
-                combine(getTracksPerManga.subscribe(), getTrackingFiltersFlow(), ::Pair),
+                combine(tracks, getTrackingFiltersFlow(), ::Pair),
                 itemPreferencesFlow,
                 getLibraryManga.isLoading(),
             ) { categories, favorites, tracksAndFilters, itemPreferences, isLoading ->
@@ -1483,7 +1492,14 @@ class LibraryViewModel(
             // Hide the default category because it has a different behavior than the ones from db.
             val categories = state.value.displayedCategories.filter { it.id != 0L }
 
-            val perManga = mangaList.map { manga -> getCategories.await(manga.id).mapTo(HashSet()) { it.id } }
+            val perManga = mangaList.map { manga ->
+                state.value.libraryData.favoritesById[manga.id]
+                    ?.libraryManga
+                    ?.categories
+                    // The library reports no category as 0
+                    ?.filterTo(HashSet()) { it != 0L }
+                    ?: getCategories.await(manga.id).mapTo(HashSet()) { it.id }
+            }
             val preselected = categories.toCommonCheckboxState({ it.id }, perManga)
 
             mutableState.update { it.copy(dialog = Dialog.ChangeCategory(mangaList, preselected)) }

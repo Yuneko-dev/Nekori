@@ -401,8 +401,6 @@
     <string name="no_pinned_sources">Du har inga fästa källor</string>
     <string name="pref_remove_bookmarked_chapters">Tillåt att radera bokmärkta kapitel</string>
     <string name="pref_category_delete_chapters">Ta bort kapitel</string>
-    <string name="ext_nsfw_warning">Källor från detta tillägg kan innehålla NSFW(18+) innehåll</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="backup_restore_missing_trackers">Spårare som inte har loggats in:</string>
     <string name="parental_controls_info">Detta förhindrar inte inofficiella eller potentiellt felaktigt flaggade tillägg från att visa NSFW(18+) innehåll i appen.</string>
     <string name="channel_errors">Fel</string>
@@ -585,7 +583,6 @@
     <string name="empty_screen">Det här är pinsamt</string>
     <string name="wish_list">Önskelista</string>
     <string name="complete_list">Klart lista</string>
-    <string name="ext_info_age_rating">Åldersklassificering</string>
     <string name="ext_info_version">Version</string>
     <string name="ext_info_language">Språk</string>
     <string name="cant_open_last_read_chapter">Det går inte att öppna det senast lästa kapitlet</string>

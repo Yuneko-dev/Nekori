@@ -353,8 +353,6 @@
     <string name="gray_background">ধূসর</string>
     <string name="pref_skip_filtered_chapters">ফিলটারড অধ্যায় গুলো এড়িয়ে যান</string>
     <string name="pref_cutout_short">বিষয়বস্তু কাটআউটে দেখুন</string>
-    <string name="ext_nsfw_warning">প্রাপ্তবয়স্কদের (18+) কন্টেন্ট থাকতে পারে</string>
-    <string name="ext_nsfw_short">১৮+</string>
     <string name="ext_updates_pending">অনিষ্পন্ন হালনাগাদ</string>
     <string name="pref_library_update_refresh_metadata_summary">সংগ্রহশালা হালনাগেদের সময় নতুন মোড়ক এবং বর্ণনা খুঁজুন</string>
     <string name="pinned_sources">পিন করা</string>
@@ -692,7 +690,6 @@
     <string name="remove_private_extension_message">আপনি কি নিশ্চিত \"%s\" এক্সটেনশন সরাতে চান?</string>
     <string name="ext_info_version">সংস্করণ</string>
     <string name="ext_info_language">ভাষা</string>
-    <string name="ext_info_age_rating">বয়স সীমা</string>
     <string name="ext_permission_install_apps_warning">এক্সটেনশন ইনস্টল করতে অনুমতি লাগবে। অনুমতি দিতে এখানে ট্যাপ করুন।</string>
     <string name="ext_revoke_trust">অজানা এক্সটেনশনের ট্রাস্ট বাতিল</string>
     <string name="action_open_repo">রিপোর সোর্সে যান</string>

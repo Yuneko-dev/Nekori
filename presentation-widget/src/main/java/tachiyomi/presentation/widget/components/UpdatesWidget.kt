@@ -22,8 +22,8 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import tachiyomi.core.common.Constants
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.widget.util.calculateRowAndColumnCount
 
 @Composable
@@ -41,11 +41,13 @@ fun UpdatesWidget(
         if (data == null) {
             CircularProgressIndicator(color = contentColor)
         } else if (data.isEmpty()) {
+            val context = LocalContext.current
             Text(
-                text = stringResource(MR.strings.information_no_recent),
+                text = context.stringResource(MR.strings.information_no_recent),
                 style = TextStyle(color = contentColor),
             )
         } else {
+            val context = LocalContext.current
             val (rowCount, columnCount) = LocalSize.current.calculateRowAndColumnCount(topPadding, bottomPadding)
             Column(
                 modifier = GlanceModifier.fillMaxHeight(),
@@ -71,7 +73,7 @@ fun UpdatesWidget(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     val intent = Intent(
-                                        LocalContext.current,
+                                        context,
                                         Class.forName(Constants.MAIN_ACTIVITY),
                                     ).apply {
                                         action = Constants.SHORTCUT_MANGA

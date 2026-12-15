@@ -53,6 +53,8 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.clickableNoIndication
+import tachiyomi.source.local.isLocal
+import tachiyomi.source.local.isLocalNovel
 
 @Composable
 fun MangaCoverDialog(
@@ -109,7 +111,13 @@ fun MangaCoverDialog(
                             Box {
                                 var expanded by remember { mutableStateOf(false) }
                                 IconButton(
-                                    onClick = { expanded = true },
+                                    onClick = {
+                                        if (!manga.favorite && !manga.isLocal() && !manga.isLocalNovel()) {
+                                            onEditClick(EditCoverAction.ADD_TO_LIBRARY)
+                                        } else {
+                                            expanded = true
+                                        }
+                                    },
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Edit,

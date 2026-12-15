@@ -6,6 +6,8 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.network.parseAs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.domain.release.model.Release
@@ -16,7 +18,7 @@ class ReleaseServiceImpl(
     private val json: Json,
 ) : ReleaseService {
 
-    override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? {
+    override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? = withContext(Dispatchers.IO) {
         // GitHub's release API isn't a novel/manga source - exempt it same as the sibling
         // AppUpdateDownloadJob (which downloads the APK this check points to).
         val release = with(json) {
@@ -26,9 +28,9 @@ class ReleaseServiceImpl(
                 .parseAs<GithubRelease>()
         }
 
-        val downloadLink = getDownloadLink(release) ?: return null
+        val downloadLink = getDownloadLink(release) ?: return@withContext null
 
-        return Release(
+        Release(
             version = release.version,
             info = release.info.substringBeforeLast("<!-->").replace(gitHubUsernameMentionRegex) { mention ->
                 "[${mention.value}](https://github.com/${mention.value.substring(1)})"

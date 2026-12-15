@@ -401,8 +401,6 @@
     <string name="backup_restore_missing_trackers">Monitorizadores sem sessão iniciada:</string>
     <string name="pref_remove_bookmarked_chapters">Permitir a eliminação de capítulos marcados</string>
     <string name="pref_category_delete_chapters">Eliminar capítulos</string>
-    <string name="ext_nsfw_warning">Fontes desta extensão poderão conter conteúdo NSFW (18+)</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="parental_controls_info">Isto não impede extensões não oficiais ou incorretamente marcadas de mostrarem conteúdo NSFW (18+) dentro da app.</string>
     <string name="no_chapters_error">Nenhum capítulo encontrado</string>
     <string name="chapter_settings_updated">Definições padrão de capítulo atualizadas</string>
@@ -601,7 +599,6 @@
     <string name="network_not_metered">Apenas em redes com tráfego ilimitado</string>
     <string name="download_ahead">Transferência em antecedência</string>
     <string name="on_hold_list">Lista dos Em Espera</string>
-    <string name="ext_info_age_rating">Classificação etária</string>
     <string name="pref_reset_user_agent_string">Redefinir cadeia de agente de utilizador predefinido</string>
     <string name="pref_user_agent_string">Cadeia de agente de utilizador padrão</string>
     <string name="not_installed">Não instalado</string>

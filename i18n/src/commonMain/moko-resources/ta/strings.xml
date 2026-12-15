@@ -332,9 +332,6 @@
     <string name="extension_api_error">கிடைக்கக்கூடிய நீட்டிப்புகளைப் பெறத் தவறிவிட்டது</string>
     <string name="ext_info_version">பதிப்பு</string>
     <string name="ext_info_language">மொழி</string>
-    <string name="ext_info_age_rating">அகவை மதிப்பீடு</string>
-    <string name="ext_nsfw_short">18+</string>
-    <string name="ext_nsfw_warning">இந்த நீட்டிப்பின் ஆதாரங்களில் NSFW (18+) உள்ளடக்கம் இருக்கலாம்</string>
     <string name="ext_permission_install_apps_warning">நீட்டிப்புகளை நிறுவ அனுமதிகள் தேவை. வழங்க இங்கே தட்டவும்.</string>
     <string name="ext_install_service_notif">நீட்டிப்பை நிறுவுதல்…</string>
     <string name="ext_installer_pref">நிறுவி</string>

@@ -325,6 +325,7 @@ private fun SyncPasswordDialog(
 @Composable
 private fun SettingsDataScreen.getSyncNowPref(): Preference.PreferenceGroup {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     return Preference.PreferenceGroup(
         title = stringResource(TDMR.strings.pref_sync_now_group_title),
         preferenceItems = listOf(
@@ -333,10 +334,12 @@ private fun SettingsDataScreen.getSyncNowPref(): Preference.PreferenceGroup {
                 title = stringResource(TDMR.strings.pref_sync_now),
                 subtitle = stringResource(TDMR.strings.pref_sync_now_subtitle),
                 onClick = {
-                    if (!SyncDataJob.isRunning(context)) {
-                        SyncDataJob.startNow(context, manual = true)
-                    } else {
-                        context.toast(TDMR.strings.sync_in_progress)
+                    scope.launch {
+                        if (!SyncDataJob.awaitIsRunning(context)) {
+                            SyncDataJob.startNow(context, manual = true)
+                        } else {
+                            context.toast(TDMR.strings.sync_in_progress)
+                        }
                     }
                 },
             ),

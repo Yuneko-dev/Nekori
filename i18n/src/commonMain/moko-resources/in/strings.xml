@@ -399,8 +399,6 @@
     <string name="channel_progress">Kemajuan</string>
     <string name="channel_errors">Masalah</string>
     <string name="backup_restore_missing_trackers">Pelacakan tidak tersinkronisasi di:</string>
-    <string name="ext_nsfw_warning">Sumber dari ekstensi ini mungkin berisi konten DEWASA (NSFW 18+)</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="pref_remove_bookmarked_chapters">Hapus bab yang ditandai</string>
     <string name="pref_category_delete_chapters">Hapus chapter</string>
     <string name="parental_controls_info">Hal ini tidak mencegah ekstensi non-resmi atau konten DEWASA (NSFW 18+) yang tidak ditandai dengan benar muncul di dalam aplikasi.</string>
@@ -581,7 +579,6 @@
     <string name="pref_reset_viewer_flags_error">Tidak bisa mengatur ulang setelan pembaca</string>
     <string name="ext_info_version">Versi</string>
     <string name="ext_info_language">Bahasa</string>
-    <string name="ext_info_age_rating">Rating Umur</string>
     <string name="reading_list">Daftar Bacaan</string>
     <string name="unfinished_list">Daftar Yang Belum Selesai</string>
     <string name="wish_list">Daftar Keinginan</string>

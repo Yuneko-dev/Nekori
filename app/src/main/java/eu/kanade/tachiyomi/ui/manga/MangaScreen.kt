@@ -29,6 +29,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.components.NavigatorAdaptiveSheet
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
@@ -162,8 +163,13 @@ class MangaScreen(
                 onDownloadChapter = viewModel::runChapterDownloadActions.takeIf {
                     !successState.source.isLocalOrStub()
                 },
+                downloadProgressProvider = viewModel::getDownloadProgress,
                 onAddToLibraryClicked = {
-                    viewModel.toggleFavorite()
+                    if (successState.manga.favorite) {
+                        viewModel.showRemoveFromLibraryDialog()
+                    } else {
+                        viewModel.toggleFavorite()
+                    }
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 },
                 onWebViewClicked = {
@@ -288,6 +294,15 @@ class MangaScreen(
             val onDismissRequest = { viewModel.dismissDialog() }
             when (val dialog = successState.dialog) {
                 null -> {}
+                MangaViewModel.Dialog.RemoveFromLibrary -> {
+                    RemoveMangaDialog(
+                        onDismissRequest = onDismissRequest,
+                        onConfirm = {
+                            if (successState.manga.favorite) viewModel.toggleFavorite()
+                        },
+                        mangaToRemove = successState.manga,
+                    )
+                }
                 is MangaViewModel.Dialog.ChangeCategory -> {
                     ChangeCategoryDialog(
                         initialSelection = dialog.initialSelection,
@@ -412,7 +427,7 @@ class MangaScreen(
                             set(MangaCoverViewModel.MANGA_ID_KEY, successState.manga.id)
                         },
                     )
-                    val manga by sm.state.collectAsState()
+                    val manga by sm.state.collectAsStateWithLifecycle()
                     if (manga != null) {
                         val getContent = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
                             if (it == null) return@rememberLauncherForActivityResult
@@ -429,6 +444,7 @@ class MangaScreen(
                                     EditCoverAction.EDIT -> getContent.launch("image/*")
                                     EditCoverAction.DELETE -> sm.deleteCustomCover(context)
                                     EditCoverAction.CLEAR -> sm.clearCover(context)
+                                    EditCoverAction.ADD_TO_LIBRARY -> sm.addToLibraryWarning(context)
                                 }
                             },
                             onDismissRequest = onDismissRequest,

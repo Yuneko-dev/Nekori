@@ -117,7 +117,6 @@ class ChapterScrollActionsTest {
     private fun item(id: Long) = ChapterList.Item(
         chapter = Chapter.create().copy(id = id),
         downloadState = Download.State.NOT_DOWNLOADED,
-        downloadProgress = 0,
     )
 
     private fun listState(totalItems: Int) = mockk<LazyListState> {

@@ -40,8 +40,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.extension.interactor.ExtensionSourceItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
+import eu.kanade.presentation.browse.components.contentWarningLabel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
@@ -161,7 +163,8 @@ private fun ExtensionDetails(
     onClickSource: (sourceId: Long) -> Unit,
     onClickIncognito: (Boolean) -> Unit,
 ) {
-    var showNsfwWarning by remember { mutableStateOf(false) }
+    var showContentWarning by remember { mutableStateOf(false) }
+    val contentWarning = extension.contentWarning.contentWarningLabel
 
     ScrollbarLazyColumn(
         contentPadding = contentPadding,
@@ -172,8 +175,8 @@ private fun ExtensionDetails(
                 extIncognitoMode = incognitoMode,
                 onClickUninstall = onClickUninstall,
                 onClickWebsite = onClickWebsite,
-                onClickAgeRating = {
-                    showNsfwWarning = true
+                onClickContentWarning = {
+                    showContentWarning = true
                 },
                 onExtIncognitoChange = onClickIncognito,
             )
@@ -191,10 +194,12 @@ private fun ExtensionDetails(
             )
         }
     }
-    if (showNsfwWarning) {
-        NsfwWarningDialog(
+    if (showContentWarning && contentWarning != null) {
+        ContentWarningDialog(
+            label = contentWarning.title,
+            description = contentWarning.description,
             onClickConfirm = {
-                showNsfwWarning = false
+                showContentWarning = false
             },
         )
     }
@@ -204,7 +209,7 @@ private fun ExtensionDetails(
 private fun DetailsHeader(
     extension: Extension.JsPlugin,
     extIncognitoMode: Boolean,
-    onClickAgeRating: () -> Unit,
+    onClickContentWarning: () -> Unit,
     onClickUninstall: () -> Unit,
     onClickWebsite: (Extension.Source) -> Unit,
     onExtIncognitoChange: (Boolean) -> Unit,
@@ -269,24 +274,25 @@ private fun DetailsHeader(
 
             InfoDivider()
 
+            val contentWarning = extension.contentWarning.contentWarningLabel
             InfoText(
-                modifier = Modifier.weight(if (extension.isNsfw) 1.5f else 1f),
+                modifier = Modifier.weight(if (contentWarning != null) 1.5f else 1f),
                 primaryText = LocaleHelper.getSourceDisplayName(extension.lang, context),
                 secondaryText = stringResource(MR.strings.ext_info_language),
             )
 
-            if (extension.isNsfw) {
+            if (contentWarning != null) {
                 InfoDivider()
 
                 InfoText(
                     modifier = Modifier.weight(1f),
-                    primaryText = stringResource(MR.strings.ext_nsfw_short),
+                    primaryText = stringResource(contentWarning.title),
                     primaryTextStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.error,
+                        color = contentWarning.color,
                         fontWeight = FontWeight.Medium,
                     ),
-                    secondaryText = stringResource(MR.strings.ext_info_age_rating),
-                    onClick = onClickAgeRating,
+                    secondaryText = stringResource(MR.strings.ext_info_warning),
+                    onClick = onClickContentWarning,
                 )
             }
         }
@@ -420,12 +426,20 @@ private fun SourceSwitchPreference(
 }
 
 @Composable
-private fun NsfwWarningDialog(
+private fun ContentWarningDialog(
+    label: StringResource,
+    description: StringResource,
     onClickConfirm: () -> Unit,
 ) {
     AlertDialog(
+        title = {
+            Text(
+                text = stringResource(label),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
         text = {
-            Text(text = stringResource(MR.strings.ext_nsfw_warning))
+            Text(text = stringResource(description))
         },
         confirmButton = {
             TextButton(onClick = onClickConfirm) {

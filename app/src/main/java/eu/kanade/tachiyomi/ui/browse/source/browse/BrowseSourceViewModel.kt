@@ -86,6 +86,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.repository.SourcePagingSource
 import tachiyomi.domain.source.service.SourceManager
@@ -97,6 +98,7 @@ import tachiyomi.source.local.LocalNovelSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 
 class BrowseSourceViewModel(
@@ -121,7 +123,10 @@ class BrowseSourceViewModel(
     private val translationPreferences: TranslationPreferences = Injekt.get(),
     private val inheritedSessionId: String? = null,
     private val workflowSessions: PluginWorkflowSessions? = null,
+    private val mangaRepository: MangaRepository? = null,
 ) : StateViewModel<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery))) {
+
+    private fun resolveMangaRepository(): MangaRepository = mangaRepository ?: Injekt.get()
 
     companion object {
         val SOURCE_ID_KEY = CreationExtras.Key<Long>()
@@ -626,13 +631,17 @@ class BrowseSourceViewModel(
     }
 
     internal suspend fun observeManga(manga: Manga): StateFlow<Manga> {
-        val flow = getManga.subscribe(manga.url, manga.source)
+        val mapped = getManga.subscribe(manga.url, manga.source)
             .map { current ->
                 val row = current ?: manga
                 // Keep local row identity generation-owned even when the repository reuses a model instance.
                 if (source is LocalNovelSource) row.copy() else row
             }
-            .stateIn(viewModelScope)
+        val flow = if (source is LocalNovelSource) {
+            mapped.stateIn(viewModelScope)
+        } else {
+            mapped.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds.inWholeMilliseconds), manga)
+        }
         synchronized(localBrowseLock) { localBrowseSnapshot?.bind(manga, flow) }
         return flow
     }
@@ -910,7 +919,7 @@ class BrowseSourceViewModel(
             )
 
             if (!new.favorite) {
-                new = new.removeCovers(coverCache)
+                new.removeCovers(coverCache)
             } else {
                 setMangaDefaultChapterFlags.await(manga)
             }
@@ -1362,10 +1371,36 @@ class BrowseSourceViewModel(
     }
 
     fun selectAll(mangaList: List<Manga>) {
-        mutableState.update { state ->
+        updateSelection(mangaList) { selection, candidates -> selection + candidates }
+    }
+
+    fun invertSelection(mangaList: List<Manga>) {
+        updateSelection(mangaList) { selection, candidates ->
+            val currentIds = selection.mapTo(HashSet()) { it.id }
+            val candidatesToSelect = candidates.filter { it.id !in currentIds }
+            val unselectedItems = selection.filter { item -> candidates.none { it.id == item.id } }
+            (unselectedItems + candidatesToSelect).toSet()
+        }
+    }
+
+    private fun updateSelection(
+        mangaList: List<Manga>,
+        transform: (selection: Set<Manga>, candidates: List<Manga>) -> Set<Manga>,
+    ) {
+        viewModelScope.launchIO {
             // For local novel source include all items (favorites too, for delete/refresh operations).
-            val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
-            state.copy(selection = state.selection + candidates)
+            val candidates = if (source is LocalNovelSource) {
+                mangaList
+            } else {
+                // Off-screen rows stop updating, so their favorite state can be out of date
+                val favoriteIds = resolveMangaRepository().getMangasByIds(mangaList.map { it.id })
+                    .filter { it.favorite }
+                    .mapTo(HashSet()) { it.id }
+                mangaList.filter { it.id !in favoriteIds }
+            }
+            mutableState.update {
+                if (it.selectionMode) it.copy(selection = transform(it.selection, candidates)) else it
+            }
         }
     }
 

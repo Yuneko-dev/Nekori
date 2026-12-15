@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.source.awaitInitialized
+import eu.kanade.tachiyomi.util.system.awaitIsRunning
 import eu.kanade.tachiyomi.util.system.isOnline
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
@@ -75,6 +76,10 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
 
         fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG_JOB)
+        }
+
+        suspend fun awaitIsRunning(context: Context): Boolean {
+            return context.workManager.awaitIsRunning(TAG_JOB)
         }
 
         fun setupTask(context: Context, prefInterval: Int? = null) {

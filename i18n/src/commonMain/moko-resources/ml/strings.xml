@@ -184,8 +184,6 @@
     <string name="automatic_background">സ്വയമേവ</string>
     <string name="ext_installer_shizuku_stopped">ഷിസുകു പ്രവർത്തനമല്ല</string>
     <string name="nav_zone_left">ഇടത്</string>
-    <string name="ext_info_age_rating">വയസ്സ് റേറ്റിംഗ്</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="pref_firebase">വിശകലനവും തകരാറ് ലോഗുകളും</string>
     <string name="lock_with_biometrics">അൺലോക്ക് ആവശ്യമാണ്</string>
     <string name="pref_date_format">തീയതി രൂപം</string>

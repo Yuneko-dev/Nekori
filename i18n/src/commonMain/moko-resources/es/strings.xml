@@ -401,8 +401,6 @@
     <string name="backup_restore_missing_trackers">Servicios de seguimiento sin conectar:</string>
     <string name="pref_remove_bookmarked_chapters">Permitir el borrado de capítulos marcados como favoritos</string>
     <string name="pref_category_delete_chapters">Borrar capítulos</string>
-    <string name="ext_nsfw_warning">Puede contener contenido para adultos (+18)</string>
-    <string name="ext_nsfw_short">+18</string>
     <string name="parental_controls_info">Esto no evita que las extensiones extraoficiales o que estén mal clasificadas muestren contenido para mayores de 18 años en la aplicación.</string>
     <string name="no_chapters_error">No hay capítulos</string>
     <string name="chapter_settings_updated">Se han actualizado los ajustes predeterminados de capítulo</string>
@@ -579,7 +577,6 @@
     <string name="empty_screen">Houston, tenemos un problema</string>
     <string name="ext_info_version">Versión</string>
     <string name="ext_info_language">Idioma</string>
-    <string name="ext_info_age_rating">Clasificación por edades</string>
     <string name="reading_list">Leyendo</string>
     <string name="wish_list">A leer en un futuro</string>
     <string name="complete_list">Leídos del todo</string>

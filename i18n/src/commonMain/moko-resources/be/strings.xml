@@ -182,8 +182,6 @@
     <string name="pref_show_navigation_mode_summary">Кароткачасова паказваць пры адкрыцці чытанкі</string>
     <string name="pref_show_navigation_mode">Паказваць накладанне зон дотыку</string>
     <string name="pref_fullscreen">На ўвесь экран</string>
-    <string name="ext_nsfw_warning">Крыніцы з гэтага пашырэння могуць утрымліваць 18+ кантэнт (NSFW)</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="obsolete_extension_message">Гэта пашырэнне больш недаступнае. Яно можа працаваць некарэктна і выклікаць праблемы ў праграме. Рэкамендуецца яго дэінсталяваць.</string>
     <string name="untrusted_extension_message">Шкодныя пашырэнні могуць счытваць любыя захаваныя ўліковыя даныя або выконваць адвольны код.\n\nДавяраючы гэтаму пашырэнню, вы прымаеце гэтыя рызыкі.</string>
     <string name="untrusted_extension">Ненадзейнае пашырэнне</string>
@@ -308,7 +306,6 @@
     <string name="delete_category_confirmation">Вы хочаце выдаліць катэгорыю «%s»?</string>
     <string name="internal_error">InternalError: Праверце журнал збояў для дадатковых зведак</string>
     <string name="ext_update_all">Абнавіць усё</string>
-    <string name="ext_info_age_rating">Узроставы цэнз</string>
     <string name="pref_update_only_started">Прапускаць непачатыя творы</string>
     <string name="action_show_manga">Паказаць твор</string>
     <string name="ext_info_version">Версія</string>

@@ -44,7 +44,6 @@ class OfflineChapterScopeTest {
     private fun item(id: Long, downloaded: Boolean, read: Boolean, bookmark: Boolean) = ChapterList.Item(
         chapter = Chapter.create().copy(id = id, read = read, bookmark = bookmark, sourceOrder = id),
         downloadState = if (downloaded) Download.State.DOWNLOADED else Download.State.NOT_DOWNLOADED,
-        downloadProgress = 0,
     )
 
     @Test

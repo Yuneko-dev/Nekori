@@ -404,8 +404,6 @@
     <string name="pref_remove_bookmarked_chapters">Payagan ang pagtanggal ng mga naka-bookmark na kabanata</string>
     <string name="pref_category_delete_chapters">Magbura ng kabanata</string>
     <string name="parental_controls_info">Hindi nito naiiwasan ang pagpapakita ng mga NSFW (18+) sa mga di-opisyal o posibleng maling naka-flag na extension sa loob ng app.</string>
-    <string name="ext_nsfw_warning">Posibleng may NSFW (18+) content ang mga source mula sa extension na ito</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="no_chapters_error">Walang nakitang kabanata</string>
     <string name="confirm_set_chapter_settings">Gusto mo bang i-save at ipagpaubaya ang pagsasaayos na ito?</string>
     <string name="set_chapter_settings_as_default">I-set bilang default</string>
@@ -581,7 +579,6 @@
     <string name="pref_reset_viewer_flags_summary">Rine-reset ang paraan ng pagbasa at orientation para sa lahat ng mga serye</string>
     <string name="ext_info_version">Bersyon</string>
     <string name="ext_info_language">Wika</string>
-    <string name="ext_info_age_rating">Rating sa edad</string>
     <string name="on_hold_list">Listahan ng Tinigil</string>
     <string name="complete_list">Listahan ng Kumpleto</string>
     <string name="unfinished_list">Listahan ng Di pa Tapos</string>

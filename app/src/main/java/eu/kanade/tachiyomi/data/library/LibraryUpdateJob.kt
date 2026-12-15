@@ -372,6 +372,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
         coroutineScope {
             mangaToUpdate.groupBy { it.manga.source }.values
+                // Largest sources start first so one slow site doesn't linger on its own at the end
+                .sortedByDescending { it.size }
                 .map { mangaInSource ->
                     async {
                         val source = sourceManager.get(mangaInSource.first().manga.source)
@@ -443,7 +445,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                                     hasDownloads.store(true)
                                                 }
 
-                                                libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
+                                                synchronized(libraryPreferences.newUpdatesCount) {
+                                                    libraryPreferences.newUpdatesCount.getAndSet {
+                                                        it + newChapters.size
+                                                    }
+                                                }
 
                                                 newUpdates.add(update.manga to newChapters.toTypedArray())
                                             }

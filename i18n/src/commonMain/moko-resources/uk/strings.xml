@@ -403,8 +403,6 @@
     <string name="backup_restore_missing_trackers">Трекери не авторизовано:</string>
     <string name="pref_remove_bookmarked_chapters">Дозволити видалення розділів з закладок</string>
     <string name="pref_category_delete_chapters">Видалити розділи</string>
-    <string name="ext_nsfw_warning">Джерела з цього розширення можуть містити контент NSFW (18+)</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="parental_controls_info">Це не заважає неофіційним або потенційно невірним розширенням розміщувати вміст NSFW (18+) у застосунку.</string>
     <string name="no_chapters_error">Немає розділів</string>
     <string name="chapter_settings_updated">Налаштування розділу оновлено</string>
@@ -588,7 +586,6 @@
     <string name="pref_app_language">Мова застосунку</string>
     <string name="ext_info_version">Версія</string>
     <string name="ext_info_language">Мова</string>
-    <string name="ext_info_age_rating">Вікові обмеження</string>
     <string name="download_notifier_split_page_path_not_found">Не вдалось знайти шлях сторінки %d</string>
     <string name="pref_navigate_pan">Панорамування широких зображень</string>
     <string name="pref_landscape_zoom">Автоматичне масштабування широких зображень</string>

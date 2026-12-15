@@ -153,7 +153,13 @@ fun UpdateScreen(
                                     contentAlignment = androidx.compose.ui.Alignment.Center,
                                 ) {
                                     Text(
-                                        text = stringResource(MR.strings.information_no_recent),
+                                        text = stringResource(
+                                            if (hasActiveFilters) {
+                                                MR.strings.error_no_match
+                                            } else {
+                                                MR.strings.information_no_recent
+                                            },
+                                        ),
                                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                     )

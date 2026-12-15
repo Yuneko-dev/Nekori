@@ -366,6 +366,5 @@ class MangaWordCountScanTest {
             sourceOrder = id,
         ),
         downloadState = if (downloaded) Download.State.DOWNLOADED else Download.State.NOT_DOWNLOADED,
-        downloadProgress = 0,
     )
 }

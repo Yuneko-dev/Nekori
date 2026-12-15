@@ -14,6 +14,7 @@ enum class EditCoverAction {
     EDIT,
     DELETE,
     CLEAR,
+    ADD_TO_LIBRARY,
 }
 
 enum class MangaScreenItem {

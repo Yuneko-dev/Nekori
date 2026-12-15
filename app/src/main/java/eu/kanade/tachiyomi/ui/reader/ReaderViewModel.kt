@@ -85,7 +85,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -125,6 +124,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.getValue
 import kotlin.time.Clock
+import tachiyomi.domain.chapter.model.Chapter as DomainChapter
 
 /**
  * Presenter used by the activity to perform background operations.
@@ -275,24 +275,31 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private var chapterToDownload: Download? = null
 
-    private val unfilteredChapterList by lazy {
-        val manga = manga!!
-        runBlocking { getChaptersByMangaId.await(manga.id, applyScanlatorFilter = false) }
+    private var unfilteredChapterList: List<DomainChapter>? = null
+
+    private suspend fun getUnfilteredChapterList(): List<DomainChapter> {
+        return unfilteredChapterList
+            ?: getChaptersByMangaId.await(manga!!.id, applyScanlatorFilter = false)
+                .also { unfilteredChapterList = it }
     }
 
     /**
-     * Chapter list for the active manga. It's retrieved lazily and should be accessed for the first
-     * time in a background thread to avoid blocking the UI.
+     * Chapter list for the active manga. Loaded in [init] to avoid blocking the UI.
      */
-    private val chapterListRef by lazy {
-        AtomicReference(runBlocking { buildReaderChapterList(chapterId) })
-    }
+    private val chapterListRef = AtomicReference<List<ReaderChapter>>(emptyList())
     private val chapterList: List<ReaderChapter>
         get() = preview?.let { listOf(it.chapter) } ?: chapterListRef.get()
 
     private suspend fun buildReaderChapterList(selectedChapterId: Long): List<ReaderChapter> {
         val manga = manga!!
         val chapters = getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true)
+            .let { filtered ->
+                if (filtered.any { it.id == selectedChapterId }) {
+                    filtered
+                } else {
+                    filtered + getUnfilteredChapterList().filter { it.id == selectedChapterId }
+                }
+            }
 
         val selectedChapter = chapters.find { it.id == selectedChapterId }
             ?: error("Requested chapter of id $selectedChapterId not found in chapter list")
@@ -537,6 +544,7 @@ class ReaderViewModel @JvmOverloads constructor(
                         bindPlugin = pluginWorkflow::bind,
                     )
 
+                chapterListRef.set(buildReaderChapterList(chapterId))
                 loadChapter(loader!!, chapterList.first { chapterId == it.chapter.id })
             } catch (e: Throwable) {
                 if (e is CancellationException) {
@@ -1378,7 +1386,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * If both conditions are satisfied enqueues chapter for delete
      * @param currentChapter current chapter, which is going to be marked as read.
      */
-    private fun deleteChapterIfNeeded(currentChapter: ReaderChapter) {
+    private suspend fun deleteChapterIfNeeded(currentChapter: ReaderChapter) {
         val removeAfterReadSlots = novelDownloadPreferences.removeAfterReadSlots.get()
         if (removeAfterReadSlots == -1) return
 
@@ -1389,9 +1397,24 @@ class ReaderViewModel @JvmOverloads constructor(
         // If chapter is completely read, no need to download it
         chapterToDownload = null
 
-        if (chapterToDelete != null) {
-            enqueueDeleteReadChapters(chapterToDelete)
+        if (chapterToDelete == null || !chapterToDelete.chapter.read) return
+        val domainChapter = chapterToDelete.chapter.toDomainChapter() ?: return
+
+        val markDuplicateAsRead = libraryPreferences.markDuplicateReadChapterAsRead.get()
+            .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
+        val duplicateChapters = if (markDuplicateAsRead) {
+            getUnfilteredChapterList()
+                .filter {
+                    it.id != domainChapter.id &&
+                        it.isRecognizedNumber &&
+                        it.chapterNumber == domainChapter.chapterNumber
+                }
+                // The list is loaded once, before these were marked read along with chapterToDelete
+                .map { it.copy(read = true) }
+        } else {
+            emptyList()
         }
+        enqueueDeleteReadChapters(listOf(domainChapter) + duplicateChapters)
     }
 
     /**
@@ -1486,7 +1509,7 @@ class ReaderViewModel @JvmOverloads constructor(
             .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
         if (!markDuplicateAsRead) return
 
-        val duplicateUnreadChapters = unfilteredChapterList
+        val duplicateUnreadChapters = getUnfilteredChapterList()
             .mapNotNull { chapter ->
                 if (
                     !chapter.read &&
@@ -1928,12 +1951,16 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
+    private var orientationJob: Job? = null
+
     /**
      * Updates the orientation type for the open manga.
      */
     fun setMangaOrientationType(orientation: ReaderOrientation) {
         val manga = manga ?: return
-        viewModelScope.launchIO {
+        // Only the latest pick matters, and letting an older one finish last would restore its choice
+        orientationJob?.cancel()
+        orientationJob = viewModelScope.launchIO {
             if (isPreview) {
                 mutableState.update {
                     it.copy(manga = manga.copy(viewerFlags = orientation.flagValue.toLong()))
@@ -1942,6 +1969,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 return@launchIO
             }
             setMangaViewerFlags.awaitSetOrientation(manga.id, orientation.flagValue.toLong())
+            val updatedManga = getManga.await(manga.id)
             val currChapters = state.value.viewerChapters
             if (currChapters != null) {
                 // Save current page
@@ -1950,7 +1978,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
                 mutableState.update {
                     it.copy(
-                        manga = getManga.await(manga.id),
+                        manga = updatedManga,
                         viewerChapters = currChapters,
                     )
                 }
@@ -2007,15 +2035,16 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Enqueues this [chapter] to be deleted when [deletePendingChapters] is called. The download
-     * manager handles persisting it across process deaths.
+     * Enqueues these [chapters] to be deleted when [deletePendingChapters] is called. The download
+     * manager handles persisting them across process deaths.
      */
-    private fun enqueueDeleteReadChapters(chapter: ReaderChapter) {
-        if (!chapter.chapter.read) return
+    private fun enqueueDeleteReadChapters(chapters: List<DomainChapter>) {
+        val readChapters = chapters.filter { it.read }
+        if (readChapters.isEmpty()) return
         val manga = manga ?: return
 
         viewModelScope.launchNonCancellable {
-            downloadManager.enqueueChaptersToDelete(listOf(chapter.chapter.toDomainChapter()!!), manga)
+            downloadManager.enqueueChaptersToDelete(readChapters, manga)
         }
     }
 

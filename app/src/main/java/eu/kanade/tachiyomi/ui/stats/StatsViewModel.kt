@@ -200,6 +200,7 @@ class StatsViewModel(
 
     private suspend fun getMangaTrackMap(libraryManga: List<LibraryManga>): Map<Long, List<Track>> {
         val loggedInTrackerIds = loggedInTrackers.map { it.id }.toHashSet()
+        if (loggedInTrackerIds.isEmpty()) return emptyMap()
         val mangaIds = libraryManga.mapTo(HashSet()) { it.id }
         return getTracks.awaitAll()
             .fastFilter { it.mangaId in mangaIds && it.trackerId in loggedInTrackerIds }

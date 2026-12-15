@@ -99,7 +99,6 @@
     <string name="ext_pending">Egiteke</string>
     <string name="ext_downloading">Deskargatzen</string>
     <string name="ext_installing">Instalatzen</string>
-    <string name="ext_nsfw_warning">NSFW (18+) edukia izan dezake</string>
     <string name="ext_installer_pref">Instalatzailea</string>
     <string name="pref_fullscreen">Pantaila osoa</string>
     <string name="pref_grayscale">Gris-eskala</string>
@@ -164,7 +163,6 @@
     <string name="update_check_confirm">Deskargatu</string>
     <string name="download_notifier_title_error">Errorea</string>
     <string name="ext_installer_legacy">Ondare</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="off">Itzali</string>
     <string name="pref_reader_navigation">Nabigazioa</string>
     <string name="color_filter_b_value">U</string>

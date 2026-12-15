@@ -11,6 +11,7 @@ import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
@@ -210,6 +211,15 @@ class ChapterRepositoryImpl(
 
     override suspend fun findMangaIdsWithChapterNameMatching(query: String): List<Long> {
         return database.chaptersQueries.findMangaIdsWithChapterNameMatching(query).awaitAsList()
+    }
+
+    override suspend fun getChapterSummaryByMangaId(mangaId: Long): ChapterSummary {
+        return database.chaptersQueries.getChapterSummaryByMangaId(mangaId) { total, latestChapterNumber ->
+            ChapterSummary(
+                chapterCount = total,
+                latestChapterNumber = latestChapterNumber,
+            )
+        }.awaitAsOne()
     }
 
     private fun mapChapter(

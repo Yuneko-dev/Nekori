@@ -168,7 +168,13 @@ class UpdatesViewModel(
                     prefs.filterStarted,
                     prefs.filterBookmarked,
                 )
-                    .any { it != TriState.DISABLED }
+                    .any { it != TriState.DISABLED } ||
+                    prefs.filterExcludedScanlators ||
+                    listOf(
+                        prefs.filterIncludedCategories,
+                        prefs.filterExcludedCategories,
+                    )
+                        .any { it.isNotEmpty() }
             }
             .distinctUntilChanged()
             .onEach {
@@ -249,6 +255,12 @@ class UpdatesViewModel(
      * @param download download object containing progress.
      */
     private fun updateDownloadState(download: Download) {
+        // A finished chapter leaves the queue, and its last status/progress change can race with queue pruning
+        if ((download.status == Download.State.DOWNLOADING || download.status == Download.State.QUEUE) &&
+            downloadManager.queueState.value.none { it.chapterId == download.chapterId }
+        ) {
+            return
+        }
         mutableState.update { state ->
             val modifiedIndex = state.items.indexOfFirst { it.update.chapterId == download.chapterId }
             if (modifiedIndex < 0) return@update state
@@ -303,7 +315,7 @@ class UpdatesViewModel(
      * @param read whether to mark chapters as read or unread.
      */
     fun markUpdatesRead(updates: List<UpdatesItem>, read: Boolean) {
-        viewModelScope.launchIO {
+        viewModelScope.launchNonCancellable {
             val chapterIds = updates.map { it.update.chapterId }
             val chapters = getChapter.awaitAll(chapterIds)
             setReadStatus.await(

@@ -174,7 +174,6 @@
     <string name="ext_downloading">Lejupielādē</string>
     <string name="ext_installing">Instalē</string>
     <string name="ext_app_info">Aplikācijas informācija</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="confirm_lock_change">Autentificējaties, lai apstriprinātu izmaiņas</string>
     <string name="pref_update_only_non_completed">Ar \'\'Pabeigts\'\' statusu</string>
     <string name="action_start_downloading_now">Sākt lejupielādi tūlīt</string>
@@ -187,11 +186,9 @@
     <string name="charging">Uzlādējot</string>
     <string name="ext_info_version">Versija</string>
     <string name="ext_info_language">Valoda</string>
-    <string name="ext_info_age_rating">Vecuma grupa</string>
     <string name="action_sort_last_manga_update">Pēdējā atjauninājuma pārbaude</string>
     <string name="action_sort_unread_count">Neizlasītais skaits</string>
     <string name="action_show_manga">Rādīt ierakstu</string>
-    <string name="ext_nsfw_warning">Šī paplašinājuma avoti var saturēt NSFW (18+) saturu</string>
     <string name="ext_install_service_notif">Instalē paplašinājumu…</string>
     <string name="ext_installer_pref">Instalētājs</string>
     <string name="ext_installer_shizuku_stopped">Shizuku nedarbojas</string>

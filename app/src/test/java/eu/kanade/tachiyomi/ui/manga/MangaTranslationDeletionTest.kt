@@ -327,7 +327,7 @@ class MangaTranslationDeletionTest {
                 source = source,
                 isFromSource = false,
                 chapters = listOf(first, second, third).map {
-                    ChapterList.Item(it, Download.State.NOT_DOWNLOADED, 0, hasTranslation = true)
+                    ChapterList.Item(it, Download.State.NOT_DOWNLOADED, hasTranslation = true)
                 },
                 availableScanlators = emptySet(),
                 excludedScanlators = emptySet(),

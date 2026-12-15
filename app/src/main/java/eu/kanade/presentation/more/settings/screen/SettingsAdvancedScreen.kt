@@ -502,11 +502,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(TDMR.strings.pref_db_maintenance),
                     subtitle = stringResource(TDMR.strings.pref_db_maintenance_subtitle),
                     onClick = {
-                        if (DatabaseMaintenanceJob.isRunning(context)) {
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_already_running))
-                        } else {
-                            DatabaseMaintenanceJob.start(context)
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                        scope.launch {
+                            if (DatabaseMaintenanceJob.awaitIsRunning(context)) {
+                                context.toast(
+                                    context.contextStringResource(TDMR.strings.db_maintenance_already_running),
+                                )
+                            } else {
+                                DatabaseMaintenanceJob.start(context)
+                                context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                            }
                         }
                     },
                 ),
@@ -668,6 +672,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         networkPreferences: NetworkPreferences,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
+        val scope = rememberCoroutineScope()
         val networkHelper = remember { Injekt.get<NetworkHelper>() }
         val navigator = LocalNavigator.currentOrThrow
 
@@ -699,21 +704,27 @@ object SettingsAdvancedScreen : SearchableSettings {
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_clear_webview_data),
                     onClick = {
-                        try {
-                            WebView(context).run {
-                                setDefaultSettings()
-                                setUserAgent(networkHelper.defaultUserAgentProvider())
-                                clearCache(true)
-                                clearFormData()
-                                clearHistory()
-                                clearSslPreferences()
+                        scope.launch {
+                            try {
+                                WebView(context).run {
+                                    setDefaultSettings()
+                                    setUserAgent(networkHelper.defaultUserAgentProvider())
+                                    clearCache(true)
+                                    clearFormData()
+                                    clearHistory()
+                                    clearSslPreferences()
+                                }
+                                WebStorage.getInstance().deleteAllData()
+                                withIOContext {
+                                    context.applicationInfo?.dataDir?.let {
+                                        File("$it/app_webview/").deleteRecursively()
+                                    }
+                                }
+                                context.toast(MR.strings.webview_data_deleted)
+                            } catch (e: Throwable) {
+                                logcat(LogPriority.ERROR, e)
+                                context.toast(MR.strings.cache_delete_error)
                             }
-                            WebStorage.getInstance().deleteAllData()
-                            context.applicationInfo?.dataDir?.let { File("$it/app_webview/").deleteRecursively() }
-                            context.toast(MR.strings.webview_data_deleted)
-                        } catch (e: Throwable) {
-                            logcat(LogPriority.ERROR, e)
-                            context.toast(MR.strings.cache_delete_error)
                         }
                     },
                 ),

@@ -49,7 +49,7 @@ class LocalNovelDeletionTest {
     @BeforeEach
     fun setUp() {
         mockkStatic("eu.kanade.tachiyomi.util.MangaExtensionsKt")
-        every { any<Manga>().removeCovers(covers) } answers { firstArg<Manga>() }
+        every { any<Manga>().removeCovers(covers) } just Runs
         every { source.deleteNovelEntry(any()) } returns true
         coEvery { update.await(any()) } returns true
         coEvery { library.removeFromLibrary(any<Long>()) } just Runs

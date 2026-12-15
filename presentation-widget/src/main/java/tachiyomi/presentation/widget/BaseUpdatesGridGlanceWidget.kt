@@ -25,7 +25,6 @@ import androidx.glance.unit.ColorProvider
 import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asDrawable
-import coil3.executeBlocking
 import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -36,11 +35,12 @@ import coil3.transform.RoundedCornersTransformation
 import coil3.transform.Transformation
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.util.system.dpToPx
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
@@ -96,7 +96,7 @@ abstract class BaseUpdatesGridGlanceWidget(
                     getUpdates
                         .subscribe(false, DateLimit.toEpochMilliseconds())
                         .map { rawData ->
-                            rawData.prepareData(rowCount, columnCount)
+                            rawData.prepareData(context, rowCount, columnCount)
                         }
                 }
                 val data by flow.collectAsState(initial = null)
@@ -113,6 +113,7 @@ abstract class BaseUpdatesGridGlanceWidget(
 
     @OptIn(ExperimentalCoilApi::class)
     private suspend fun List<UpdatesWithRelations>.prepareData(
+        context: Context,
         rowCount: Int,
         columnCount: Int,
     ): List<Pair<Long, Bitmap?>> {
@@ -120,7 +121,7 @@ abstract class BaseUpdatesGridGlanceWidget(
         val widthPx = CoverWidth.value.toInt().dpToPx
         val heightPx = CoverHeight.value.toInt().dpToPx
         val roundPx = context.resources.getDimension(R.dimen.appwidget_inner_radius)
-        return withIOContext {
+        return withContext(Dispatchers.Default) {
             prepareWidgetData(
                 this@prepareData,
                 rowCount * columnCount,
@@ -144,7 +145,7 @@ abstract class BaseUpdatesGridGlanceWidget(
                     .scale(Scale.FILL)
                     .transformations(transformations)
                     .build()
-                context.imageLoader.executeBlocking(request)
+                context.imageLoader.execute(request)
                     .image
             }
         }
@@ -156,7 +157,7 @@ abstract class BaseUpdatesGridGlanceWidget(
     }
 }
 
-internal fun prepareWidgetData(
+internal inline fun prepareWidgetData(
     updates: List<UpdatesWithRelations>,
     capacity: Int,
     sdk: Int,

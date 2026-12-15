@@ -243,7 +243,6 @@
     <string name="nav_zone_right">Højre</string>
     <string name="nav_zone_prev">Forrige</string>
     <string name="ext_downloading">Henter ned</string>
-    <string name="ext_nsfw_short">18+</string>
     <string name="ext_uninstall">Afinstallér</string>
     <string name="action_not_now">Ikke nu</string>
     <string name="ext_install_service_notif">Installerer udvidelse…</string>

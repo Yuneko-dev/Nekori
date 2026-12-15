@@ -29,6 +29,7 @@ import eu.kanade.presentation.browse.components.BaseBrowseItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.presentation.browse.components.ExtensionPill
 import eu.kanade.presentation.browse.components.PluginTypePill
+import eu.kanade.presentation.browse.components.contentWarningLabel
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionScreenState
@@ -207,8 +208,8 @@ private fun ExtensionItemContent(
             if (extension.isObsolete) {
                 ExtensionPill(stringResource(MR.strings.ext_obsolete), MaterialTheme.colorScheme.error)
             }
-            if (extension.isNsfw) {
-                ExtensionPill(stringResource(MR.strings.ext_nsfw_short), MaterialTheme.colorScheme.error)
+            extension.contentWarning.contentWarningLabel?.let { label ->
+                ExtensionPill(stringResource(label.title), label.color)
             }
         }
     }
