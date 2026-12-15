@@ -31,10 +31,10 @@ import uy.kohesive.injekt.api.get
 class NovelExtensionsViewModel(
     private val preferences: SourcePreferences = Injekt.get(),
     private val jsPluginManager: JsPluginManager = Injekt.get(),
+    private val context: Application = Injekt.get(),
 ) : StateViewModel<ExtensionScreenState>(ExtensionScreenState()) {
 
     private val installSteps = MutableStateFlow<Map<String, InstallStep>>(emptyMap())
-    private val context = Injekt.get<Application>()
 
     init {
         viewModelScope.launchIO {
@@ -45,14 +45,20 @@ class NovelExtensionsViewModel(
             ) { catalog, installed, repositories ->
                 catalog.toExtensions(installed, repositories, jsPluginManager::getIconUrl)
             }
+            val filterPreferences = combine(
+                preferences.enabledLanguages.changes(),
+                preferences.showNsfwSource.changes(),
+                ::Pair,
+            )
             combine(
                 state.map { it.searchQuery }.distinctUntilChanged().debounce(SEARCH_DEBOUNCE_MILLIS),
                 listings,
                 jsPluginManager.isLoading,
                 installSteps,
-                preferences.enabledLanguages.changes(),
-            ) { query, extensions, loading, steps, enabledLanguages ->
+                filterPreferences,
+            ) { query, extensions, loading, steps, (enabledLanguages, showNsfwSource) ->
                 val filtered = extensions.filter { extension ->
+                    if (!showNsfwSource && extension.isNsfw) return@filter false
                     val search = query?.trim().orEmpty()
                     search.isEmpty() ||
                         extension.name.contains(search, ignoreCase = true) ||

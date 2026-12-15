@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.produceState
 import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -31,23 +33,23 @@ import uy.kohesive.injekt.api.get
 
 abstract class SearchViewModel(
     initialState: State = State(),
-    sourcePreferences: SourcePreferences = Injekt.get(),
+    private val preferences: SourcePreferences = Injekt.get(),
     private val sourceManager: SourceManager = Injekt.get(),
     private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
     private val getManga: GetManga = Injekt.get(),
-    private val preferences: SourcePreferences = Injekt.get(),
+    private val jsPluginManager: JsPluginManager = Injekt.get(),
 ) : StateViewModel<SearchViewModel.State>(initialState) {
 
     private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
     private var searchJob: Job? = null
 
-    private val enabledLanguages = sourcePreferences.enabledLanguages.get()
-    private val disabledSources = sourcePreferences.disabledSources.get()
-    protected val pinnedSources = sourcePreferences.pinnedSources.get()
+    private val enabledLanguages = preferences.enabledLanguages.get()
+    private val disabledSources = preferences.disabledSources.get()
+    protected val pinnedSources = preferences.pinnedSources.get()
 
     // Group name -> member source ids
     protected val sourceGroups: Map<String, Set<String>> =
-        sourcePreferences.groupPinnedSources.get()
+        preferences.groupPinnedSources.get()
             .groupBy({ it.substringBeforeLast("|") }, { it.substringAfterLast("|") })
             .mapValues { (_, ids) -> ids.toSet() }
 
@@ -69,6 +71,30 @@ abstract class SearchViewModel(
                 mutableState.update { it.copy(onlyShowHasResults = state) }
             }
         }
+        var lastShowNsfw = preferences.showNsfwSource.get()
+        viewModelScope.launch {
+            preferences.showNsfwSource.changes()
+                .distinctUntilChanged()
+                .collectLatest { showNsfw ->
+                    if (showNsfw == lastShowNsfw) return@collectLatest
+                    lastShowNsfw = showNsfw
+                    lastQuery = null
+                    if (!showNsfw) {
+                        mutableState.update { current ->
+                            val filteredItems = current.items.filterKeys(::isSourceAllowedByNsfw)
+                            if (filteredItems.size == current.items.size) {
+                                current
+                            } else {
+                                current.copy(items = filteredItems.toSortedMap(sortComparator(filteredItems)))
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun isSourceAllowedByNsfw(source: Source): Boolean {
+        return source.isLocal() || (jsPluginManager.contentWarningForSource(source.id) ?: 0) < 2
     }
 
     @Composable
@@ -83,8 +109,10 @@ abstract class SearchViewModel(
     }
 
     open fun getEnabledSources(): List<Source> {
+        val showNsfw = preferences.showNsfwSource.get()
         return sourceManager.getAll()
             .filter { (it.lang in enabledLanguages || it.isLocal()) && "${it.id}" !in disabledSources }
+            .filter { showNsfw || isSourceAllowedByNsfw(it) }
             .sortedWith(
                 compareBy(
                     { "${it.id}" !in pinnedSources },
@@ -187,6 +215,9 @@ abstract class SearchViewModel(
     private fun updateItem(source: Source, result: SearchItemResult) {
         if (source !in getEnabledSources()) return
         mutableState.update { state ->
+            if (!preferences.showNsfwSource.get() && !isSourceAllowedByNsfw(source)) {
+                return@update state
+            }
             val items = state.items + (source to result)
             state.copy(items = items.toSortedMap(sortComparator(items)))
         }

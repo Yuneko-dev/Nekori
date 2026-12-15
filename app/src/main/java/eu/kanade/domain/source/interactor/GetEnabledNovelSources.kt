@@ -1,6 +1,7 @@
 package eu.kanade.domain.source.interactor
 
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -18,6 +19,7 @@ class GetEnabledNovelSources(
     private val repository: SourceRepository,
     private val preferences: SourcePreferences,
     private val sourceManager: SourceManager,
+    private val jsPluginManager: JsPluginManager,
 ) {
 
     fun subscribe(): Flow<List<Source>> {
@@ -28,13 +30,28 @@ class GetEnabledNovelSources(
             pinnedSourceIds to groupPinnedSources
         }
 
+        val nsfwStateFlow = combine(
+            preferences.showNsfwSource.changes(),
+            jsPluginManager.installedPlugins,
+        ) { showNsfwSource, installedPlugins ->
+            showNsfwSource to installedPlugins
+        }
+
         return combine(
             pinStateFlow,
             preferences.enabledLanguages.changes(),
             preferences.disabledSources.changes(),
             preferences.lastUsedSource.changes(),
-            repository.getSources(),
-        ) { (pinnedSourceIds, groupPinnedSources), enabledLanguages, disabledSources, lastUsedSource, sources ->
+            combine(repository.getSources(), nsfwStateFlow) { sources, (showNsfwSource, _) ->
+                sources to showNsfwSource
+            },
+        ) {
+                (pinnedSourceIds, groupPinnedSources),
+                enabledLanguages,
+                disabledSources,
+                lastUsedSource,
+                (sources, showNsfwSource),
+            ->
             logcat(LogPriority.DEBUG) {
                 "GetEnabledNovelSources: ${sources.size} total sources, enabledLangs=$enabledLanguages"
             }
@@ -43,6 +60,10 @@ class GetEnabledNovelSources(
                 .filter { it.lang in enabledLanguages || it.isLocalNovel() }
                 .filterNot { it.id.toString() in disabledSources }
                 .filter { it.isNovelSource || it.isLocalNovel() }
+                .filter {
+                    showNsfwSource || it.isLocalNovel() ||
+                        (jsPluginManager.contentWarningForSource(it.id) ?: 0) < 2
+                }
                 .filter { it.isLocalNovel() || sourceManager.get(it.id) is CatalogueSource }
                 .sortedWith(
                     // Local novel source always appears first
