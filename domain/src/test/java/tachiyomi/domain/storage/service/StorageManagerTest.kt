@@ -46,8 +46,9 @@ class StorageManagerTest {
     }
 
     @Test
-    fun `managed directory lookups reuse an existing directory without caching it`() {
-        val first = directory()
+    fun `managed directory lookups reuse cached directory while it exists and refresh when deleted`() {
+        var firstExists = true
+        val first = directory { firstExists }
         val replacement = directory()
         val parent = mockk<UniFile>()
         every { parent.exists() } returns true
@@ -55,6 +56,9 @@ class StorageManagerTest {
         val manager = manager(parent)
 
         manager.getDownloadsDirectory() shouldBe first
+        manager.getDownloadsDirectory() shouldBe first
+
+        firstExists = false
         manager.getDownloadsDirectory() shouldBe replacement
 
         verify(exactly = 2) { parent.findFile("downloads") }
@@ -118,6 +122,8 @@ class StorageManagerTest {
         val uri = mockk<Uri>()
         val path = "content://storage/root"
         every { Uri.parse(path) } returns uri
+        every { uri.toString() } returns path
+        every { parent.uri } returns uri
         every { UniFile.fromUri(context, uri) } returns parent
         val folderProvider = mockk<FolderProvider> { every { path() } returns path }
         return StorageManager(context, StoragePreferences(folderProvider, InMemoryPreferenceStore()))
@@ -128,8 +134,9 @@ class StorageManagerTest {
         every { length() } returns size
     }
 
-    private fun directory(vararg children: UniFile) = mockk<UniFile> {
+    private fun directory(vararg children: UniFile, existsProvider: () -> Boolean = { true }) = mockk<UniFile> {
         every { isDirectory } returns true
+        every { exists() } answers { existsProvider() }
         every { listFiles() } returns children
     }
 }

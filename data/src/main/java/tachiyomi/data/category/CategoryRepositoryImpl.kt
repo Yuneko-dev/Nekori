@@ -65,7 +65,6 @@ class CategoryRepositoryImpl(
     override suspend fun insert(category: Category) {
         database.categoriesQueries.insert(
             name = category.name,
-            order = category.order,
             flags = category.flags,
             contentType = category.contentType.toLong(),
         )
@@ -85,7 +84,12 @@ class CategoryRepositoryImpl(
 
     override suspend fun updateAllOrders(orderedIds: List<Long>) {
         database.transaction {
-            orderedIds.forEachIndexed { index, categoryId ->
+            val current = database.categoriesQueries.getUserCategoryIds().awaitAsList()
+            val ids = orderedIds.filter { it in current } + current.filterNot { it in orderedIds }
+            ids.forEachIndexed { index, categoryId ->
+                database.categoriesQueries.updateOrder(order = -index - 2L, categoryId = categoryId)
+            }
+            ids.forEachIndexed { index, categoryId ->
                 database.categoriesQueries.updateOrder(order = index.toLong(), categoryId = categoryId)
             }
         }

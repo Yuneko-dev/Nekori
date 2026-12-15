@@ -2,10 +2,12 @@ package eu.kanade.tachiyomi.data.backup
 
 import android.content.Context
 import android.net.Uri
-import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
+import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.protobuf.ProtoNumber
 import tachiyomi.domain.source.model.JS_SOURCE_MARKER
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
@@ -34,7 +36,7 @@ class BackupFileValidator(
                 when (fieldNumber) {
                     1 -> {
                         val migrated = BackupProtoMigration.migrateManga(data)
-                        val manga = parser.decodeFromByteArray(BackupManga.serializer(), migrated)
+                        val manga = parser.decodeFromByteArray(ValidationManga.serializer(), migrated)
                         if (manga.isNovel) {
                             novelSourceIds += manga.source
                             manga.tracking.forEach { trackerIds.add(it.syncId.toLong()) }
@@ -54,13 +56,12 @@ class BackupFileValidator(
             .filter { it.sourceId in novelSourceIds }
             .associate { it.sourceId to it.name }
         val missingSources = sources
-            .filter { sourceManager.get(it.key) == null }
-            .values.map {
-                val id = it.toLongOrNull()
-                if (id == null) {
-                    it
-                } else {
+            .filterKeys { sourceManager.get(it) == null }
+            .map { (id, name) ->
+                if (name.isBlank() || name.toLongOrNull() != null) {
                     sourceManager.getOrStub(id).toString().removeSuffix(JS_SOURCE_MARKER)
+                } else {
+                    name
                 }
             }
             .distinct()
@@ -78,5 +79,13 @@ class BackupFileValidator(
     data class Results(
         val missingSources: List<String>,
         val missingTrackers: List<String>,
+    )
+
+    // Only the fields validation reads, so decoding skips the rest of each entry
+    @Serializable
+    private class ValidationManga(
+        @ProtoNumber(1) val source: Long = 0L,
+        @ProtoNumber(18) val tracking: List<BackupTracking> = emptyList(),
+        @ProtoNumber(8000) val isNovel: Boolean = false,
     )
 }

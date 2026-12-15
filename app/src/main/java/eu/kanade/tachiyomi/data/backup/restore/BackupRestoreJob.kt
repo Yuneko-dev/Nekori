@@ -14,11 +14,14 @@ import androidx.work.workDataOf
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.util.system.awaitIsRunning
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -48,7 +51,9 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
 
         return try {
             setForegroundSafely()
-            BackupRestorer(context, notifier, isSync).restore(uri, options)
+            withContext(Dispatchers.IO) {
+                BackupRestorer(context, notifier, isSync).restore(uri, options)
+            }
             Result.success()
         } catch (e: Exception) {
             if (e is CancellationException) {
@@ -82,6 +87,10 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
     companion object {
         fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG)
+        }
+
+        suspend fun awaitIsRunning(context: Context): Boolean {
+            return context.workManager.awaitIsRunning(TAG)
         }
 
         fun start(

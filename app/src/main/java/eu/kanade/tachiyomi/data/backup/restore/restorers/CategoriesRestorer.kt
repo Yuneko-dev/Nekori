@@ -19,7 +19,6 @@ class CategoriesRestorer(
         if (backupCategories.isNotEmpty()) {
             val dbCategories = getCategories.await()
             val dbCategoriesByName = dbCategories.groupBy { it.name }.toMutableMap()
-            var nextOrder = dbCategories.maxOfOrNull { it.order }?.plus(1) ?: 0
 
             val categories = backupCategories
                 .sortedBy { it.order }
@@ -27,12 +26,11 @@ class CategoriesRestorer(
                     dbCategoriesByName[it.name].orEmpty().restoreMatch(it.contentType)?.let { existing ->
                         return@map existing
                     }
-                    val order = nextOrder++
                     val category = database.transactionWithResult {
-                        database.categoriesQueries.insert(it.name, order, it.flags, it.contentType.toLong())
-                        database.categoriesQueries.selectLastInsertedRowId()
-                            .awaitAsOne()
-                            .let { id -> it.toCategory(id).copy(order = order) }
+                        database.categoriesQueries.insert(it.name, it.flags, it.contentType.toLong())
+                        val id = database.categoriesQueries.selectLastInsertedRowId().awaitAsOne()
+                        val order = database.categoriesQueries.getCategory(id).awaitAsOne().sort
+                        it.toCategory(id).copy(order = order)
                     }
                     // Later backup orders with this same raw name must see the row just inserted.
                     dbCategoriesByName[it.name] = dbCategoriesByName[it.name].orEmpty() + category

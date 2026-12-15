@@ -19,7 +19,9 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,6 +44,7 @@ import tachiyomi.domain.translation.service.TranslationPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 internal class ReaderViewModelTestFixture(
@@ -77,7 +80,10 @@ internal class ReaderViewModelTestFixture(
         Dispatchers.setMain(StandardTestDispatcher(scheduler))
         // The real novel loader reads content hints before it asks the source for pages.
         coEvery { getManga.await(manga.id) } returns manga
-        Injekt = InjektScope(DefaultRegistrar()).also { it.addSingleton(getManga) }
+        Injekt = InjektScope(DefaultRegistrar()).also {
+            it.addSingleton(getManga)
+            it.addSingleton(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        }
         every { downloads.statusFlow() } returns emptyFlow()
         every { downloads.getQueuedDownloadOrNull(any()) } returns null
         every { sourceManager.get(any()) } returns null
@@ -111,6 +117,7 @@ internal class ReaderViewModelTestFixture(
             novelStructureRepository = novelStructure,
             syncChaptersWithSource = mockk(relaxed = true),
             sensitiveContentPolicy = policy,
+            appScope = Injekt.get(),
         )
         store.put("reader", model)
     }

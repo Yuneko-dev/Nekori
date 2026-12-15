@@ -71,7 +71,7 @@ class DownloadManagerDeleteMangasTest {
         assertFalse(fixture.manager.deleteMangas(mangas, fixture.source))
 
         coVerify(exactly = 1) { fixture.cache.removeMangas(listOf(mangas[0], mangas[2])) }
-        verify(exactly = 1) { fixture.downloader.removeMangasFromQueue(mangas) }
+        coVerify(exactly = 1) { fixture.downloader.removeMangasFromQueue(mangas) }
         directories.forEach { directory -> verify(exactly = 1) { directory.delete() } }
         verify(exactly = 1) { fixture.sourceDir.listFiles() }
         verify(exactly = 0) { fixture.sourceDir.delete() }
@@ -88,7 +88,7 @@ class DownloadManagerDeleteMangasTest {
         assertTrue(fixture.manager.deleteMangas(mangas, fixture.source, removeQueued = false))
 
         coVerify(exactly = 1) { fixture.cache.removeMangas(mangas) }
-        verify(exactly = 0) { fixture.downloader.removeMangasFromQueue(any()) }
+        coVerify(exactly = 0) { fixture.downloader.removeMangasFromQueue(any()) }
         verify(exactly = 1) { fixture.sourceDir.listFiles() }
         verify(exactly = 0) { fixture.provider.findMangaDir(any(), any()) }
         verify(exactly = 0) { fixture.sourceDir.delete() }
@@ -161,7 +161,7 @@ class DownloadManagerDeleteMangasTest {
 
         assertFalse(fixture.manager.deleteMangas(listOf(matching, foreign), fixture.source))
 
-        verify(exactly = 1) { fixture.downloader.removeMangasFromQueue(listOf(matching)) }
+        coVerify(exactly = 1) { fixture.downloader.removeMangasFromQueue(listOf(matching)) }
         coVerify(exactly = 1) { fixture.cache.removeMangas(listOf(matching)) }
         verify(exactly = 0) { fixture.provider.getMangaDirName(foreign.title) }
     }
@@ -255,7 +255,7 @@ class DownloadManagerDeleteMangasTest {
             every { provider.findSourceDir(source) } returns sourceDir
             every { provider.getMangaDirName(any()) } answers { firstArg() }
             every { sourceDir.listFiles() } returns emptyArray()
-            every { downloader.removeMangasFromQueue(any()) } just Runs
+            coEvery { downloader.removeMangasFromQueue(any()) } just Runs
             coEvery { cache.removeMangas(any()) } just Runs
         }
 

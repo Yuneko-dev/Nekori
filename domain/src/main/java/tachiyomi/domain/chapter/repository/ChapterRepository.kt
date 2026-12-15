@@ -12,6 +12,12 @@ interface ChapterRepository {
 
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
+    suspend fun updateFromRemote(
+        removedIds: List<Long>,
+        added: List<Chapter>,
+        updated: List<ChapterUpdate>,
+    ): List<Chapter>
+
     suspend fun removeChaptersWithIds(chapterIds: List<Long>)
 
     suspend fun removeChaptersByMangaIds(mangaIds: List<Long>)

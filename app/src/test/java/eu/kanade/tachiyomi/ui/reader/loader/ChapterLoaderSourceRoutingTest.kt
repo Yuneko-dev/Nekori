@@ -50,7 +50,7 @@ class ChapterLoaderSourceRoutingTest {
         val provider = mockk<DownloadProvider>()
         every { provider.findChapterDir("One", null, path, "Book", stub) } returns null
         every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns true
-        every { downloads.buildPageList(stub, any(), any(), any()) } returns listOf(Page(0, path))
+        coEvery { downloads.buildPageList(stub, any(), any(), any()) } returns listOf(Page(0, path))
         val online = ChapterContent(type = "image", html = "<img src='page.jpg'>", noPrefetch = true)
         coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { chapterContent = online })
         var binds = 0

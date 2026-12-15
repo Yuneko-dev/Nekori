@@ -52,8 +52,10 @@ internal class CategoryRestoreSqlFixture private constructor(
     )
 
     suspend fun seedCategory(name: String, type: Int, order: Long = 7, flags: Long = 39): Category {
-        database.categoriesQueries.insert(name, order, flags, type.toLong())
-        return categories.get(database.categoriesQueries.selectLastInsertedRowId().awaitAsOne())!!
+        database.categoriesQueries.insert(name, flags, type.toLong())
+        val id = database.categoriesQueries.selectLastInsertedRowId().awaitAsOne()
+        database.categoriesQueries.updateOrder(order = order, categoryId = id)
+        return categories.get(id)!!
     }
 
     suspend fun restoreNovel(path: String, orders: List<Long>, definitions: List<BackupCategory>): Long =

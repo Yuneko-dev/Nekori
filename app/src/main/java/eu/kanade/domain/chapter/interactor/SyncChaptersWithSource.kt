@@ -104,6 +104,7 @@ class SyncChaptersWithSource(
             }
 
         val dbChapters = getChaptersByMangaId.await(manga.id)
+        val dbChaptersByUrl = dbChapters.associateBy { it.url }
         val replaceableChapterIds = if (novelStructure?.layout == NovelLayout.PAGED) {
             val returnedPages = novelStructure.chapterPages.values.toSet()
             // A volume named "1" is not page 1: a partial refresh cannot remove its missing chapters.
@@ -122,25 +123,23 @@ class SyncChaptersWithSource(
 
         val newChapters = mutableListOf<Chapter>()
         val updatedChapters = mutableListOf<ChapterUpdate>()
-        val removedChapters = dbChapters.filterNot { dbChapter ->
-            val returned = sourceChapters.any { sourceChapter ->
-                dbChapter.url == sourceChapter.url
-            }
-            returned || (replaceableChapterIds != null && dbChapter.id !in replaceableChapterIds)
-        }
+        val sourceUrls = HashSet<String>(sourceChapters.size)
 
         // Used to not set upload date of older chapters
         // to a higher value than newer chapters
         var maxSeenUploadDate = 0L
 
-        for (sourceChapter in sourceChapters) {
+        // Recognize chapter numbers, from the whole list since names alone don't always tell.
+        val recognizedChapters = sourceChapters
+            .zip(ChapterRecognition.parseChapterNumbers(manga.title, sourceChapters)) { chapter, numbering ->
+                chapter.copy(chapterNumber = numbering.chapter?.let(ChapterRecognition::toDouble) ?: -1.0)
+            }
+
+        for (sourceChapter in recognizedChapters) {
+            if (!sourceUrls.add(sourceChapter.url)) continue
             var chapter = sourceChapter
 
-            // Recognize chapter number for the chapter.
-            val chapterNumber = ChapterRecognition.parseChapterNumber(manga.title, chapter.name, chapter.chapterNumber)
-            chapter = chapter.copy(chapterNumber = chapterNumber)
-
-            val dbChapter = dbChapters.find { it.url == chapter.url }
+            val dbChapter = dbChaptersByUrl[chapter.url]
             val sourcePatch = SourceMetadata.chapter(chapter.memo)
 
             if (dbChapter == null) {
@@ -202,6 +201,16 @@ class SyncChaptersWithSource(
             }
         }
 
+        val removedChapters = dbChapters.filterNot { dbChapter ->
+            val returned = dbChapter.url in sourceUrls
+            returned || (replaceableChapterIds != null && dbChapter.id !in replaceableChapterIds)
+        }
+
+        // The source no longer lists these, so their queued downloads could only fail
+        removedChapters.mapNotNull { downloadManager.getQueuedDownloadOrNull(it.id) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { downloadManager.cancelQueuedDownloads(it) }
+
         // Return if there's nothing to add, delete, or update to avoid unnecessary db transactions.
         if (newChapters.isEmpty() && removedChapters.isEmpty() && updatedChapters.isEmpty()) {
             replaceNovelStructure(manga.id, novelStructure, dbChapters)
@@ -243,7 +252,7 @@ class SyncChaptersWithSource(
         // Date fetch is set in such a way that the upper ones will have bigger value than the lower ones
         // Sources MUST return the chapters from most to less recent, which is common.
         var itemCount = newChapters.size
-        var updatedToAdd = newChapters.map { toAddItem ->
+        val toAdd = newChapters.map { toAddItem ->
             var chapter = toAddItem.copy(dateFetch = nowMillis + itemCount--)
 
             if (chapter.chapterNumber in readChapterNumbers && markDuplicateAsRead) {
@@ -268,18 +277,11 @@ class SyncChaptersWithSource(
             chapter
         }
 
-        if (removedChapters.isNotEmpty()) {
-            val toDeleteIds = removedChapters.map { it.id }
-            chapterRepository.removeChaptersWithIds(toDeleteIds)
-        }
-
-        if (updatedToAdd.isNotEmpty()) {
-            updatedToAdd = chapterRepository.addAll(updatedToAdd)
-        }
-
-        if (updatedChapters.isNotEmpty()) {
-            updateChapter.awaitAll(updatedChapters)
-        }
+        val updatedToAdd = chapterRepository.updateFromRemote(
+            removedIds = removedChapters.map { it.id },
+            added = toAdd,
+            updated = updatedChapters,
+        )
         replaceNovelStructure(
             mangaId = manga.id,
             structure = novelStructure,

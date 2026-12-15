@@ -9,6 +9,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupNovelStructure
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
@@ -29,7 +31,6 @@ import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
-import tachiyomi.domain.track.model.Track
 import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -57,34 +58,51 @@ class MangaRestorer(
         backupManga: BackupManga,
         backupCategories: List<BackupCategory>,
     ): Long {
-        var mangaId = 0L
-        database.transaction {
-            val dbManga = findExistingManga(backupManga)
-            val manga = backupManga.getMangaImpl()
-            val restoredManga = if (dbManga == null) {
-                restoreNewManga(manga)
-            } else {
-                restoreExistingManga(manga, dbManga)
-            }
-
-            restoreMangaDetails(
-                manga = restoredManga,
-                chapters = backupManga.chapters,
-                categories = backupManga.categories,
-                backupCategories = backupCategories,
-                history = backupManga.history,
-                tracks = backupManga.tracking,
-                excludedScanlators = backupManga.excludedScanlators,
-            )
-            restoreNovelStructure(
-                manga = restoredManga,
-                structure = backupManga.novelStructure,
-                createDefault = dbManga == null,
-            )
-            restoreReadingSessions(restoredManga, backupManga.chapters)
-            mangaId = restoredManga.id
+        return database.transactionWithResult {
+            restoreEntry(backupManga, backupCategories)
         }
-        return mangaId
+    }
+
+    suspend fun restore(
+        backupMangas: List<BackupManga>,
+        backupCategories: List<BackupCategory>,
+    ): List<Long> {
+        return database.transactionWithResult {
+            backupMangas.map { backupManga ->
+                currentCoroutineContext().ensureActive()
+                restoreEntry(backupManga, backupCategories)
+            }
+        }
+    }
+
+    private suspend fun restoreEntry(
+        backupManga: BackupManga,
+        backupCategories: List<BackupCategory>,
+    ): Long {
+        val dbManga = findExistingManga(backupManga)
+        val manga = backupManga.getMangaImpl()
+        val restoredManga = if (dbManga == null) {
+            restoreNewManga(manga)
+        } else {
+            restoreExistingManga(manga, dbManga)
+        }
+
+        restoreMangaDetails(
+            manga = restoredManga,
+            chapters = backupManga.chapters,
+            categories = backupManga.categories,
+            backupCategories = backupCategories,
+            history = backupManga.history,
+            tracks = backupManga.tracking,
+            excludedScanlators = backupManga.excludedScanlators,
+        )
+        restoreNovelStructure(
+            manga = restoredManga,
+            structure = backupManga.novelStructure,
+            createDefault = dbManga == null,
+        )
+        restoreReadingSessions(restoredManga, backupManga.chapters)
+        return restoredManga.id
     }
 
     private suspend fun findExistingManga(backupManga: BackupManga): Manga? {
@@ -164,8 +182,19 @@ class MangaRestorer(
             .associateBy { it.url }
 
         val (existingChapters, newChapters) = backupChapters
-            .mapNotNull {
-                var chapter = it.toChapterImpl().copy(mangaId = manga.id)
+            .map { it.toChapterImpl().copy(mangaId = manga.id) }
+            .groupBy { it.url }
+            .map { (_, copies) ->
+                copies.reduce { kept, other ->
+                    kept.copy(
+                        read = kept.read || other.read,
+                        bookmark = kept.bookmark || other.bookmark,
+                        lastPageRead = max(kept.lastPageRead, other.lastPageRead),
+                    )
+                }
+            }
+            .mapNotNull { chapterValue ->
+                var chapter = chapterValue
 
                 val dbChapter = dbChaptersByUrl[chapter.url]
                     ?: // New chapter
@@ -358,32 +387,32 @@ class MangaRestorer(
             .awaitAsList()
             .associateBy { it.chapter_id }
 
-        val toUpdate = backupHistory.mapNotNull { history ->
-            val chapter = chaptersByUrl[history.url] ?: return@mapNotNull null
-            val item = history.getHistoryImpl()
-            val dbHistory = existingHistory[chapter.id]
+        val toUpdate = backupHistory
+            .filter { it.url in chaptersByUrl }
+            .groupBy { chaptersByUrl.getValue(it.url).id }
+            .map { (chapterId, copies) ->
+                val readAt = Date(copies.maxOf { it.lastRead })
+                val readDuration = copies.sumOf { it.readDuration }
+                val dbHistory = existingHistory[chapterId]
 
-            if (dbHistory == null) {
-                item.copy(chapterId = chapter.id)
-            } else {
-                item.copy(
-                    id = dbHistory._id,
-                    chapterId = dbHistory.chapter_id,
-                    readAt = max(item.readAt?.time ?: 0L, dbHistory.last_read?.time ?: 0L)
-                        .takeIf { it > 0L }
-                        ?.let { Date(it) },
-                    readDuration = max(item.readDuration, dbHistory.time_read) - dbHistory.time_read,
-                )
+                if (dbHistory == null) {
+                    Triple(chapterId, readAt, readDuration)
+                } else {
+                    Triple(
+                        dbHistory.chapter_id,
+                        Date(max(readAt.time, dbHistory.last_read?.time ?: 0L)),
+                        max(readDuration, dbHistory.time_read) - dbHistory.time_read,
+                    )
+                }
             }
-        }
 
         if (toUpdate.isEmpty()) return
         database.transaction {
-            toUpdate.forEach {
+            toUpdate.forEach { (chapterId, readAt, readDuration) ->
                 database.historyQueries.upsert(
-                    it.chapterId,
-                    it.readAt,
-                    it.readDuration,
+                    chapterId,
+                    readAt,
+                    readDuration,
                 )
             }
         }
@@ -402,16 +431,13 @@ class MangaRestorer(
                         mangaId = manga.id,
                     )
 
-                if (track.forComparison() == dbTrack.forComparison()) {
-                    // Same state; skip
+                if (track.lastChapterRead <= dbTrack.lastChapterRead) {
                     return@mapNotNull null
                 }
 
                 // Update to an existing track
                 dbTrack.copy(
-                    remoteId = track.remoteId,
-                    libraryId = track.libraryId,
-                    lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
+                    lastChapterRead = track.lastChapterRead,
                 )
             }
             .partition { it.id > 0 }
@@ -442,8 +468,6 @@ class MangaRestorer(
             }
         }
     }
-
-    private fun Track.forComparison() = this.copy(id = 0L, mangaId = 0L)
 
     /**
      * Restores the excluded scanlators for the manga.

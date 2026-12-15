@@ -62,6 +62,7 @@ import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +161,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private val novelStructureRepository: NovelStructureRepository = Injekt.get(),
     private val syncChaptersWithSource: SyncChaptersWithSource = Injekt.get(),
     private val sensitiveContentPolicy: SensitiveContentPolicy = Injekt.get(),
+    private val appScope: CoroutineScope = Injekt.get(),
 ) : ViewModel() {
     val isPreview = savedState.get<Boolean>(NovelReaderPreview.EXTRA) == true
     private val preview by lazy {
@@ -488,7 +490,9 @@ class ReaderViewModel @JvmOverloads constructor(
         if (currentChapters != null) {
             currentChapters.unref()
             chapterToDownload?.let {
-                downloadManager.addDownloadsToStartOfQueue(listOf(it))
+                appScope.launch {
+                    downloadManager.addDownloadsToStartOfQueue(listOf(it))
+                }
             }
         }
     }
@@ -633,12 +637,13 @@ class ReaderViewModel @JvmOverloads constructor(
             if (navigationRequest != null && !navigationGuard.isCurrent(navigationRequest)) {
                 return@withUIContext
             }
+            val cancelledDownload = cancelQueuedDownloads(newChapters.currChapter)
             mutableState.update {
                 // Add new references first to avoid unnecessary recycling
                 newChapters.ref()
                 it.viewerChapters?.unref()
 
-                chapterToDownload = cancelQueuedDownloads(newChapters.currChapter)
+                chapterToDownload = cancelledDownload
                 it.copy(
                     viewerChapters = newChapters,
                     bookmarked = newChapters.currChapter.chapter.bookmark,
@@ -1361,7 +1366,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * Removes [currentChapter] from download queue
      * if setting is enabled and [currentChapter] is queued for download
      */
-    private fun cancelQueuedDownloads(currentChapter: ReaderChapter): Download? {
+    private suspend fun cancelQueuedDownloads(currentChapter: ReaderChapter): Download? {
         if (isPreview) return null
         return downloadManager.getQueuedDownloadOrNull(currentChapter.chapter.id!!)?.also {
             downloadManager.cancelQueuedDownloads(listOf(it))

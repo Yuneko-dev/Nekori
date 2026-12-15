@@ -59,7 +59,7 @@ class LNReaderStreamingRestoreTest {
             val file = backup(format)
             val importer = importer(file)
             var restored = 0
-            coEvery { manga.restore(any(), any()) } coAnswers {
+            coEvery { manga.restore(any<BackupManga>(), any()) } coAnswers {
                 if (restored == 0) {
                     assertEquals(2, opens)
                     assertTrue(
@@ -94,9 +94,9 @@ class LNReaderStreamingRestoreTest {
     @Test
     fun `cancellation while saving a novel stops restore`() {
         val importer = importer(backup(2))
-        coEvery { manga.restore(any(), any()) } throws CancellationException("stop")
+        coEvery { manga.restore(any<BackupManga>(), any()) } throws CancellationException("stop")
         assertThrows(CancellationException::class.java) { runBlocking { importer.import(uri) } }
-        coVerify(exactly = 1) { manga.restore(any(), any()) }
+        coVerify(exactly = 1) { manga.restore(any<BackupManga>(), any()) }
         assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith("lnreader-plugins-") })
     }
 
@@ -105,14 +105,14 @@ class LNReaderStreamingRestoreTest {
         val importer = importer(backup(3))
         assertThrows(IllegalArgumentException::class.java) { runBlocking { importer.import(uri) } }
         coVerify(exactly = 0) { categories.invoke(any()) }
-        coVerify(exactly = 0) { manga.restore(any(), any()) }
+        coVerify(exactly = 0) { manga.restore(any<BackupManga>(), any()) }
         assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith("lnreader-plugins-") })
     }
 
     @Test
     fun failedWritesAreReportedRatherThanCountedAsRestored() = runBlocking {
         val importer = importer(backup(2))
-        coEvery { manga.restore(any(), any()) } coAnswers {
+        coEvery { manga.restore(any<BackupManga>(), any()) } coAnswers {
             if (firstArg<BackupManga>().url == "/0") error("Database write failed")
             1L
         }
@@ -152,7 +152,7 @@ class LNReaderStreamingRestoreTest {
         )
         val importer = importer(backup(2, novels), novels.size)
         val restored = mutableMapOf<String, BackupManga>()
-        coEvery { manga.restore(any(), any()) } coAnswers {
+        coEvery { manga.restore(any<BackupManga>(), any()) } coAnswers {
             val value = firstArg<BackupManga>()
             restored[value.url] = value
             restored.size.toLong()
@@ -254,7 +254,7 @@ class LNReaderStreamingRestoreTest {
         }
         val importer = importer(backup(2, novels), novels.size)
         val restored = mutableMapOf<String, Int>()
-        coEvery { manga.restore(any(), any()) } coAnswers {
+        coEvery { manga.restore(any<BackupManga>(), any()) } coAnswers {
             val novel = firstArg<BackupManga>()
             restored[novel.url] = novel.status
             restored.size.toLong()

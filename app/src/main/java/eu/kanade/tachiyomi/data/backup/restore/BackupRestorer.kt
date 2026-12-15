@@ -23,8 +23,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.protobuf.ProtoNumber
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -180,7 +182,7 @@ class BackupRestorer(
             when (fieldNumber) {
                 1 -> {
                     val manga = parser.decodeFromByteArray(
-                        BackupManga.serializer(),
+                        SummaryManga.serializer(),
                         BackupProtoMigration.migrateManga(data),
                     )
                     if (manga.isNovel) {
@@ -251,6 +253,35 @@ class BackupRestorer(
         backupCategories: List<BackupCategory>,
     ) = launch {
         val reader = BackupProtoReader(context)
+        val chunk = mutableListOf<BackupManga>()
+        suspend fun flushChunk() {
+            if (chunk.isEmpty()) return
+            val batch = chunk.toList()
+            chunk.clear()
+            val restoredAsBatch = try {
+                ensureActive()
+                restoredMangaIds.addAll(mangaRestorer.restore(batch, backupCategories))
+                true
+            } catch (e: Exception) {
+                ensureActive()
+                logcat(LogPriority.WARN, e) { "Batch restore failed, retrying entry by entry" }
+                false
+            }
+            if (!restoredAsBatch) {
+                batch.forEach { entry ->
+                    ensureActive()
+                    try {
+                        restoredMangaIds.add(mangaRestorer.restore(entry, backupCategories))
+                    } catch (e: Exception) {
+                        ensureActive()
+                        val sourceName = sourceMapping[entry.source] ?: entry.source.toString()
+                        errors.add(Date() to "${entry.title} [$sourceName]: ${e.message}")
+                    }
+                }
+            }
+            val progress = restoreProgress.fetchAndAdd(batch.size) + batch.size
+            notifier.showRestoreProgress(batch.last().title, progress, restoreAmount, isSync)
+        }
         reader.read(uri) { fieldNumber, data ->
             if (fieldNumber != 1) return@read
             ensureActive()
@@ -260,19 +291,22 @@ class BackupRestorer(
                 BackupProtoMigration.migrateManga(data),
             )
             if (backupManga.isNovel) {
-                try {
-                    restoredMangaIds.add(mangaRestorer.restore(backupManga, backupCategories))
-                } catch (e: Exception) {
-                    val sourceName = sourceMapping[backupManga.source] ?: backupManga.source.toString()
-                    errors.add(Date() to "${backupManga.title} [$sourceName]: ${e.message}")
-                }
-                val progress = restoreProgress.incrementAndFetch()
-                if (progress % NOTIFY_INTERVAL == 0 || progress == restoreAmount) {
-                    notifier.showRestoreProgress(backupManga.title, progress, restoreAmount, isSync)
+                chunk.add(backupManga)
+                if (chunk.size >= BATCH_SIZE) {
+                    flushChunk()
                 }
             }
         }
+        flushChunk()
     }
+
+    // Only the fields summary needs, so decoding skips chapters, history, and memo
+    @Serializable
+    private class SummaryManga(
+        @ProtoNumber(1) val source: Long = 0L,
+        @ProtoNumber(17) val categories: List<Long> = emptyList(),
+        @ProtoNumber(8000) val isNovel: Boolean = false,
+    )
 
     private data class BackupSummary(
         val mangaCount: Int,
@@ -386,6 +420,6 @@ class BackupRestorer(
 
     private companion object {
         const val JS_REPOSITORIES_PREFERENCE_KEY = "js_plugin_repositories_backup"
-        const val NOTIFY_INTERVAL = 25
+        const val BATCH_SIZE = 100
     }
 }

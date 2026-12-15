@@ -80,8 +80,8 @@ class SetReadStatusTest {
         coVerify(exactly = if (read && removeTranslations) 1 else 0) {
             translations.deleteAllForChapter(locator)
         }
-        verify(exactly = if (read && removeDownloads) 1 else 0) {
-            downloadManager.deleteChapters(listOf(chapter), manga, source)
+        coVerify(exactly = if (read && removeDownloads) 1 else 0) {
+            downloadManager.deleteChapters(listOf(chapter.copy(read = true)), manga, source)
         }
     }
 }

@@ -78,7 +78,7 @@ internal class DownloadPageLoader(
         }
     }
 
-    private fun getPagesFromDirectory(chapterDir: UniFile?): List<ReaderPage> {
+    private suspend fun getPagesFromDirectory(chapterDir: UniFile?): List<ReaderPage> {
         logcat { "DownloadPageLoader.getPagesFromDirectory: Starting" }
         val files = chapterDir?.listFiles()?.toList().orEmpty()
         val names = files.mapNotNull { it.name }.toSet()

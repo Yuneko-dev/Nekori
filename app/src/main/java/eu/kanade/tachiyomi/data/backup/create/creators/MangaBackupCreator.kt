@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.backup.create.creators
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.coroutines.awaitAsOne
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
@@ -59,6 +58,15 @@ class MangaBackupCreator(
             .getExcludedScanlatorsByMangaId(manga.id)
             .awaitAsList()
 
+        var cachedChapterUrlsById: Map<Long, String>? = null
+        suspend fun getChapterUrlsById(): Map<Long, String> {
+            return cachedChapterUrlsById ?: database.chaptersQueries
+                .getChapterIdUrlsByMangaId(manga.id) { id, url -> id to url }
+                .awaitAsList()
+                .toMap()
+                .also { cachedChapterUrlsById = it }
+        }
+
         if (options.chapters) {
             // Backup all the chapters. The raw-memo query returns memo as bytes (no per-chapter
             // JSON decode/re-encode), which was the main allocation hotspot on large libraries.
@@ -82,10 +90,7 @@ class MangaBackupCreator(
 
             val snapshot = novelStructureRepository.get(manga.id)
             if (snapshot != null) {
-                val chapterUrlsById = database.chaptersQueries
-                    .getChapterIdUrlsByMangaId(manga.id) { id, url -> id to url }
-                    .awaitAsList()
-                    .toMap()
+                val chapterUrlsById = getChapterUrlsById()
                 mangaObject.novelStructure = BackupNovelStructure(
                     layout = snapshot.layout.value,
                     totalPages = snapshot.totalPages,
@@ -124,11 +129,10 @@ class MangaBackupCreator(
         if (options.history) {
             val historyByMangaId = getHistory.await(manga.id)
             if (historyByMangaId.isNotEmpty()) {
-                val history = historyByMangaId.map { history ->
-                    val chapter = database.chaptersQueries
-                        .getChapterById(history.chapterId)
-                        .awaitAsOne()
-                    BackupHistory(chapter.url, history.readAt?.time ?: 0L, history.readDuration)
+                val chapterUrlsById = getChapterUrlsById()
+                val history = historyByMangaId.mapNotNull { history ->
+                    val url = chapterUrlsById[history.chapterId] ?: return@mapNotNull null
+                    BackupHistory(url, history.readAt?.time ?: 0L, history.readDuration)
                 }
                 if (history.isNotEmpty()) {
                     mangaObject.history = history

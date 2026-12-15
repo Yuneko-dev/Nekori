@@ -17,10 +17,11 @@ import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
 import eu.kanade.tachiyomi.util.system.notificationManager
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import tachiyomi.core.common.Constants
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
@@ -51,15 +52,27 @@ class NotificationReceiver : BroadcastReceiver() {
     private val updateChapter: UpdateChapter by injectLazy()
     private val getLibraryManga: GetLibraryManga by injectLazy()
     private val downloadManager: DownloadManager by injectLazy()
+    private val scope: CoroutineScope by injectLazy()
+
+    private fun launchAsync(block: suspend CoroutineScope.() -> Unit) {
+        val pendingResult = goAsync()
+        scope.launch(Dispatchers.IO) {
+            try {
+                block()
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             // Resume the download service
             ACTION_RESUME_DOWNLOADS -> downloadManager.startDownloads()
             // Pause the download service
-            ACTION_PAUSE_DOWNLOADS -> downloadManager.pauseDownloads()
+            ACTION_PAUSE_DOWNLOADS -> launchAsync { downloadManager.pauseDownloads() }
             // Clear the download queue
-            ACTION_CLEAR_DOWNLOADS -> downloadManager.clearQueue()
+            ACTION_CLEAR_DOWNLOADS -> launchAsync { downloadManager.clearQueue() }
             // Share backup file
             ACTION_SHARE_BACKUP ->
                 shareFile(
@@ -199,12 +212,11 @@ class NotificationReceiver : BroadcastReceiver() {
      * @param chapterUrls URLs of chapter to mark as read
      * @param mangaId id of manga
      */
-    @OptIn(DelicateCoroutinesApi::class)
     private fun markAsRead(chapterUrls: Array<String>, mangaId: Long) {
         val downloadPreferences: NovelDownloadPreferences = Injekt.get()
         val sourceManager: SourceManager = Injekt.get()
 
-        launchIO {
+        launchAsync {
             val toUpdate = chapterUrls.mapNotNull { getChapter.await(it, mangaId) }
                 .map {
                     val chapter = it.copy(read = true)
@@ -236,10 +248,9 @@ class NotificationReceiver : BroadcastReceiver() {
      * @param chapterUrls URLs of chapter to download
      * @param mangaId id of manga
      */
-    @OptIn(DelicateCoroutinesApi::class)
     private fun downloadChapters(chapterUrls: Array<String>, mangaId: Long) {
-        launchIO {
-            val manga = getManga.await(mangaId) ?: return@launchIO
+        launchAsync {
+            val manga = getManga.await(mangaId) ?: return@launchAsync
             val chapters = chapterUrls.mapNotNull { getChapter.await(it, mangaId) }
             downloadManager.downloadChapters(manga, chapters)
         }

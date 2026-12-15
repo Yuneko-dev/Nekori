@@ -165,7 +165,9 @@ class DownloadQueueViewModel(
     }
 
     fun pauseDownloads() {
-        downloadManager.pauseDownloads()
+        viewModelScope.launch {
+            downloadManager.pauseDownloads()
+        }
     }
 
     val pausedNovelMangaIds = downloadManager.pausedNovelMangaIds
@@ -179,7 +181,9 @@ class DownloadQueueViewModel(
     }
 
     fun clearQueue() {
-        downloadManager.clearQueue()
+        viewModelScope.launch {
+            downloadManager.clearQueue()
+        }
     }
 
     fun reorder(downloads: List<Download>) {
@@ -203,11 +207,15 @@ class DownloadQueueViewModel(
             }
         }
 
-        downloadManager.reorderQueue(merged)
+        viewModelScope.launch {
+            downloadManager.reorderQueue(merged)
+        }
     }
 
     fun cancel(downloads: List<Download>) {
-        downloadManager.cancelQueuedDownloads(downloads)
+        viewModelScope.launch {
+            downloadManager.cancelQueuedDownloads(downloads)
+        }
     }
 
     fun reorderNovelQueueByGroupOrder(groupOrder: List<Long>) {

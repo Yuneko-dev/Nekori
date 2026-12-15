@@ -78,7 +78,7 @@ class SetReadStatus(
             chaptersByManga.forEach { (mangaId, chapters) ->
                 deleteDownload.awaitAll(
                     manga = mangaRepository.getMangaById(mangaId),
-                    chapters = chapters.toTypedArray(),
+                    chapters = chapters.map { it.copy(read = true) }.toTypedArray(),
                 )
             }
         }

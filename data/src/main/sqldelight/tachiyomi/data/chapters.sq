@@ -94,6 +94,11 @@ SELECT _id, url
 FROM chapters
 WHERE manga_id = :mangaId;
 
+getChapterUrlsByMangaId:
+SELECT url
+FROM chapters
+WHERE manga_id = :mangaId;
+
 getScanlatorsByMangaId:
 SELECT scanlator
 FROM chapters

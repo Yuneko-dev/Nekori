@@ -57,36 +57,83 @@ class ChapterRepositoryImpl(
         partialUpdate(*chapterUpdates.toTypedArray())
     }
 
-    private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
-        database.transaction {
-            chapterUpdates.forEach { chapterUpdate ->
-                require(chapterUpdate.memo == null || chapterUpdate.sourceMetadata == null) {
-                    "Whole memo and source metadata patch cannot be written together"
-                }
-                val memo = chapterUpdate.sourceMetadata?.let { patch ->
-                    val existing = getChapterById(chapterUpdate.id) ?: return@forEach
-                    SourceMetadata.mergeChapter(existing.memo, patch)
-                } ?: chapterUpdate.memo
-                database.chaptersQueries.update(
-                    mangaId = chapterUpdate.mangaId,
-                    url = chapterUpdate.url,
-                    name = chapterUpdate.name,
-                    scanlator = chapterUpdate.scanlator,
-                    read = chapterUpdate.read,
-                    bookmark = chapterUpdate.bookmark,
-                    lastPageRead = chapterUpdate.lastPageRead,
-                    chapterNumber = chapterUpdate.chapterNumber,
-                    sourceOrder = chapterUpdate.sourceOrder,
-                    dateFetch = chapterUpdate.dateFetch,
-                    dateUpload = chapterUpdate.dateUpload,
-                    chapterId = chapterUpdate.id,
-                    version = chapterUpdate.version,
-                    isSyncing = 0,
-                    memo = memo?.let(MemoColumnAdapter::encode),
-                    thumbnail = chapterUpdate.thumbnail,
-                    updateThumbnail = chapterUpdate.updateThumbnail,
-                )
+    override suspend fun updateFromRemote(
+        removedIds: List<Long>,
+        added: List<Chapter>,
+        updated: List<ChapterUpdate>,
+    ): List<Chapter> {
+        return database.transactionWithResult {
+            removedIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
+                database.chaptersQueries.removeChaptersWithIds(chunk)
             }
+            val existing = added.map { it.mangaId }
+                .distinct()
+                .flatMap { mangaId ->
+                    database.chaptersQueries
+                        .getChapterUrlsByMangaId(mangaId)
+                        .awaitAsList()
+                        .map { mangaId to it }
+                }
+                .toMutableSet()
+            val stored = added.filter { existing.add(it.mangaId to it.url) }.map { chapter ->
+                val lastInsertId = database.chaptersQueries.insertReturningId(
+                    chapter.mangaId,
+                    chapter.url,
+                    chapter.name,
+                    chapter.scanlator,
+                    chapter.read,
+                    chapter.bookmark,
+                    chapter.lastPageRead,
+                    chapter.chapterNumber,
+                    chapter.sourceOrder,
+                    chapter.dateFetch,
+                    chapter.dateUpload,
+                    chapter.version,
+                    chapter.memo,
+                    chapter.thumbnail,
+                ).awaitAsOne()
+                chapter.copy(id = lastInsertId)
+            }
+            applyUpdates(updated)
+            stored
+        }
+    }
+
+    private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
+        if (chapterUpdates.isEmpty()) return
+        database.transaction {
+            applyUpdates(chapterUpdates.toList())
+        }
+    }
+
+    private suspend fun applyUpdates(chapterUpdates: List<ChapterUpdate>) {
+        chapterUpdates.forEach { chapterUpdate ->
+            require(chapterUpdate.memo == null || chapterUpdate.sourceMetadata == null) {
+                "Whole memo and source metadata patch cannot be written together"
+            }
+            val memo = chapterUpdate.sourceMetadata?.let { patch ->
+                val existing = getChapterById(chapterUpdate.id) ?: return@forEach
+                SourceMetadata.mergeChapter(existing.memo, patch)
+            } ?: chapterUpdate.memo
+            database.chaptersQueries.update(
+                mangaId = chapterUpdate.mangaId,
+                url = chapterUpdate.url,
+                name = chapterUpdate.name,
+                scanlator = chapterUpdate.scanlator,
+                read = chapterUpdate.read,
+                bookmark = chapterUpdate.bookmark,
+                lastPageRead = chapterUpdate.lastPageRead,
+                chapterNumber = chapterUpdate.chapterNumber,
+                sourceOrder = chapterUpdate.sourceOrder,
+                dateFetch = chapterUpdate.dateFetch,
+                dateUpload = chapterUpdate.dateUpload,
+                chapterId = chapterUpdate.id,
+                version = chapterUpdate.version,
+                isSyncing = 0,
+                memo = memo?.let(MemoColumnAdapter::encode),
+                thumbnail = chapterUpdate.thumbnail,
+                updateThumbnail = chapterUpdate.updateThumbnail,
+            )
         }
     }
 

@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -46,7 +47,7 @@ class HtmlContentPathTest {
             every { findChapterDir("One", null, "path", "Book", source) } returns directory
         }
         val downloads = mockk<DownloadManager> {
-            every { buildPageList(source, any(), any(), any()) } returns listOf(Page(0, uri = document))
+            coEvery { buildPageList(source, any(), any(), any()) } returns listOf(Page(0, uri = document))
         }
         val chapter = ReaderChapter(Chapter.create().copy(name = "One", url = "path"))
         val manga = Manga.create().copy(title = "Book")
