@@ -7,7 +7,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -21,6 +24,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.domain.translation.model.AIApiFamily
 import tachiyomi.domain.translation.model.AIApiMode
 import tachiyomi.domain.translation.model.AIProvider
+import tachiyomi.domain.translation.model.AIProviderType
 import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.AiExecutionConfig
 import tachiyomi.domain.translation.model.LlmGenerationRequest
@@ -103,12 +107,43 @@ class LlmGenerator(
         }
 
     suspend fun loadModels(provider: AIProvider, apiKey: String): List<String> = withContext(Dispatchers.IO) {
-        val path = if (provider.type.apiFamily == AIApiFamily.GEMINI) "/v1beta/models" else "/models"
+        if (provider.type.apiFamily == AIApiFamily.GEMINI) {
+            return@withContext loadGeminiModels(provider, apiKey)
+        }
         val request = requestBuilder(provider, apiKey)
-            .url(resolveProviderUrl(provider, path))
+            .url(resolveProviderUrl(provider, "/models"))
             .get()
             .build()
-        parseProviderModels(json, call(request))
+        val models = parseProviderModels(json, call(request))
+        if (provider.type == AIProviderType.OPENAI) {
+            models.filterNot { id -> NON_CHAT_MODEL_MARKERS.any { id.contains(it, ignoreCase = true) } }
+        } else {
+            models
+        }
+    }
+
+    private suspend fun loadGeminiModels(provider: AIProvider, apiKey: String): List<String> {
+        val baseUrl = resolveProviderUrl(provider, "/v1beta/models")
+        val models = mutableListOf<String>()
+        val visitedTokens = mutableSetOf<String>()
+        var pageToken: String? = null
+        var pageCount = 0
+        do {
+            val url = baseUrl.newBuilder()
+                .addQueryParameter("pageSize", GEMINI_MODELS_PAGE_SIZE.toString())
+                .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
+                .build()
+            val request = requestBuilder(provider, apiKey)
+                .url(url)
+                .get()
+                .build()
+            val root = json.parseToJsonElement(call(request)).jsonObject
+            models += parseProviderModels(root)
+            pageCount++
+            val nextToken = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            pageToken = nextToken?.takeIf { visitedTokens.add(it) }
+        } while (pageToken != null && pageCount < MAX_GEMINI_MODEL_PAGES)
+        return models.distinct().sorted()
     }
 
     suspend fun testConnection(provider: AIProvider, apiKey: String) {
@@ -180,17 +215,40 @@ class LlmGenerator(
     }
 
     private class LlmHttpException(message: String, val errorCode: AiErrorCode) : IOException(message)
+
+    private companion object {
+        const val GEMINI_MODELS_PAGE_SIZE = 1000
+        const val MAX_GEMINI_MODEL_PAGES = 20
+        val NON_CHAT_MODEL_MARKERS = listOf(
+            "embedding",
+            "tts",
+            "whisper",
+            "dall-e",
+            "image",
+            "audio",
+            "realtime",
+            "transcribe",
+            "moderation",
+        )
+    }
 }
 
 /** The key rides in the `x-goog-api-key`/`Authorization` header, so no family needs it in the URL. */
 internal fun resolveProviderUrl(provider: AIProvider, path: String): HttpUrl =
     "${provider.endpoint.trimEnd('/')}$path".toHttpUrl()
 
-internal fun parseProviderModels(json: Json, body: String): List<String> {
-    val root = json.parseToJsonElement(body).jsonObject
+internal fun parseProviderModels(json: Json, body: String): List<String> =
+    parseProviderModels(json.parseToJsonElement(body).jsonObject)
+
+private fun parseProviderModels(root: JsonObject): List<String> {
     val entries = root["data"]?.jsonArray ?: root["models"]?.jsonArray.orEmpty()
-    return entries.mapNotNull {
-        it.jsonObject["id"]?.jsonPrimitive?.contentOrNull
-            ?: it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.substringAfterLast('/')
+    return entries.mapNotNull { element ->
+        val obj = element.jsonObject
+        val methods = obj["supportedGenerationMethods"] as? JsonArray
+        if (methods != null && methods.none { (it as? JsonPrimitive)?.contentOrNull == "generateContent" }) {
+            return@mapNotNull null
+        }
+        obj["id"]?.jsonPrimitive?.contentOrNull
+            ?: obj["name"]?.jsonPrimitive?.contentOrNull?.substringAfterLast('/')
     }.sorted()
 }

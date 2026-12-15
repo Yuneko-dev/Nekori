@@ -217,7 +217,48 @@ class LlmTranslationProtocolTest {
 
         body.contains("temperature") shouldBe false
         body.contains("reasoning_effort") shouldBe false
+        body.contains("\"thinking\"") shouldBe false
         body shouldContain "\"store\":false"
+    }
+
+    @Test
+    fun `deepseek chat request sends thinking disabled when reasoning is off`() {
+        val body = LlmRequestFactory.create(
+            AIProvider(
+                id = "id",
+                alias = "DeepSeek",
+                type = AIProviderType.DEEPSEEK,
+                endpoint = "https://api.deepseek.com/v1",
+                model = "deepseek-chat",
+                apiMode = AIApiMode.CHAT_COMPLETIONS,
+                reasoning = false,
+                reasoningEffort = ReasoningEffort.HIGH,
+            ),
+            generation(structured = false),
+        ).body.toString()
+
+        body shouldContain "\"thinking\":{\"type\":\"disabled\"}"
+        body.contains("reasoning_effort") shouldBe false
+    }
+
+    @Test
+    fun `deepseek chat request sends thinking enabled when reasoning is on`() {
+        val body = LlmRequestFactory.create(
+            AIProvider(
+                id = "id",
+                alias = "DeepSeek",
+                type = AIProviderType.DEEPSEEK,
+                endpoint = "https://api.deepseek.com/v1",
+                model = "deepseek-chat",
+                apiMode = AIApiMode.CHAT_COMPLETIONS,
+                reasoning = true,
+                reasoningEffort = ReasoningEffort.HIGH,
+            ),
+            generation(structured = true),
+        ).body.toString()
+
+        body shouldContain "\"thinking\":{\"type\":\"enabled\"}"
+        body.contains("reasoning_effort") shouldBe false
     }
 
     @Test

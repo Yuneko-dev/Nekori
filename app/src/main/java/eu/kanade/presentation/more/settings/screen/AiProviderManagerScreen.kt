@@ -298,7 +298,7 @@ data class AiProviderEditorScreen(private val providerId: String? = null) : Scre
                         reasoning = it
                     }
                 }
-                if (reasoning) {
+                if (reasoning && type != AIProviderType.DEEPSEEK) {
                     item {
                         SettingsDropdownField(
                             label = stringResource(TDMR.strings.pref_ai_provider_reasoning_effort),

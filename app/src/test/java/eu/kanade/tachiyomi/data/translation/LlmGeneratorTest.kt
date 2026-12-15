@@ -105,6 +105,155 @@ class LlmGeneratorTest {
             Json,
             """{"models":[{"name":"models/gemini-pro"},{"name":"models/gemini-flash"}]}""",
         ) shouldContainExactly listOf("gemini-flash", "gemini-pro")
+        parseProviderModels(
+            Json,
+            """
+            {
+                "models": [
+                    {"name": "models/gemini-flash", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+                    {"name": "models/empty", "supportedGenerationMethods": []},
+                    {"name": "models/legacy-minimal"}
+                ]
+            }
+            """.trimIndent(),
+        ) shouldContainExactly listOf("gemini-flash", "legacy-minimal")
+    }
+
+    @Test
+    fun `gemini model loading paginates custom endpoint and filters generateContent`() = runTest {
+        val requests = mutableListOf<Request>()
+        val pages = ArrayDeque(
+            listOf(
+                """
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-pro",
+                            "supportedGenerationMethods": ["generateContent", "countTokens"]
+                        },
+                        {
+                            "name": "models/text-embedding-004",
+                            "supportedGenerationMethods": ["embedContent"]
+                        }
+                    ],
+                    "nextPageToken": "page-2"
+                }
+                """.trimIndent(),
+                """
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-flash",
+                            "supportedGenerationMethods": ["generateContent"]
+                        },
+                        {
+                            "name": "models/empty-methods",
+                            "supportedGenerationMethods": []
+                        },
+                        {
+                            "name": "models/minimal-proxy-model"
+                        }
+                    ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        val generator = scriptedGenerator(
+            onRequest = { sent ->
+                requests += sent
+                200 to pages.removeFirst()
+            },
+        )
+        val provider = provider(AIProviderType.GEMINI).copy(endpoint = "https://custom-gemini.example.com/proxy")
+
+        val models = generator.loadModels(provider, "gemini-key")
+
+        models shouldContainExactly listOf("gemini-2.5-flash", "gemini-2.5-pro", "minimal-proxy-model")
+        requests.size shouldBe 2
+        requests[0].url.toString() shouldBe "https://custom-gemini.example.com/proxy/v1beta/models?pageSize=1000"
+        requests[1].url.toString() shouldBe
+            "https://custom-gemini.example.com/proxy/v1beta/models?pageSize=1000&pageToken=page-2"
+        requests.forEach { it.header("x-goog-api-key") shouldBe "gemini-key" }
+    }
+
+    @Test
+    fun `gemini model loading guards against repeating page tokens and excessive pages`() = runTest {
+        var cycleCalls = 0
+        val cyclePages = ArrayDeque(
+            listOf(
+                """{"models":[{"name":"models/gemini-a"}],"nextPageToken":"loop"}""",
+                """{"models":[{"name":"models/gemini-b"}],"nextPageToken":"loop"}""",
+            ),
+        )
+        val cycleGenerator = scriptedGenerator(
+            onRequest = {
+                cycleCalls++
+                200 to cyclePages.removeFirst()
+            },
+        )
+
+        cycleGenerator.loadModels(provider(AIProviderType.GEMINI), "gemini-key") shouldContainExactly
+            listOf("gemini-a", "gemini-b")
+        cycleCalls shouldBe 2
+
+        var capCalls = 0
+        val capGenerator = scriptedGenerator(
+            onRequest = {
+                capCalls++
+                200 to """{"models":[{"name":"models/gemini-$capCalls"}],"nextPageToken":"token-$capCalls"}"""
+            },
+        )
+
+        val cappedModels = capGenerator.loadModels(provider(AIProviderType.GEMINI), "gemini-key")
+        capCalls shouldBe 20
+        cappedModels.size shouldBe 20
+    }
+
+    @Test
+    fun `openai model loading filters non chat markers while keeping search preview`() = runTest {
+        val body = """
+            {"data":[
+                {"id":"gpt-4o"},
+                {"id":"gpt-4o-search-preview"},
+                {"id":"text-embedding-3-small"},
+                {"id":"Text-Embedding-3-Large"},
+                {"id":"tts-1"},
+                {"id":"whisper-1"},
+                {"id":"dall-e-3"},
+                {"id":"GPT-Image-1"},
+                {"id":"gpt-4o-audio-preview"},
+                {"id":"gpt-4o-realtime-preview"},
+                {"id":"gpt-4o-transcribe"},
+                {"id":"omni-moderation-latest"}
+            ]}
+        """.trimIndent()
+
+        val models = respondingGenerator(body).loadModels(provider(AIProviderType.OPENAI), "openai-key")
+
+        models shouldContainExactly listOf("gpt-4o", "gpt-4o-search-preview")
+    }
+
+    @Test
+    fun `other openai compatible providers do not filter non chat model markers`() = runTest {
+        val body = """
+            {
+                "data": [
+                    {"id": "openai/gpt-image-1"},
+                    {"id": "openai/whisper-1"},
+                    {"id": "deepseek/deepseek-chat"}
+                ]
+            }
+        """.trimIndent()
+        val generator = respondingGenerator(body)
+
+        listOf(AIProviderType.OPENROUTER, AIProviderType.CUSTOM_OPENAI).forEach { type ->
+            generator.loadModels(provider(type), "key") shouldContainExactly listOf(
+                "deepseek/deepseek-chat",
+                "openai/gpt-image-1",
+                "openai/whisper-1",
+            )
+        }
     }
 
     @Test
@@ -175,16 +324,22 @@ class LlmGeneratorTest {
         generator.generate(config, request) shouldBe LlmResult.Success("translated")
     }
 
-    private fun respondingGenerator(body: String, inspect: (Request) -> Unit = {}): LlmGenerator {
+    private fun respondingGenerator(body: String, inspect: (Request) -> Unit = {}): LlmGenerator =
+        scriptedGenerator { sent ->
+            inspect(sent)
+            200 to body
+        }
+
+    private fun scriptedGenerator(onRequest: (Request) -> Pair<Int, String>): LlmGenerator {
         val preferences = mockk<TranslationPreferences>()
         every { preferences.translationTimeoutMs().get() } returns 10_000L
         every { preferences.aiRpmLimit().get() } returns 0
         val network = mockk<NetworkHelper>()
         every { network.client } returns OkHttpClient.Builder().addInterceptor { chain ->
             val sent = chain.request()
-            inspect(sent)
+            val (code, body) = onRequest(sent)
             Response.Builder().request(sent).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body(body.toResponseBody()).build()
+                .code(code).message("OK").body(body.toResponseBody()).build()
         }.build()
         return LlmGenerator(network, Json, preferences)
     }

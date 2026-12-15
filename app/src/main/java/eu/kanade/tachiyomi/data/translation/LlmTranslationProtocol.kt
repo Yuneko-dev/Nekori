@@ -16,6 +16,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.model.AIApiFamily
 import tachiyomi.domain.translation.model.AIApiMode
 import tachiyomi.domain.translation.model.AIProvider
+import tachiyomi.domain.translation.model.AIProviderType
 import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.LlmGenerationRequest
 import tachiyomi.domain.translation.model.LlmOutputFormat
@@ -232,6 +233,14 @@ object LlmRequestFactory {
             put("model", provider.model)
             put("messages", messages(system, user))
             put("store", false)
+            if (provider.type == AIProviderType.DEEPSEEK) {
+                put(
+                    "thinking",
+                    buildJsonObject {
+                        put("type", if (provider.reasoning) "enabled" else "disabled")
+                    },
+                )
+            }
             if (schema != null) {
                 put(
                     "response_format",
