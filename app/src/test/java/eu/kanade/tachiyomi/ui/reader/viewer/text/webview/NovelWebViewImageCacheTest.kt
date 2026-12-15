@@ -327,6 +327,88 @@ class NovelWebViewImageCacheTest {
             delay(300)
             assertEquals(setOf("bg.png", "q.png", "a.jpg", "b.jpg"), requested.toSet())
         }
+
+    @Test
+    fun `intercept serves img nekori reader assets with CORS and no-store headers`(@TempDir tempDir: Path) {
+        val imageBytes = byteArrayOf(0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte())
+        val loader = fakeLoader("OEBPS/Images/cover.png" to imageBytes)
+        val cache = makeCache(tempDir.toFile())
+        cache.schedulePrefetch(content = "", chapterId = 12L, loader = loader)
+
+        val response = cache.interceptAndClose(
+            url = "https://img.nekori.reader/c12/OEBPS/Images/cover.png",
+            fallbackChapterId = null,
+            fallbackLoader = null,
+        )
+
+        assertNotNull(response)
+        assertEquals("image/png", response!!.mimeType)
+        assertNull(response.encoding)
+        assertEquals(200, response.statusCode)
+        assertEquals("OK", response.reasonPhrase)
+        assertEquals("*", response.responseHeaders["Access-Control-Allow-Origin"])
+        assertEquals("no-store", response.responseHeaders["Cache-Control"])
+    }
+
+    @Test
+    fun `intercept falls back to fallbackChapterId for untagged x asset url`(@TempDir tempDir: Path) {
+        val imageBytes = byteArrayOf(0x01, 0x02, 0x03)
+        val loader = fakeLoader("fonts/book.woff2" to imageBytes)
+        val cache = makeCache(tempDir.toFile())
+
+        val response = cache.interceptAndClose(
+            url = "https://img.nekori.reader/x/fonts/book.woff2",
+            fallbackChapterId = 5L,
+            fallbackLoader = loader,
+        )
+
+        assertNotNull(response)
+        assertEquals("font/woff2", response!!.mimeType)
+        assertNull(response.encoding)
+        assertEquals("*", response.responseHeaders["Access-Control-Allow-Origin"])
+    }
+
+    @Test
+    fun `intercept ignores nekori reader origin and blocks traversal on img nekori reader`(@TempDir tempDir: Path) {
+        val loader = fakeLoader(
+            "assets/reader.js" to byteArrayOf(1),
+            "fonts/custom" to byteArrayOf(1),
+            "../../secret.png" to byteArrayOf(1),
+            "dir\\..\\secret.png" to byteArrayOf(1),
+        )
+        val cache = makeCache(tempDir.toFile())
+
+        assertNull(cache.interceptAndClose("https://nekori.reader/assets/reader.js", 1L, loader))
+        assertNull(cache.interceptAndClose("https://nekori.reader/fonts/custom", 1L, loader))
+        assertNull(cache.interceptAndClose("https://nekori.reader/c1/assets/reader.js", 1L, loader))
+        assertNull(cache.interceptAndClose("https://img.nekori.reader/c1/..%2F..%2Fsecret.png", 1L, loader))
+        assertNull(cache.interceptAndClose("https://img.nekori.reader/c1/dir%5C..%5Csecret.png", 1L, loader))
+    }
+
+    @Test
+    fun `schedulePrefetch handles img nekori reader urls and skips traversal`(@TempDir tempDir: Path) = runBlocking {
+        val requested = mutableListOf<String>()
+        val loader = object : PageLoader() {
+            override var isLocal = true
+            override suspend fun getPages(): List<ReaderPage> = emptyList()
+            override suspend fun getPageDataStream(url: String): java.io.InputStream? {
+                requested += url
+                return ByteArrayInputStream(byteArrayOf(1))
+            }
+        }
+        val scope = CoroutineScope(Dispatchers.IO)
+        val cache = makeCache(tempDir.toFile(), scope)
+
+        cache.schedulePrefetch(
+            content = """<img src="https://img.nekori.reader/c9/a.png">""" +
+                """<img src="https://img.nekori.reader/c9/..%2Fsecret.png">""" +
+                """<img src="https://img.nekori.reader/c10/other.png">""",
+            chapterId = 9L,
+            loader = loader,
+        )
+        delay(300)
+        assertEquals(listOf("a.png"), requested)
+    }
 }
 
 private fun NovelWebViewImageCache.interceptAndClose(

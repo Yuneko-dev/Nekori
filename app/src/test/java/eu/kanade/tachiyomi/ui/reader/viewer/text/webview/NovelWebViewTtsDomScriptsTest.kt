@@ -62,6 +62,33 @@ class NovelWebViewTtsDomScriptsTest {
     }
 
     @Test
+    fun chapterAppendRewritesChapterAssetsToImgNekoriReaderHost() {
+        val command = NovelWebViewChapterDomScripts.append(
+            NovelWebViewChapterDomScripts.ScriptChapter(
+                id = 14,
+                name = "Chapter 14",
+                number = 14f,
+                path = "/c14",
+                absoluteUrl = "https://source/c14",
+                direction = NovelContentDirection.LTR,
+                language = "en",
+            ),
+            eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent(
+                text = """<img src="tsundoku-novel-image://14/images%2Fa.png">""" +
+                    """<img src="tsundoku-novel-image://b.png">""",
+                isPlainText = false,
+                chapterUrl = "/c14",
+            ),
+        )
+
+        val content = command.payload["content"] as kotlinx.serialization.json.JsonObject
+        val html = (content["html"] as JsonPrimitive).content
+        assertEquals("html", (content["kind"] as JsonPrimitive).content)
+        assertTrue(html.contains("https://img.nekori.reader/c14/images/a.png"), html)
+        assertTrue(html.contains("https://img.nekori.reader/c14/b.png"), html)
+    }
+
+    @Test
     fun normalizationPreservesProseAndIsIdempotent() {
         val cases = listOf(
             "Hello world" to "Hello world",

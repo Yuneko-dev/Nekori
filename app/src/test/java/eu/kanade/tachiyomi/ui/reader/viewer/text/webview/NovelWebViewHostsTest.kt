@@ -25,6 +25,11 @@ class NovelWebViewHostsTest {
             "HTTPS://NEKORI.BACKGROUND./missing",
             "https://nekori.background:8443/missing",
             "https://user:password@nekori.background/missing",
+            "https://img.nekori.reader/c1/cover.png",
+            "http://img.nekori.reader/x/cover.png",
+            "HTTPS://IMG.NEKORI.READER./c1/cover.png",
+            "https://img.nekori.reader:443/c1/cover.png",
+            "https://user:password@img.nekori.reader/c1/cover.png",
         ],
     )
     fun `owned parsed hosts stay local regardless of case dot port or user info`(url: String) {
@@ -47,6 +52,11 @@ class NovelWebViewHostsTest {
             "https://external.example/?url=https://nekori.background/image",
             "https://external.example/#https://nekori.reader/",
             "https://nekori.font/custom",
+            "https://img.nekori.reader.evil.example/",
+            "https://evilimg.nekori.reader/",
+            "https://sub.img.nekori.reader/",
+            "https://img.nekori.reader@external.example/",
+            "https://external.example/img.nekori.reader/c1/a.png",
             "https://local.tsundoku.invalid/",
             "https://source.example/chapter/1",
             "http://127.0.0.1:8080/proxy?url=https://nekori.reader/",
@@ -86,6 +96,7 @@ class NovelWebViewHostsTest {
             "https://nekori.reader/assets/hls.min.js",
             "https://nekori.reader/fonts/custom?v=1",
             NovelWebViewBackground.imageUrl("selected.png"),
+            NovelWebViewImageCache.assetUrl(1L, "cover.png"),
         ).forEach { assertTrue(NovelWebViewHosts.isAppOwned(it), it) }
     }
 
@@ -98,5 +109,9 @@ class NovelWebViewHostsTest {
         val backgroundUrl = "https://user@nekori.background:8443/image?id=selected.png"
         assertTrue(NovelWebViewHosts.isAppOwned(backgroundUrl))
         assertNull(NovelWebViewBackground.imageId(backgroundUrl))
+
+        val chapterAssetUrl = "https://user@img.nekori.reader:8443/c1/cover.png"
+        assertTrue(NovelWebViewHosts.isAppOwned(chapterAssetUrl))
+        assertNull(NovelWebViewImageCache.parseAssetUrl(chapterAssetUrl))
     }
 }

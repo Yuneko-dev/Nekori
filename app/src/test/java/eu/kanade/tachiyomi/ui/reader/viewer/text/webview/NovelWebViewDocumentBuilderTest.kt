@@ -231,6 +231,20 @@ class NovelWebViewDocumentBuilderTest {
         assertEquals("en", readerLanguageTag(LocaleListCompat.getEmptyLocaleList(), Locale.forLanguageTag("")))
     }
 
+    @Test
+    fun initialHtmlRewritesChapterAssetsToImgNekoriReaderHost() {
+        val html = NovelWebViewDocumentBuilder.assemble(
+            minimalInput(
+                """<html><head><link rel="stylesheet" href="tsundoku-novel-image://styles%2Fbook.css"></head><body><img src="tsundoku-novel-image://images%2Fcover.png"></body></html>""",
+            ).copy(chapter = readerChapter(7, "/c7")),
+        )
+
+        assertFalse(html.contains(NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE))
+        assertTrue(html.contains("https://img.nekori.reader/c7/styles/book.css"))
+        assertTrue(html.contains("https://img.nekori.reader/c7/images/cover.png"))
+        assertTrue(html.contains("https://nekori.reader/assets/reader.js"))
+    }
+
     private fun minimalInput(
         text: String = "<p>Hello</p>",
         isPlainText: Boolean = false,

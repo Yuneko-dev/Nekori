@@ -56,6 +56,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ReaderChapterPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
@@ -2136,18 +2137,25 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
+    internal fun decodeEditedChapterContents(json: String): Map<Long, String> {
+        val array = kotlinx.serialization.json.Json.decodeFromString<kotlinx.serialization.json.JsonArray>(json)
+        val contents = array.associate { item ->
+            val jsonObj = item as kotlinx.serialization.json.JsonObject
+            val id = (jsonObj["id"] as kotlinx.serialization.json.JsonPrimitive).content.toLong()
+            id to NovelWebViewImageCache.fromWebUrls(
+                (jsonObj["content"] as kotlinx.serialization.json.JsonPrimitive).content,
+            )
+        }
+        check(contents.size == array.size)
+        return contents
+    }
+
     private suspend fun persistEditedChapterContent(
         json: String,
         targets: Map<Long, ChapterEditTarget>,
         sourceContext: JsSource.DocumentContext?,
     ) = withIOContext {
-        val array = kotlinx.serialization.json.Json.decodeFromString<kotlinx.serialization.json.JsonArray>(json)
-        val contents = array.associate { item ->
-            val jsonObj = item as kotlinx.serialization.json.JsonObject
-            val id = (jsonObj["id"] as kotlinx.serialization.json.JsonPrimitive).content.toLong()
-            id to (jsonObj["content"] as kotlinx.serialization.json.JsonPrimitive).content
-        }
-        check(contents.size == array.size)
+        val contents = decodeEditedChapterContents(json)
         preview?.let { sample ->
             sample.editedText = contents.getValue(checkNotNull(sample.chapter.chapter.id))
             return@withIOContext

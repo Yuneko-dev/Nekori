@@ -6,7 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal object NovelWebViewHosts {
     fun isAppOwned(url: String): Boolean {
         val host = url.toHttpUrlOrNull()?.host?.trimEnd('.') ?: return false
-        // Custom fonts share the reader host; there is no separate font origin.
-        return host == "nekori.reader" || host == "nekori.background"
+        // Custom fonts share the reader host; chapter assets use a dedicated host to avoid path collisions.
+        return host == "nekori.reader" || host == "nekori.background" || host == NovelWebViewImageCache.ASSET_HOST
     }
 }

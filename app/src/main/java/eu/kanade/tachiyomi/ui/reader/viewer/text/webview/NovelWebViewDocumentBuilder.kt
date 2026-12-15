@@ -57,7 +57,10 @@ internal object NovelWebViewDocumentBuilder {
             // Text remains serialized data; the packaged TS runtime creates text nodes after boot.
             ""
         } else {
-            extractBodyOrFallback(input.processed.text)
+            NovelWebViewImageCache.toWebUrls(
+                extractBodyOrFallback(input.processed.text),
+                chapterId.takeIf { it >= 0 },
+            )
         }
 
         // Every layout needs the same chapter boundary for TTS, selection, summaries and edits.

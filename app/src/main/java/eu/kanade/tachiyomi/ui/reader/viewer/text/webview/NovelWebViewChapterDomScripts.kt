@@ -29,7 +29,13 @@ internal object NovelWebViewChapterDomScripts {
                             put("text", processed.text)
                         } else {
                             put("kind", "html")
-                            put("html", NovelWebViewDocumentBuilder.extractBodyOrFallback(processed.text))
+                            put(
+                                "html",
+                                NovelWebViewImageCache.toWebUrls(
+                                    NovelWebViewDocumentBuilder.extractBodyOrFallback(processed.text),
+                                    chapter.id,
+                                ),
+                            )
                         }
                     },
                 )
