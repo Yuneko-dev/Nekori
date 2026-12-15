@@ -573,8 +573,6 @@
     <string name="source_empty_screen">没有图源</string>
     <string name="action_sort_last_manga_update">检查更新时间</string>
     <string name="action_sort_unread_count">未读章数</string>
-    <string name="split_tall_images_summary">可以改善阅读器的性能</string>
-    <string name="download_notifier_split_page_not_found">分割时未找到第 %d 页</string>
     <string name="download_notifier_split_page_path_not_found">未找到第 %d 页的文件路径</string>
     <string name="pref_reset_viewer_flags">重置各作品阅读器独立设置</string>
     <string name="pref_reset_viewer_flags_summary">重置所有作品的阅读模式和屏幕方向</string>
@@ -676,7 +674,6 @@
     <string name="pref_hide_in_library_items">隐藏已添加到书架的作品</string>
     <string name="action_copy_to_clipboard">复制到剪贴板</string>
     <string name="action_update_category">更新分类</string>
-    <string name="split_tall_images">分割长图</string>
     <string name="overlay_header">标记和按钮</string>
     <string name="pref_page_rotate">旋转横向图片</string>
     <string name="pref_page_rotate_invert">旋转横向图片时反转方向</string>
@@ -915,4 +912,10 @@
     <string name="downloading_with_progress">正在下载… (%d%%)</string>
     <string name="pref_filter_update_categories_details">同时属于包含和排除分类的作品更新将不予显示。</string>
     <string name="pref_filter_upcoming_categories_details">同时属于包含和排除分类的标题将不予显示。</string>
+    <string name="ext_info_warning">警告</string>
+    <string name="ext_content_warning_safe">安全</string>
+    <string name="ext_content_warning_mixed">混合</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">此插件的来源可能包含安全内容和 18+ 内容。</string>
+    <string name="ext_content_warning_nsfw_description">此扩展的来源主要包含 18+ 内容。</string>
 </resources>

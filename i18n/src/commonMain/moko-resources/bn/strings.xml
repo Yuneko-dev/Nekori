@@ -567,7 +567,6 @@
     <string name="pref_update_only_completely_read">অপঠিত অধ্যায়সহ</string>
     <string name="pref_update_only_started">যেগুলো শুরু করা হয়নি</string>
     <string name="webview_data_deleted">ওয়েবভিউ ডাটা মুছা হয়েছে</string>
-    <string name="split_tall_images_summary">পঠন কর্মক্ষমতা উন্নত করে</string>
     <string name="pref_clear_webview_data">ওয়েবভিইউ ডাটা মুছুন</string>
     <string name="multi_lang">বহু</string>
     <string name="pref_library_summary">বিভাগসমূহ, সার্বজনীন হালনাগাদ</string>
@@ -741,7 +740,6 @@
     <string name="download_ahead">অধ্যায় আগাম ডাউনলোড</string>
     <string name="download_ahead_info">শুধু তখনই কাজ করবে যদি বর্তমান আর পরের অধ্যায় আগে থেকেই ডাউনলোড করা থাকে।</string>
     <string name="save_chapter_as_cbz">CBZ আর্কাইভ হিসেবে সেভ হবে</string>
-    <string name="split_tall_images">লম্বা ছবি ভাগ হবে</string>
     <string name="pref_download_concurrent_sources">একসাথে কত সোর্স থেকে ডাউনলোড</string>
     <string name="pref_download_concurrent_pages">একসাথে পাতা ডাউনলোড</string>
     <string name="pref_download_concurrent_pages_summary">প্রতি সোর্স থেকে একসাথে ক’টি পাতা ডাউনলোড হবে</string>

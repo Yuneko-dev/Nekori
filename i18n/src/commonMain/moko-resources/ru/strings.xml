@@ -573,8 +573,6 @@
     <string name="source_empty_screen">Не найдено источников</string>
     <string name="action_sort_last_manga_update">Последняя проверка обновления</string>
     <string name="action_sort_unread_count">Оставшиеся главы</string>
-    <string name="download_notifier_split_page_not_found">Страница %d не найдена, при разделении</string>
-    <string name="split_tall_images_summary">Улучшает производительность читалки</string>
     <string name="download_notifier_split_page_path_not_found">Путь к файлам страницы %d не найден</string>
     <string name="pref_reset_viewer_flags">Сбросить настройки читалки для каждой серии</string>
     <string name="pref_reset_viewer_flags_summary">Сбрасывает режим чтения и ориентацию для всех серий</string>
@@ -676,7 +674,6 @@
     <string name="pref_hide_in_library_items">Скрывать серии, уже находящиеся в библиотеке</string>
     <string name="action_copy_to_clipboard">Копировать в буфер обмена</string>
     <string name="action_update_category">Обновить категорию</string>
-    <string name="split_tall_images">Разделять длинные изображения</string>
     <string name="overlay_header">Наложение</string>
     <string name="pref_page_rotate">Развернуть широкие страницы под размер экрана</string>
     <string name="pref_page_rotate_invert">Отразить ориентацию развёрнутых широких страниц</string>
@@ -938,4 +935,11 @@
     <string name="dual_page_view_never">Никогда</string>
     <string name="dual_page_view_always">Всегда</string>
     <string name="dual_page_view_wide">Когда экран широкий</string>
+    <string name="ext_info_warning">Предупреждение</string>
+    <string name="ext_content_warning_safe">Безопасное</string>
+    <string name="ext_content_warning_mixed">Смешанное</string>
+    <string name="ext_content_warning_nsfw">Для взрослых (18+)</string>
+    <string name="ext_content_warning_mixed_description">Содержимое этого расширения может содержать безопасный и 18+ контент.</string>
+    <string name="ext_content_warning_nsfw_description">Содержимое этого источника нацелено на аудиторию 18+.</string>
+    <string name="information_webview_crashed">WebView перестало работать, и страница была закрыта</string>
 </resources>

@@ -81,7 +81,7 @@ class NovelWebViewStylerTest {
         }
         if (primary != null) {
             every {
-                theme.resolveAttribute(com.google.android.material.R.attr.colorPrimary, any(), true)
+                theme.resolveAttribute(androidx.appcompat.R.attr.colorPrimary, any(), true)
             } answers {
                 secondArg<TypedValue>().data = primary
                 true
@@ -89,7 +89,7 @@ class NovelWebViewStylerTest {
         }
         if (error != null) {
             every {
-                theme.resolveAttribute(com.google.android.material.R.attr.colorError, any(), true)
+                theme.resolveAttribute(androidx.appcompat.R.attr.colorError, any(), true)
             } answers {
                 secondArg<TypedValue>().data = error
                 true

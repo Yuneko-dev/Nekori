@@ -573,8 +573,6 @@
     <string name="source_empty_screen">Kaynak bulunamadı</string>
     <string name="action_sort_last_manga_update">Son güncelleme kontrolü</string>
     <string name="action_sort_unread_count">Okunmamış sayısı</string>
-    <string name="split_tall_images_summary">Okuyucu performansını iyileştirir</string>
-    <string name="download_notifier_split_page_not_found">Bölünürken %d. sayfa bulunamadı</string>
     <string name="download_notifier_split_page_path_not_found">%d. sayfa için dosya yolu bulunamadı</string>
     <string name="pref_reset_viewer_flags">Her seri için okuyucu ayarlarını sıfırla</string>
     <string name="pref_reset_viewer_flags_summary">Tüm serilerin okuma modunu ve yönünü sıfırlar</string>
@@ -676,7 +674,6 @@
     <string name="pref_hide_in_library_items">Zaten kitaplıkta bulunan girdileri gizle</string>
     <string name="action_copy_to_clipboard">Panoya kopyala</string>
     <string name="action_update_category">Kategoriyi güncelle</string>
-    <string name="split_tall_images">Uzun görselleri böl</string>
     <string name="overlay_header">Üstünde göster</string>
     <string name="pref_page_rotate">Geniş sayfaları sığdırmak için döndür</string>
     <string name="pref_page_rotate_invert">Döndürülen geniş sayfaların yönünü ters çevir</string>
@@ -915,4 +912,11 @@
     <string name="downloading_with_progress">İndiriliyor… (%d%%)</string>
     <string name="pref_filter_update_categories_details">Hariç tutulan kategorilerdeki güncellemeler, dahil edilen kategorilerde olsalar bile gösterilmeyecektir.</string>
     <string name="pref_filter_upcoming_categories_details">Hariç tutulan kategorilerdeki girdiler gizlendi. Bu girdiler dahil edilen kategorilerde olsalar bile gösterilmez.</string>
+    <string name="ext_info_warning">Uyarı</string>
+    <string name="ext_content_warning_safe">Güvenli</string>
+    <string name="ext_content_warning_mixed">Karışık</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">Bu uzantının sağladığı kaynaklar güvenli ve 18+ içerik içerebilir.</string>
+    <string name="ext_content_warning_nsfw_description">Bu uzantının sağladığı kaynaklar 18+ içeriklere odaklıdır.</string>
+    <string name="information_webview_crashed">WebView çalışmayı durdurdu ve sayfa kapatıldı</string>
 </resources>

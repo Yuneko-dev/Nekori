@@ -582,10 +582,8 @@
     <string name="ext_info_language">Jazyk</string>
     <string name="ext_info_age_rating">Věkové hodnocení</string>
     <string name="ext_info_version">Verze</string>
-    <string name="split_tall_images_summary">Zlepšuje výkon čtečky</string>
     <string name="pref_reset_viewer_flags_error">Nastavení čtečky se nepodařilo resetovat</string>
     <string name="empty_screen">No, tohle je trapné</string>
-    <string name="download_notifier_split_page_not_found">Stránka %d nebyla při rozdělení nalezena</string>
     <string name="download_notifier_split_page_path_not_found">Nepodařilo se najít cestu k souboru stránky %d</string>
     <string name="pref_navigate_pan">Posunutí širokých snímků</string>
     <string name="action_sort_unread_count">Počet nepřečtených</string>
@@ -676,7 +674,6 @@
     <string name="pref_hide_in_library_items">Skrýt položky, které jsou již v knihovně</string>
     <string name="action_copy_to_clipboard">Zkopírovat do schránky</string>
     <string name="action_update_category">Aktualizovat kategorii</string>
-    <string name="split_tall_images">Rozdělit vysoké obrázky</string>
     <string name="overlay_header">Překrytí</string>
     <string name="pref_page_rotate_invert">Překlopení orientace otočených širokých stránek</string>
     <string name="pref_page_rotate">Otočení širokých stránek tak, aby se vešly</string>
@@ -915,4 +912,11 @@
     <string name="downloading_with_progress">Stahování… (%d%%)</string>
     <string name="pref_filter_update_categories_details">Aktualizace v kategoriích, které byly vyloučeny, se nezobrazí, i když se zároveň nacházejí v některé ze zahrnutých kategorií.</string>
     <string name="pref_filter_upcoming_categories_details">Položky ve vyloučených kategoriích se nezobrazují, i když patří také do některé ze zahrnutých kategorií.</string>
+    <string name="ext_info_warning">Varování</string>
+    <string name="ext_content_warning_safe">Bezpečné</string>
+    <string name="ext_content_warning_mixed">Smíšené</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">Zdroje z tohoto rozšíření mohou obsahovat jak bezpečný obsah, tak obsah určený pro osoby starší 18 let.</string>
+    <string name="ext_content_warning_nsfw_description">Zdroje tohoto rozšíření se zaměřují především na obsah pro osoby starší 18 let.</string>
+    <string name="information_webview_crashed">WebView přestal fungovat a stránka byla zavřena</string>
 </resources>

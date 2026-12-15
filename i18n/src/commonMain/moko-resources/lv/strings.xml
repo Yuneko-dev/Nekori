@@ -360,7 +360,6 @@
     <string name="pref_read_with_volume_keys">Skaļuma regulēšanas taustiņi</string>
     <string name="privacy_policy">Konfidencialitātes politika</string>
     <string name="pref_create_backup_summ">Var izmantot, lai atjaunotu pašreizējo bibliotēku</string>
-    <string name="split_tall_images_summary">Uzlabo lasītāja veiktspēju, sadalot garus lejupielādētus attēlus</string>
     <string name="enhanced_tracking_info">Pakalpojumi, kas nodrošina uzlabotus līdzekļus konkrētiem avotiem. Pievienojot bibliotēkai, ieraksts tiks automātiski izsekots.</string>
     <string name="pref_create_backup">Izveidot dublējumu</string>
     <string name="invalid_backup_file">Nederīgs dublējuma fails</string>
@@ -552,7 +551,6 @@
     <string name="file_picker_error">Nav atrasta failu atlases programma</string>
     <string name="notification_first_add_to_library">Lūdzu, pievienojiet ierakstu savai bibliotēkai, pirms to darāt</string>
     <string name="notification_chapters_single">Nodaļa %1$s</string>
-    <string name="download_notifier_split_page_not_found">Sadalīšanas laikā netika atrasta lapa %d</string>
     <string name="skipped_reason_not_caught_up">Izlaists, jo ir nelasītas nodaļas</string>
     <string name="learn_more">Pieskarieties, lai uzzinātu vairāk</string>
     <string name="update_check_notification_update_available">Ir pieejama jauna versija!</string>
@@ -660,7 +658,6 @@
     <string name="crash_screen_description">%s radās neparedzēta kļūda. Mēs iesakām dalīties ar avārijas žurnālu mūsu atbalsta kanālā Discord lietotnē.</string>
     <string name="pref_page_rotate">Pagrieziet platas lapas, lai tās ietilptu</string>
     <string name="pref_page_rotate_invert">Apvērst orientācija pagrieztām platām lapām</string>
-    <string name="split_tall_images">Sadalīt augstus attēlus</string>
     <string name="pref_hide_in_library_items">Slēpt ierakstus, kas jau ir bibliotēkā</string>
     <string name="track_remove_date_conf_title">Vai noņemt datumu?</string>
     <string name="information_no_manga_category">Kategorija ir tukša</string>

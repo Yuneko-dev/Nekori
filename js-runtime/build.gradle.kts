@@ -62,7 +62,7 @@ dependencies {
     // `implementation`, not `api`: React Native types must not reach :app's own code. The only
     // thing this module exposes is a Kotlin facade
     implementation("com.facebook.react:react-android:$reactNativeVersion")
-    implementation("androidx.webkit:webkit:1.16.0")
+    implementation(libs.androidx.webkit)
     runtimeOnly("com.facebook.hermes:hermes-android:$hermesVersion")
 
     // ...with one hole that has to exist. RNGP generates PackageList.java *into :app* and adds it to

@@ -563,7 +563,6 @@
     <string name="label_downloaded">دانلود شد</string>
     <string name="action_not_now">الان نه</string>
     <string name="action_display_show_continue_reading_button">نمایش دکمه ادامه خواندن</string>
-    <string name="split_tall_images_summary">بهبود کارکرد ابزار خواندن</string>
     <string name="download_ahead_info">اگر قسمت فعلی و بعدی دانلود شده باشند، تنها برای ورودی‌های کتابخانه کار می‌کند</string>
     <string name="missing_storage_permission">اجازه دسترسی به حافظه داده نشده.</string>
     <string name="backup_restore_content_full">داده ها از فایل پشتیبان برگردانده میشوند.
@@ -623,7 +622,6 @@
     <string name="ext_revoke_trust">لغو اعتماد افزونه های ناشناخته</string>
     <string name="pref_page_rotate_invert">جهت چرخش صفحات گسترده را برعکس کن</string>
     <string name="no_location_set">مکان ذخیره سازی تنظیم نشده است</string>
-    <string name="split_tall_images">عکس های بلند را تقسیم کن</string>
     <string name="track_activity_name">ورود به ناضر</string>
     <string name="pref_hide_in_library_items">اجرای داخل کتاب خانه را مخفی کن</string>
     <string name="pref_storage_location">محل زخیره سازی</string>

@@ -118,7 +118,7 @@ object ThemeUtils {
         val accent = resolveColorAttribute(
             context.theme,
             android.util.TypedValue(),
-            com.google.android.material.R.attr.colorPrimary,
+            androidx.appcompat.R.attr.colorPrimary,
             text.toLong(),
         )
         return readableAccentColor(accent, effectiveBackground, text)
@@ -179,7 +179,7 @@ object ThemeUtils {
         val appTheme = context.theme
 
         val mdSysColorPrimary =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorPrimary, 0xFF006A6A)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorPrimary, 0xFF006A6A)
         val mdSysColorOnPrimary =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnPrimary, 0xFFFFFFFF)
         val mdSysColorPrimaryContainer =
@@ -233,7 +233,7 @@ object ThemeUtils {
                 0xFF002020,
             )
         val mdSysColorError =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorError, 0xFFB3261E)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorError, 0xFFB3261E)
         val appSurface = if (readerBgColor ushr 24 == 0xFF) readerBgColor else appColors(context).first
         val readerFeedbackBackground = readerFeedbackBackground(readerBgColor, readerTextColor, appSurface)
         val readerErrorColor = readerErrorColor(

@@ -49,13 +49,13 @@ jobs:
           echo "COMMIT_COUNT=$commit_count" >> "$GITHUB_ENV"
 
       - name: Set up JDK
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version-file: .github/.java-version
           distribution: temurin
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
 
       # The React Native Gradle plugin lives in js-runtime/node_modules, and settings.gradle.kts
       # resolves it by shelling out to `node` during settings evaluation. Without these three steps
@@ -124,7 +124,7 @@ jobs:
 
       - name: Upload signed APKs
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-apks-${{ github.sha }}
           if-no-files-found: error
@@ -137,7 +137,7 @@ jobs:
 
       - name: Create release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'
-        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           repository: Yuneko-dev/Nekori-nightly
           fail_on_unmatched_files: true

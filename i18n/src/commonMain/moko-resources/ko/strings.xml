@@ -573,7 +573,6 @@
     <string name="action_close">닫기</string>
     <string name="pref_clear_webview_data">WebView 데이터 지우기</string>
     <string name="webview_data_deleted">WebView 데이터 삭제됨</string>
-    <string name="split_tall_images_summary">리더 성능 향상</string>
     <string name="ext_info_version">버전</string>
     <string name="ext_info_language">언어</string>
     <string name="reading_list">읽을 목록</string>
@@ -602,7 +601,6 @@
     <string name="cant_open_last_read_chapter">마지막 회차를 열 수 없습니다</string>
     <string name="appwidget_updates_description">최근에 업데이트된 항목 보기</string>
     <string name="on_hold_list">보류 목록</string>
-    <string name="download_notifier_split_page_not_found">분리 중 페이지 %d을 찾을 수 없습니다</string>
     <string name="appwidget_unavailable_locked">앱 잠금 사용 중에는 위젯을 이용할 수 없습니다</string>
     <string name="theme_tidalwave">파도</string>
     <string name="update_already_running">업데이트가 이미 실행 중입니다</string>
@@ -676,7 +674,6 @@
     <string name="action_copy_to_clipboard">클립보드에 복사</string>
     <string name="pref_hide_in_library_items">이미 서재에 있는 항목 숨기기</string>
     <string name="action_update_category">카테고리 업데이트</string>
-    <string name="split_tall_images">긴 이미지 분할</string>
     <string name="overlay_header">오버레이</string>
     <string name="pref_page_rotate">화면에 맞게 넓은 페이지 회전</string>
     <string name="pref_page_rotate_invert">회전된 넓은 페이지의 회전 방향</string>
@@ -915,4 +912,11 @@
     <string name="downloading_with_progress">다운로드 중… (%d%%)</string>
     <string name="pref_filter_update_categories_details">제외된 카테고리 업데이트는 포함되는 카테고리가 있어도 표시되지 않습니다.</string>
     <string name="pref_filter_upcoming_categories_details">제외 범주에 속한 작품은 포함 범주에 속해 있더라도 표시되지 않습니다.</string>
+    <string name="ext_info_warning">경고</string>
+    <string name="ext_content_warning_safe">안전</string>
+    <string name="ext_content_warning_mixed">혼합</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">이 확장 앱에서 제공하는 소스는 안전한 컨텐츠와 18세 이상 컨텐츠를 모두 포함할 수 있습니다.</string>
+    <string name="ext_content_warning_nsfw_description">이 확장 앱의 소스는 주로 18세 이상 컨텐츠로 구성되어 있습니다.</string>
+    <string name="information_webview_crashed">WebView가 정지되어 페이지가 닫혔습니다</string>
 </resources>
