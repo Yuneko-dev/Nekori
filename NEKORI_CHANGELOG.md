@@ -38,6 +38,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Support favorite browse filter presets with drag-and-drop reordering, star toggling, and duplicate preset warnings, plus a selection action bar with Select All and Invert Selection controls.
 - Display distinct `Mixed` and `NSFW` content warning labels in Extensions and extension details.
 - Support DeepSeek's `thinking` toggle in translation provider settings while hiding the inapplicable Reasoning Effort selector.
+- Add a `Skip` version option to app update prompts.
 
 ### Changed
 - Keep optional `hostPermissions` controls off for compatibility with existing plugins. Advanced settings shows a read-only, disabled switch describing the limited API/origin checks and their incomplete network coverage.
@@ -50,6 +51,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Move the Translate and Select browse actions into the source toolbar overflow menu.
 - Apply the `Show NSFW sources` preference reactively for JS plugins across Extensions, Sources, and Global Search without requiring an app restart.
 - Limit Kitsu tracker search results to light novels only.
+- Place `MangaBaka` first in the tracker list.
 
 ### Improved
 - Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.

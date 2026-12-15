@@ -391,7 +391,7 @@ class MangaRestorer(
             .filter { it.url in chaptersByUrl }
             .groupBy { chaptersByUrl.getValue(it.url).id }
             .map { (chapterId, copies) ->
-                val readAt = Date(copies.maxOf { it.lastRead })
+                val readAt = copies.maxOf { it.lastRead }.takeIf { it > 0L }?.let(::Date)
                 val readDuration = copies.sumOf { it.readDuration }
                 val dbHistory = existingHistory[chapterId]
 
@@ -400,7 +400,7 @@ class MangaRestorer(
                 } else {
                     Triple(
                         dbHistory.chapter_id,
-                        Date(max(readAt.time, dbHistory.last_read?.time ?: 0L)),
+                        max(readAt?.time ?: 0L, dbHistory.last_read?.time ?: 0L).takeIf { it > 0L }?.let(::Date),
                         max(readDuration, dbHistory.time_read) - dbHistory.time_read,
                     )
                 }

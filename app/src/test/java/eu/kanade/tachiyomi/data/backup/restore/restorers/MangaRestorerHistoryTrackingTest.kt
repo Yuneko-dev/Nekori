@@ -1,0 +1,245 @@
+package eu.kanade.tachiyomi.data.backup.restore.restorers
+
+import app.cash.sqldelight.async.coroutines.awaitAsList
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import eu.kanade.tachiyomi.data.backup.models.BackupChapter
+import eu.kanade.tachiyomi.data.backup.models.BackupHistory
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.backup.models.BackupTracking
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.ChapterThumbnailColumnAdapter
+import tachiyomi.data.Chapters
+import tachiyomi.data.Database
+import tachiyomi.data.DateColumnAdapter
+import tachiyomi.data.History
+import tachiyomi.data.Mangas
+import tachiyomi.data.MemoColumnAdapter
+import tachiyomi.data.StringListColumnAdapter
+import tachiyomi.data.UpdateStrategyColumnAdapter
+import tachiyomi.data.category.CategoryRepositoryImpl
+import tachiyomi.data.chapter.ChapterRepositoryImpl
+import tachiyomi.data.manga.MangaRepositoryImpl
+import tachiyomi.data.track.TrackRepositoryImpl
+import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.manga.interactor.FetchInterval
+import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
+import tachiyomi.domain.track.interactor.GetTracks
+import tachiyomi.domain.track.interactor.InsertTrack
+import java.util.Date
+
+class MangaRestorerHistoryTrackingTest {
+
+    private class Fixture private constructor(
+        private val driver: JdbcSqliteDriver,
+        val database: Database,
+    ) : AutoCloseable {
+        private val chapters = GetChaptersByMangaId(ChapterRepositoryImpl(database))
+        val getTracks = GetTracks(TrackRepositoryImpl(database))
+        val restorer = MangaRestorer(
+            database = database,
+            getCategories = GetCategories(CategoryRepositoryImpl(database)),
+            getMangaByUrlAndSourceId = GetMangaByUrlAndSourceId(MangaRepositoryImpl(database)),
+            getChaptersByMangaId = chapters,
+            updateManga = mockk(relaxed = true),
+            getTracks = getTracks,
+            insertTrack = InsertTrack(TrackRepositoryImpl(database)),
+            novelStructureRepository = mockk(relaxed = true),
+            fetchInterval = FetchInterval(chapters),
+        )
+
+        override fun close() = driver.close()
+
+        companion object {
+            suspend fun create(): Fixture {
+                val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+                try {
+                    Database.Schema.create(driver).await()
+                    driver.execute(null, "PRAGMA foreign_keys = ON", 0).await()
+                    val database = Database(
+                        driver,
+                        Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
+                        History.Adapter(DateColumnAdapter),
+                        Mangas.Adapter(
+                            genreAdapter = StringListColumnAdapter,
+                            update_strategyAdapter = UpdateStrategyColumnAdapter,
+                            alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                            memoAdapter = MemoColumnAdapter,
+                        ),
+                    )
+                    return Fixture(driver, database)
+                } catch (error: Throwable) {
+                    driver.close()
+                    throw error
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `restoreHistory stores null last_read instead of epoch zero when lastRead is 0L`() = runBlocking {
+        Fixture.create().use { fixture ->
+            val chapter = BackupChapter(url = "/ch1", name = "Chapter 1")
+            val mangaId = fixture.restorer.restore(
+                BackupManga(
+                    source = 91L,
+                    url = "/zero-history",
+                    title = "Zero History",
+                    isNovel = true,
+                    chapters = listOf(chapter),
+                    history = listOf(BackupHistory(url = "/ch1", lastRead = 0L, readDuration = 5_000L)),
+                ),
+                emptyList(),
+            )
+
+            val inserted = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
+            assertNull(inserted.last_read)
+            assertEquals(5_000L, inserted.time_read)
+
+            // Null last_read must survive resetted-history cleanup, unlike Date(0L).
+            fixture.database.historyQueries.removeResettedHistory()
+            val afterCleanup = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList()
+            assertEquals(1, afterCleanup.size)
+
+            fixture.restorer.restore(
+                BackupManga(
+                    source = 91L,
+                    url = "/zero-history",
+                    title = "Zero History",
+                    isNovel = true,
+                    chapters = listOf(chapter),
+                    history = listOf(BackupHistory(url = "/ch1", lastRead = 0L, readDuration = 8_000L)),
+                ),
+                emptyList(),
+            )
+
+            val updated = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
+            assertNull(updated.last_read)
+            assertEquals(8_000L, updated.time_read)
+        }
+    }
+
+    @Test
+    fun `restoreHistory aggregates duplicate history entries by url using max lastRead and sum readDuration`() =
+        runBlocking {
+            Fixture.create().use { fixture ->
+                val chapter = BackupChapter(url = "/ch1", name = "Chapter 1")
+                val mangaId = fixture.restorer.restore(
+                    BackupManga(
+                        source = 91L,
+                        url = "/dup-history",
+                        title = "Dup History",
+                        isNovel = true,
+                        chapters = listOf(chapter),
+                        history = listOf(
+                            BackupHistory(url = "/ch1", lastRead = 1_000L, readDuration = 2_000L),
+                            BackupHistory(url = "/ch1", lastRead = 3_000L, readDuration = 4_500L),
+                        ),
+                    ),
+                    emptyList(),
+                )
+
+                val row = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
+                assertEquals(Date(3_000L), row.last_read)
+                assertEquals(6_500L, row.time_read)
+
+                fixture.restorer.restore(
+                    BackupManga(
+                        source = 91L,
+                        url = "/dup-history",
+                        title = "Dup History",
+                        isNovel = true,
+                        chapters = listOf(chapter),
+                        history = listOf(BackupHistory(url = "/ch1", lastRead = 0L, readDuration = 7_500L)),
+                    ),
+                    emptyList(),
+                )
+
+                val updated = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
+                assertEquals(Date(3_000L), updated.last_read)
+                assertEquals(7_500L, updated.time_read)
+            }
+        }
+
+    @Test
+    fun `restoreTracking preserves existing remoteId and libraryId when advancing lastChapterRead`() = runBlocking {
+        Fixture.create().use { fixture ->
+            val mangaId = fixture.restorer.restore(
+                BackupManga(
+                    source = 91L,
+                    url = "/track-novel",
+                    title = "Track Novel",
+                    isNovel = true,
+                    tracking = listOf(
+                        BackupTracking(
+                            syncId = 1,
+                            libraryId = 111L,
+                            mediaId = 222L,
+                            title = "Track",
+                            lastChapterRead = 3F,
+                        ),
+                    ),
+                ),
+                emptyList(),
+            )
+
+            val initial = fixture.getTracks.await(mangaId).single()
+            assertEquals(222L, initial.remoteId)
+            assertEquals(111L, initial.libraryId)
+            assertEquals(3.0, initial.lastChapterRead)
+
+            fixture.restorer.restore(
+                BackupManga(
+                    source = 91L,
+                    url = "/track-novel",
+                    title = "Track Novel",
+                    isNovel = true,
+                    tracking = listOf(
+                        BackupTracking(
+                            syncId = 1,
+                            libraryId = 999L,
+                            mediaId = 888L,
+                            title = "Track",
+                            lastChapterRead = 8F,
+                        ),
+                    ),
+                ),
+                emptyList(),
+            )
+
+            val advanced = fixture.getTracks.await(mangaId).single()
+            assertEquals(222L, advanced.remoteId)
+            assertEquals(111L, advanced.libraryId)
+            assertEquals(8.0, advanced.lastChapterRead)
+
+            fixture.restorer.restore(
+                BackupManga(
+                    source = 91L,
+                    url = "/track-novel",
+                    title = "Track Novel",
+                    isNovel = true,
+                    tracking = listOf(
+                        BackupTracking(
+                            syncId = 1,
+                            libraryId = 777L,
+                            mediaId = 666L,
+                            title = "Track",
+                            lastChapterRead = 5F,
+                        ),
+                    ),
+                ),
+                emptyList(),
+            )
+
+            val unchanged = fixture.getTracks.await(mangaId).single()
+            assertEquals(222L, unchanged.remoteId)
+            assertEquals(111L, unchanged.libraryId)
+            assertEquals(8.0, unchanged.lastChapterRead)
+        }
+    }
+}
