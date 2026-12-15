@@ -35,6 +35,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add an option to hide infinite-scroll chapter separators, preserving normal paragraph spacing and outer reading margins.
 - Add a standalone novel-reader setting to hide the native WebView scrollbar without hiding the reader's progress slider.
 - Credit Tsundoku and Mihon in the About screen.
+- Support favorite browse filter presets with drag-and-drop reordering, star toggling, and duplicate preset warnings, plus a selection action bar with Select All and Invert Selection controls.
+- Display distinct `Mixed` and `NSFW` content warning labels in Extensions and extension details.
+- Support DeepSeek's `thinking` toggle in translation provider settings while hiding the inapplicable Reasoning Effort selector.
 
 ### Changed
 - Keep optional `hostPermissions` controls off for compatibility with existing plugins. Advanced settings shows a read-only, disabled switch describing the limited API/origin checks and their incomplete network coverage.
@@ -44,6 +47,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add scrolling to the next unread chapter in the displayed list, with an Appearance setting to place chapter-list scroll actions in the overflow menu; toolbar icons are the default.
 - Show a localized chapter-number fallback for blank chapter names across chapter lists, updates, search, reader labels, and downloads; invalid numbers keep the generic chapter label.
 - Keep the reader's text-selection toolbar and system bars visible in immersive mode, except during video fullscreen.
+- Move the Translate and Select browse actions into the source toolbar overflow menu.
+- Apply the `Show NSFW sources` preference reactively for JS plugins across Extensions, Sources, and Global Search without requiring an app restart.
+- Limit Kitsu tracker search results to light novels only.
 
 ### Improved
 - Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.
@@ -56,6 +62,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep download-index invalidation and disk writes ordered, retain the last usable index when enumeration reports a failure, bound automatic scan retries, and add downloaded novels without unnecessary full-tree rescans.
 - Keep submitted Library searches paired with their own metadata and chapter matches, avoid waiting for chapter-name results on explicit non-chapter searches, and avoid repeated category rows from duplicate memberships.
 - Refresh metadata from favorite rows independently of Library aggregates, and avoid invalid range-selection anchors.
+- Paginate Gemini model discovery and filter Gemini and OpenAI model lists to chat and `generateContent`-capable models.
+- Enable SQLite WAL mode with concurrent readers, harden Cloudflare challenge handling with per-host locking and isolated WebView scripts, and surface crashed WebView recovery prompts.
+- Improve chapter recognition for Volume, Part, Roman numeral, and bonus numbering, and preserve existing tracking links and history grouping during backup restores.
+- Improve Settings search group highlighting, Glance updates widget rendering, and scrollable tab badge layout.
 
 ### Removed
 - Remove tracking settings for unsupported APK extensions. Existing tracking records are preserved.
@@ -105,6 +115,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep a delayed layout refresh from undoing page turns or anchor navigation after showing reader feedback.
 - Prevent checkpoint chapters from saving reading progress or being automatically marked as read.
 - Align the statistics time bar for novels outside the library with the other novel rows.
+- Serve reader chapter images from a dedicated `img.nekori.reader` host with path traversal guards, cross-site redirect header stripping, HTML error-page rejection, and improved EPUB CSS `url()` and lazy/`srcset` image handling.
+- Fix AniList, MangaBaka, Shikimori, MangaUpdates, Hikka, and MyAnimeList tracker token refresh, rate limits, UTC date handling, API updates, and `id:` search queries.
+- Fix queued-download cleanup on chapter sync, excluded-category download retention when marking chapters read, duplicate read-chapter deletion, and excluded-scanlator chapter loading in the reader.
+- Confirm before removing entries when unfavoriting, compute missing chapter counts lazily, synchronize library update counts, and prune stale download indicators in Updates.
 
 ## [v0.1.3] - 2026-10-23
 
