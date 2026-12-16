@@ -172,7 +172,7 @@ try {
       theme: shadow.querySelector("media-container").dataset.theme,
       translated: shadow.querySelector("media-fullscreen-button").getAttribute("aria-label"),
     };
-  }), { version: "1.7.3", buffer: 17, capture: false, skip: true, forbidden: 0, theme: "default", translated: "Toàn màn hình" });
+  }), { version: "1.7.5", buffer: 17, capture: false, skip: true, forbidden: 0, theme: "default", translated: "Toàn màn hình" });
   await page.locator("media-container").click({ force: true, position: { x: 20, y: 20 } });
   await page.keyboard.press("m");
   await page.waitForFunction(() => document.querySelector("hlsjs-video")?.muted);

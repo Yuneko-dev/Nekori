@@ -20,9 +20,6 @@ import mihon.core.common.extensions.EMPTY
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Database
-import tachiyomi.data.MemoColumnAdapter
-import tachiyomi.data.StringListColumnAdapter
-import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.data.subscribeToOne
 import tachiyomi.data.subscribeToOneOrNull
@@ -1988,9 +1985,9 @@ class MangaRepositoryImpl(
                 artist = value.artist,
                 author = value.author,
                 description = value.description,
-                genre = genre?.let(StringListColumnAdapter::encode),
+                genre = genre,
                 title = value.title,
-                alternativeTitles = value.alternativeTitles?.let(AlternativeTitlesColumnAdapter::encode),
+                alternativeTitles = value.alternativeTitles,
                 status = value.status,
                 thumbnailUrl = value.thumbnailUrl,
                 favorite = value.favorite,
@@ -2003,12 +2000,12 @@ class MangaRepositoryImpl(
                 coverLastModified = value.coverLastModified,
                 dateAdded = value.dateAdded,
                 mangaId = value.id,
-                updateStrategy = value.updateStrategy?.let(UpdateStrategyColumnAdapter::encode),
+                updateStrategy = value.updateStrategy,
                 version = value.version,
                 isSyncing = 0,
                 notes = value.notes,
                 isNovel = value.isNovel,
-                memo = value.memo?.let(MemoColumnAdapter::encode),
+                memo = value.memo,
             )
         }
         val favoriteChangedIds = mangaUpdates.filter { it.favorite != null }.map { it.id }
@@ -2123,7 +2120,7 @@ class MangaRepositoryImpl(
                                 artist = null,
                                 author = null,
                                 description = null,
-                                genre = normalized.ifEmpty { null }?.let(StringListColumnAdapter::encode),
+                                genre = normalized.ifEmpty { null },
                                 title = null,
                                 alternativeTitles = null,
                                 status = null,

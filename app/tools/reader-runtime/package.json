@@ -14,10 +14,10 @@
     "browser": "node ../reader-background-test.mjs"
   },
   "dependencies": {
-    "@nekori/reader": "file:.reader/70e2754a78c34ce8d3fc057e7ba3b226603d6588.tgz"
+    "@nekori/reader": "file:.reader/dd8a99e3593b418a5033abd599a34b1af98fcb3a.tgz"
   },
   "devDependencies": {
-    "@playwright/test": "1.56.1",
-    "esbuild": "0.25.9"
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2"
   }
 }

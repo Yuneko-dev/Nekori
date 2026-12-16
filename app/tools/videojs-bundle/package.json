@@ -8,12 +8,12 @@
     "test": "node test.mjs"
   },
   "dependencies": {
-    "@videojs/dash-video": "10.0.1",
-    "@videojs/hlsjs-video": "10.0.1",
-    "@videojs/html": "10.0.1",
-    "hls.js": "1.7.3"
+    "@videojs/dash-video": "10.9.0",
+    "@videojs/hlsjs-video": "10.9.0",
+    "@videojs/html": "10.9.0",
+    "hls.js": "1.7.5"
   },
   "devDependencies": {
-    "esbuild": "0.25.9"
+    "esbuild": "0.28.2"
   }
 }

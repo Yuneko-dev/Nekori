@@ -1,0 +1,14 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 2582246bd84bcc716e81dc4d19efaf38b3e7a4d2..130d542dfaf15170915ede03ca983f0de621f904 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -86,9 +86,6 @@ android {
+   buildFeatures {
+     buildConfig true
+     prefab true
+-    // Explicitly disable RenderScript (deprecated since Android 12, removed in AGP 9.0)
+-    // to suppress 'isRenderscriptDebuggable is obsolete' warning. See #802.
+-    renderScript = false
+   }
+ 
+ packagingOptions {

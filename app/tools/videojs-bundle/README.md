@@ -1,6 +1,6 @@
 # Video.js reader bundle
 
-Android ships Video.js 10.0.1 and patched hls.js 1.7.3 as offline classic scripts.
+Android ships Video.js 10.9.0 and patched hls.js 1.7.5 as offline classic scripts.
 [player.js](src/player.js) registers upstream player, skin, HLS and DASH elements and locales.
 `@nekori/reader` owns the player DOM, controls and layout CSS. Video chapters load `hls.min.js`
 before `videojs.min.js`; headless downloads load only the HLS vendor before `download.js`.
@@ -13,7 +13,7 @@ markers, and unwanted Cast/AirPlay/PiP/Remote Playback code. It rejects extra pl
 second hls.js. This checks generated code, not playback or equality with the tracked files.
 
 `npm run build` rewrites `videojs.min.js` and `hls.min.js` in `app/src/main/assets/novel-reader/`.
-Do not edit minified files by hand. The [HLS source patch](../hls-bundle/hls-1.7.3-nekori.patch)
+Do not edit minified files by hand. The [HLS source patch](../hls-bundle/hls-1.7.5-nekori.patch)
 documents the changes applied in the build to the npm distribution. Keep `nekoriCaptureFragments`
 disabled for playback; only the download path has a sink.
 

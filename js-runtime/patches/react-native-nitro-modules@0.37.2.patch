@@ -1,5 +1,5 @@
 diff --git a/android/build.gradle b/android/build.gradle
-index f564aad07f9a1bb91996331a3dafbfeea1b1f0da..7db54ad615745907cab1ca80651ea989df2fd0e4 100644
+index 6c20fc1bf20ec7ef391401d78d23f4390258b913..d93d57e585a9ff20ccb72b0007eb8dcd180c393f 100644
 --- a/android/build.gradle
 +++ b/android/build.gradle
 @@ -21,7 +21,7 @@ def isNewArchitectureEnabled() {
@@ -11,7 +11,11 @@ index f564aad07f9a1bb91996331a3dafbfeea1b1f0da..7db54ad615745907cab1ca80651ea989
  apply from: "./fix-prefab.gradle"
  
  if (isNewArchitectureEnabled()) {
-@@ -126,11 +126,11 @@ android {
+@@ -124,14 +124,15 @@ android {
+   sourceSets {
+     main {
+       java.srcDirs += ["core/main/java"]
++      kotlin.srcDirs += ["core/main/java"]
        if (isNewArchitectureEnabled()) {
          java.srcDirs += [
            // React Codegen files

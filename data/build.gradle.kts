@@ -40,4 +40,6 @@ dependencies {
     implementation(libs.kotlinx.datetime)
 
     api(libs.bundles.sqldelight)
+
+    testImplementation(libs.sqlite.jdbc)
 }

@@ -174,12 +174,12 @@ if ([...bundledInputs].some(([input, bytes]) => bytes > 0 && /skins\/minimal-[^/
 }
 
 const hlsPackage = JSON.parse(await readFile(path.resolve(toolDir, "node_modules/hls.js/package.json"), "utf8"));
-if (hlsPackage.version !== "1.7.3") throw new Error(`Expected hls.js 1.7.3, found ${hlsPackage.version}`);
+if (hlsPackage.version !== "1.7.5") throw new Error(`Expected hls.js 1.7.5, found ${hlsPackage.version}`);
 const videoPackage = JSON.parse(
   await readFile(path.resolve(toolDir, "node_modules/@videojs/html/package.json"), "utf8"),
 );
-if (videoPackage.version !== "10.0.1") {
-  throw new Error(`Expected @videojs/html 10.0.1, found ${videoPackage.version}`);
+if (videoPackage.version !== "10.9.0") {
+  throw new Error(`Expected @videojs/html 10.9.0, found ${videoPackage.version}`);
 }
 
 let hlsSource = await readFile(path.resolve(toolDir, "node_modules/hls.js/dist/hls.js"), "utf8");
@@ -200,7 +200,7 @@ const initPatch = `        if (this.config.nekoriCaptureFragments && tracks.audi
 if (!hlsSource.includes(initAnchor)) throw new Error("hls.js combined init patch anchor changed");
 hlsSource = hlsSource.replace(initAnchor, initAnchor + initPatch);
 
-// hls.js 1.7.3 forwards worker events with instanceNo upstream; no local worker patch.
+// hls.js 1.7.5 forwards worker events with instanceNo upstream; no local worker patch.
 
 const hlsResult = await transform(hlsSource, {
   minify: true,

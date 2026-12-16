@@ -282,8 +282,8 @@ function customLibrary() {
       funding: [],
     },
     {
-      uniqueId: "npm:hls.js@1.7.3",
-      artifactVersion: "1.7.3",
+      uniqueId: "npm:hls.js@1.7.5",
+      artifactVersion: "1.7.5",
       name: "hls.js",
       description:
         "JavaScript HLS client using MediaSourceExtension. Adapted to work within the Nekori application.",

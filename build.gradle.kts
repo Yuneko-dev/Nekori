@@ -24,7 +24,7 @@ plugins {
 
 // Native npm libraries read these root properties instead of the app's Android DSL.
 extra["ndkVersion"] = mihonx.versions.android.ndk.get()
-extra["compileSdkVersion"] = mihonx.versions.android.sdk.compile.get().toInt()
+extra["compileSdkVersion"] = mihonx.versions.android.sdk.compile.get().substringBefore(".").toInt()
 extra["minSdkVersion"] = mihonx.versions.android.sdk.min.get().toInt()
 
 // React Native ships against OkHttp 4.x while the rest of the app is on 5.x. OkHttp 5 keeps the

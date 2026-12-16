@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Database
-import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterSummary
@@ -131,7 +130,7 @@ class ChapterRepositoryImpl(
                 chapterId = chapterUpdate.id,
                 version = chapterUpdate.version,
                 isSyncing = 0,
-                memo = memo?.let(MemoColumnAdapter::encode),
+                memo = memo,
                 thumbnail = chapterUpdate.thumbnail,
                 updateThumbnail = chapterUpdate.updateThumbnail,
             )

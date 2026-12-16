@@ -5,7 +5,6 @@ import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.Database
-import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.novel.model.NovelLayout
@@ -223,7 +222,7 @@ class NovelStructureRepositoryImpl(
                         thumbnail = chapter.thumbnail,
                         updateThumbnail = true,
                         memo = SourceMetadata.chapter(chapter.memo)?.let {
-                            MemoColumnAdapter.encode(SourceMetadata.mergeChapter(existing.memo, it))
+                            SourceMetadata.mergeChapter(existing.memo, it)
                         },
                     )
                     existing.id

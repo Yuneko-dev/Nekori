@@ -135,13 +135,16 @@ abstract class PrepareDevToolsAssets @Inject constructor(
     @get:Internal
     abstract val workingDirectory: DirectoryProperty
 
+    @get:Internal
+    abstract val prepareScript: RegularFileProperty
+
     @TaskAction
     fun prepare() {
         execOperations.exec {
             workingDir = workingDirectory.get().asFile
             commandLine(
                 "node",
-                "app/tools/devtools-lite/prepare-assets.mjs",
+                prepareScript.get().asFile.absolutePath,
                 lockFile.get().asFile.absolutePath,
                 outputDir.get().asFile.absolutePath,
                 cacheDir.get().asFile.absolutePath,
@@ -561,6 +564,7 @@ val prepareDevToolsAssets = tasks.register<PrepareDevToolsAssets>("prepareDevToo
         ),
     )
     scripts.from(toolsDir.file("prepare-assets.mjs"), toolsDir.file("import-assets.mjs"))
+    prepareScript.set(toolsDir.file("prepare-assets.mjs"))
     outputDir.set(layout.buildDirectory.dir("generated/assets/devtools"))
     cacheDir.set(rootProject.layout.projectDirectory.dir(".gradle/devtools-dist"))
     workingDirectory.set(rootProject.layout.projectDirectory)
