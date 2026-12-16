@@ -139,6 +139,59 @@ class NovelWebViewNetworkRequestTest {
         assertNull(result.request)
         assertNotNull(result.response)
         assertNull(result.usedPluginClient)
+        assertEquals("HTTP 403", result.imageErrors["https://source.example/cover.png"])
+    }
+
+    @Test
+    fun `image errors are recorded on HTTP failures and network exceptions and cleared on success`() {
+        val url = "https://source.example/cover.png"
+        val httpError = interceptReaderRequest(
+            url = url,
+            method = "GET",
+            headers = mapOf("Accept" to "image/png"),
+            init = null,
+            responseCode = 404,
+        )
+        assertEquals("HTTP 404", httpError.imageErrors[url])
+
+        val timeoutError = interceptReaderRequest(
+            url = url,
+            method = "GET",
+            headers = mapOf("Accept" to "image/png"),
+            init = null,
+            networkError = java.net.SocketTimeoutException("timeout"),
+        )
+        assertEquals("Timed out", timeoutError.imageErrors[url])
+
+        val recovered = interceptReaderRequest(
+            url = url,
+            method = "GET",
+            headers = mapOf("Accept" to "image/png"),
+            init = null,
+            responseCode = 200,
+            initialImageErrors = mapOf(url to "HTTP 404"),
+        )
+        assertNull(recovered.imageErrors[url])
+
+        val nonImage = interceptReaderRequest(
+            url = "https://source.example/script.js",
+            method = "GET",
+            headers = mapOf("Accept" to "text/javascript"),
+            init = null,
+            responseCode = 500,
+        )
+        assertNull(nonImage.imageErrors["https://source.example/script.js"])
+
+        val saturated = (1..256).associate { "https://source.example/old-$it.png" to "HTTP 404" }
+        val bounded = interceptReaderRequest(
+            url = "https://source.example/new.png",
+            method = "GET",
+            headers = mapOf("Accept" to "image/png"),
+            init = null,
+            responseCode = 404,
+            initialImageErrors = saturated,
+        )
+        assertEquals(mapOf("https://source.example/new.png" to "HTTP 404"), bounded.imageErrors)
     }
 
     @Test
@@ -153,6 +206,7 @@ class NovelWebViewNetworkRequestTest {
         assertNull(result.request)
         assertNotNull(result.response)
         assertNull(result.usedPluginClient)
+        assertEquals("HTTP 403", result.imageErrors["https://source.example/cover.png"])
     }
 
     private fun intercept(

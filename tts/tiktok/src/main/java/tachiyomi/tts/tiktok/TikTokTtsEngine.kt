@@ -168,6 +168,23 @@ class TikTokTtsEngine internal constructor(
         requestCachedOrSynthesize(pending)
     }
 
+    /** Drops any active or paused playback without clearing cached synthesis audio. */
+    fun invalidatePendingPlayback() {
+        val staleSocket = synchronized(lock) {
+            playbackSerial++
+            val previous = pendingPlayback
+            pendingPlayback = null
+            paused = false
+            player?.release()
+            player = null
+            previous?.key
+                ?.let(jobs::remove)
+                ?.takeUnless(SynthesisJob::preload)
+                ?.socket
+        }
+        staleSocket?.cancel()
+    }
+
     fun stop() {
         val sockets = synchronized(lock) {
             generation++

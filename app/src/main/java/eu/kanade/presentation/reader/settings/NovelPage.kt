@@ -56,6 +56,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.util.system.hasDisplayCutout
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -849,6 +850,7 @@ internal fun ColumnScope.NovelTtsTab(screenModel: ReaderSettingsViewModel) {
     val ttsHighlightStyle by screenModel.preferences.novelTtsHighlightStyle.collectAsState()
     val ttsHighlightColor by screenModel.preferences.novelTtsHighlightColor.collectAsState()
     val ttsHighlightTextColor by screenModel.preferences.novelTtsHighlightTextColor.collectAsState()
+    val ttsReadImages by screenModel.preferences.novelTtsReadImages.collectAsState()
     var showHighlightBgColorPicker by remember { mutableStateOf(false) }
     var showHighlightTextColorPicker by remember { mutableStateOf(false) }
 
@@ -902,6 +904,21 @@ internal fun ColumnScope.NovelTtsTab(screenModel: ReaderSettingsViewModel) {
         label = stringResource(TDMR.strings.pref_novel_tts_auto_next),
         pref = screenModel.preferences.novelTtsAutoNextChapter,
     )
+
+    SettingsChipRow(TDMR.strings.pref_novel_tts_read_images) {
+        val selectedMode = TtsImageAnnouncement.wireMode(ttsReadImages)
+        listOf(
+            TtsImageAnnouncement.MODE_OFF to stringResource(TDMR.strings.novel_tts_read_images_off),
+            TtsImageAnnouncement.MODE_IMAGE to stringResource(TDMR.strings.novel_tts_read_images_image),
+            TtsImageAnnouncement.MODE_ALT to stringResource(TDMR.strings.novel_tts_read_images_alt),
+        ).forEach { (value, label) ->
+            FilterChip(
+                selected = selectedMode == value,
+                onClick = { screenModel.preferences.novelTtsReadImages.set(value) },
+                label = { Text(label) },
+            )
+        }
+    }
 
     // Enable TTS highlighting
     ReaderSwitchItem(

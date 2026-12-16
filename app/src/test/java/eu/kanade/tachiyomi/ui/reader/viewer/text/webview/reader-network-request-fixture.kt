@@ -21,11 +21,13 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 
 internal data class InterceptedReaderRequest(
     val request: Request?,
     val response: WebResourceResponse?,
     val usedPluginClient: Boolean?,
+    val imageErrors: Map<String, String> = emptyMap(),
 )
 
 /** Real request construction and document policy; only the source snapshot and HTTP transport are fixtures. */
@@ -36,6 +38,9 @@ internal fun interceptReaderRequest(
     init: JsImageRequestInit?,
     withRequestScope: Boolean = true,
     closeScope: Boolean = false,
+    responseCode: Int = 200,
+    networkError: Throwable? = null,
+    initialImageErrors: Map<String, String> = emptyMap(),
 ): InterceptedReaderRequest {
     val parsed = URI(url)
     val uri = mockk<Uri>()
@@ -65,8 +70,9 @@ internal fun interceptReaderRequest(
     fun client(plugin: Boolean) = OkHttpClient.Builder().addInterceptor { chain ->
         captured = chain.request()
         usedPluginClient = plugin
+        networkError?.let { throw it }
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-            .code(200).message("OK").body(body).build()
+            .code(responseCode).message(if (responseCode == 200) "OK" else "Error").body(body).build()
     }.build()
     val network = mockk<NetworkHelper>(relaxed = true) {
         every { client } returns client(false)
@@ -85,15 +91,17 @@ internal fun interceptReaderRequest(
     every { viewer["interceptNetworkRequest"](any<WebResourceRequest>()) } answers { callOriginal() }
     fun setField(name: String, value: Any?) = NovelWebViewViewer::class.java.getDeclaredField(name)
         .apply { isAccessible = true }.set(viewer, value)
+    val imageErrors = ConcurrentHashMap(initialImageErrors)
     setField("activity", activity)
     setField("currentSourceContext", context)
     setField("documentRequestScope", scope)
+    setField("imageErrors", imageErrors)
     return try {
         val response = NovelWebViewViewer::class.java
             .getDeclaredMethod("interceptNetworkRequest", WebResourceRequest::class.java)
             .apply { isAccessible = true }
             .invoke(viewer, resourceRequest) as WebResourceResponse?
-        InterceptedReaderRequest(captured, response, usedPluginClient)
+        InterceptedReaderRequest(captured, response, usedPluginClient, imageErrors.toMap())
     } finally {
         // Android's local unit-test response stub does not retain the InputStream constructor argument.
         body.close()

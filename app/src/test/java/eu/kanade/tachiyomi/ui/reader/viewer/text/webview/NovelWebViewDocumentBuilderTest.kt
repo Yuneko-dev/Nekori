@@ -245,6 +245,15 @@ class NovelWebViewDocumentBuilderTest {
         assertTrue(html.contains("https://nekori.reader/assets/reader.js"))
     }
 
+    @Test
+    fun blockMediaHidesImageErrorBoxesAlongWithMediaElements() {
+        val html = NovelWebViewDocumentBuilder.assemble(minimalInput(blockMedia = true))
+        assertTrue(html.contains("nekori-image-error"))
+        assertTrue(
+            html.contains("img, video, audio, source, svg, image, nekori-image-error { display: none !important; }"),
+        )
+    }
+
     private fun minimalInput(
         text: String = "<p>Hello</p>",
         isPlainText: Boolean = false,

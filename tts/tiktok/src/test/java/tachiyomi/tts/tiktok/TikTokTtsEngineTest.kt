@@ -116,6 +116,38 @@ class TikTokTtsEngineTest {
         fixture.close()
     }
 
+    @Test
+    fun `invalidatePendingPlayback releases paused player cancels in-flight fetch and keeps cache`() {
+        val fixture = Fixture()
+        fixture.engine.speak("hello", VOICE, 1f, 1f, "u1", fixture.listener)
+        fixture.connection(0).apply {
+            binary(byteArrayOf(1, 2))
+            finish()
+        }
+        val player = fixture.players.single()
+
+        fixture.engine.pause()
+        fixture.engine.invalidatePendingPlayback()
+
+        assertTrue(player.released)
+        assertFalse(fixture.engine.isSpeaking)
+        assertEquals(1, fixture.engine.cachedEntryCount())
+        fixture.engine.resume()
+        assertEquals(0, player.resumeCount)
+        assertFalse(fixture.engine.isSpeaking)
+
+        fixture.engine.speak("in-flight", VOICE, 1f, 1f, "u2", fixture.listener)
+        val pendingSocket = fixture.connection(1)
+        fixture.engine.invalidatePendingPlayback()
+        assertTrue(pendingSocket.socket.cancelled)
+        pendingSocket.binary(byteArrayOf(9, 9))
+        pendingSocket.finish()
+        assertEquals(listOf("u1"), fixture.started)
+        assertTrue(fixture.done.isEmpty())
+        assertTrue(fixture.errors.isEmpty())
+        fixture.close()
+    }
+
     private class Fixture : AutoCloseable {
         val connections = CopyOnWriteArrayList<Connection>()
         val players = CopyOnWriteArrayList<FakePlayer>()
@@ -186,6 +218,7 @@ class TikTokTtsEngineTest {
 
     private class FakePlayer(val data: ByteArray, private val onDone: () -> Unit) : PcmPlayer {
         var playing = false
+        var released = false
         var pauseCount = 0
         var resumeCount = 0
         override val isPlaying get() = playing
@@ -201,6 +234,7 @@ class TikTokTtsEngineTest {
             playing = true
         }
         override fun release() {
+            released = true
             playing = false
         }
         fun finish() {

@@ -187,6 +187,7 @@ class NovelWebViewScrollbarTest {
             onChapterReloadRequested = { error("Scrollbar visibility must not reload the chapter") },
             onBlockMediaChanged = { error("Scrollbar visibility must not change media policy") },
             onTtsSettingsChanged = { error("Scrollbar visibility must not change TTS settings") },
+            onTtsImageModeChanged = { error("Scrollbar visibility must not change TTS image mode") },
             onTtsEngineChanged = { error("Scrollbar visibility must not change TTS engine") },
             onScrollbarVisibilityChanged = { styler.updateScrollbarVisibility() },
         ).observe()

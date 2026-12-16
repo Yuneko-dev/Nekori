@@ -396,6 +396,11 @@
     <string name="pref_novel_tts_voice">Voice</string>
     <string name="novel_tts_advanced_settings_info">Open the reader settings while reading to customize highlighting, auto-start, and other advanced TTS options.</string>
     <string name="pref_novel_tts_auto_next">Auto-play next chapter</string>
+    <string name="pref_novel_tts_read_images">Read images</string>
+    <string name="novel_tts_read_images_off">Off</string>
+    <string name="novel_tts_read_images_image">\"Image\"</string>
+    <string name="novel_tts_read_images_alt">Image + alt text</string>
+    <string name="novel_tts_image_label">Image</string>
     <string name="novel_tts_playback_error">Text-to-speech failed: %s</string>
 
     <!-- Translation Settings -->
@@ -712,6 +717,10 @@
     <string name="novel_chapter_translating_from_cache">Loading translation from downloads…</string>
     <string name="novel_reader_renderer_gone">The reader ran out of memory. Reopen the chapter to continue.</string>
     <string name="novel_error_copied">Copied</string>
+    <string name="novel_image_failed">Image failed to load</string>
+    <string name="novel_image_copy_link">Copy link</string>
+    <string name="novel_image_link_copied">Image link copied</string>
+    <string name="novel_image_missing_file">Not in the chapter\'s files</string>
     <string name="novel_error_tap_to_dismiss">tap to dismiss</string>
     <string name="novel_error_technical_details">Technical details</string>
     <string name="novel_error_empty_chapter">Chapter is empty — the source returned no text. Try refreshing or checking the source/extension.</string>

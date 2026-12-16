@@ -16,6 +16,7 @@ internal class NovelWebViewPreferenceObserver(
     private val onChapterReloadRequested: () -> Unit,
     private val onBlockMediaChanged: (Boolean) -> Unit,
     private val onTtsSettingsChanged: () -> Unit,
+    private val onTtsImageModeChanged: () -> Unit,
     private val onTtsEngineChanged: () -> Unit,
     private val onScrollbarVisibilityChanged: () -> Unit,
 ) {
@@ -100,6 +101,12 @@ internal class NovelWebViewPreferenceObserver(
                 preferences.novelTtsPitch.changes().drop(1),
             )
                 .collect { onTtsSettingsChanged() }
+        }
+
+        scope.launch {
+            preferences.novelTtsReadImages.changes()
+                .drop(1)
+                .collect { onTtsImageModeChanged() }
         }
 
         scope.launch {

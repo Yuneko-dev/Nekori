@@ -76,6 +76,7 @@ class TtsController(
     @Volatile var ttsResumeChunkIndex: Int = 0
     private var playbackGeneration = 0L
     private var completedGeneration = -1L
+    private var needsRespeakOnResume = false
     var ttsViewportParagraphIndex: Int = 0
     var hasViewportStartOverride: Boolean = false
     var pendingStartRequest: StartRequest? = null
@@ -219,7 +220,7 @@ class TtsController(
 
     private fun utteranceId(chunkIndex: Int) = "$UTTERANCE_PREFIX$playbackGeneration:$chunkIndex"
 
-    fun speak(text: String, chapterIndex: Int = 0, chapterId: Long? = null) {
+    fun speak(text: String, chapterIndex: Int = 0, chapterId: Long? = null, stayPaused: Boolean = false) {
         val engineUnavailable = if (usesTikTok()) tikTokTts == null else tts == null
         if (!ttsInitialized || engineUnavailable) {
             logcat(LogPriority.WARN) { "TTS not initialized, cannot speak" }
@@ -230,6 +231,7 @@ class TtsController(
         playbackGeneration++
         applySettings()
         ttsPaused = false
+        needsRespeakOnResume = false
 
         val maxLength = TextToSpeech.getMaxSpeechInputLength().takeIf { it > 0 } ?: 4000
         val paragraphs = text.lineSequence()
@@ -273,7 +275,22 @@ class TtsController(
         }
         hasViewportStartOverride = false
 
-        speakChunksFrom(startIndex.coerceIn(0, (ttsChunks.size - 1).coerceAtLeast(0)))
+        val clampedStart = startIndex.coerceIn(0, (ttsChunks.size - 1).coerceAtLeast(0))
+        ttsCurrentChunkIndex = clampedStart
+        if (stayPaused) {
+            // Rebuilt chunks replace whatever was paused; resume() must queue them fresh.
+            ttsPaused = true
+            ttsResumeChunkIndex = clampedStart
+            needsRespeakOnResume = true
+            if (usesTikTok()) {
+                tikTokTts?.invalidatePendingPlayback()
+            } else {
+                tts?.stop()
+            }
+            return
+        }
+
+        speakChunksFrom(clampedStart)
     }
 
     fun speakChunksFrom(startIndex: Int) {
@@ -311,6 +328,7 @@ class TtsController(
     fun pause() {
         if (ttsInitialized && isSpeaking()) {
             ttsPaused = true
+            needsRespeakOnResume = false
             ttsResumeChunkIndex = ttsCurrentChunkIndex
             if (usesTikTok()) {
                 tikTokTts?.pause()
@@ -324,7 +342,9 @@ class TtsController(
     fun resume() {
         if (ttsPaused && ttsChunks.isNotEmpty()) {
             ttsPaused = false
-            if (usesTikTok()) {
+            val respeak = needsRespeakOnResume
+            needsRespeakOnResume = false
+            if (usesTikTok() && !respeak) {
                 tikTokTts?.resume()
             } else {
                 speakChunksFrom(ttsResumeChunkIndex)
@@ -336,6 +356,7 @@ class TtsController(
         playbackGeneration++
         isTtsAutoPlay = false
         ttsPaused = false
+        needsRespeakOnResume = false
         pendingStartRequest = null
         ttsChunks = emptyList()
         ttsChunkParagraphIndexes = emptyList()
@@ -385,6 +406,7 @@ class TtsController(
         ttsResumeChunkIndex = target
         ttsCurrentChunkIndex = target
         ttsPaused = false
+        needsRespeakOnResume = false
         if (!usesTikTok()) {
             playbackGeneration++
             tts?.stop()
@@ -465,6 +487,7 @@ class TtsController(
         tikTokTts?.close()
         tikTokTts = null
         ttsInitialized = false
+        needsRespeakOnResume = false
         activeEngine = null
         boundSystemDefault = null
     }

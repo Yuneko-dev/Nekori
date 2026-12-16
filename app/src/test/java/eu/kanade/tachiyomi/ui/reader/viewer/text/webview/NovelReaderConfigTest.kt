@@ -70,6 +70,11 @@ class NovelReaderConfigTest {
             fun config(mode: String, content: ProcessedContent?) =
                 method.invoke(viewer, "doc", mode, null, content) as JsonObject
             val reader = config("reader", ProcessedContent("hello", true, null))
+            val strings = reader.getValue("strings").jsonObject
+            assertEquals("label", strings.getValue("ttsImageLabel").jsonPrimitive.content)
+            assertEquals("label", strings.getValue("imageFailed").jsonPrimitive.content)
+            assertEquals("label", strings.getValue("imageRetry").jsonPrimitive.content)
+            assertEquals("label", strings.getValue("imageCopyLink").jsonPrimitive.content)
             assertEquals("hello", reader.getValue("initialContent").jsonObject.getValue("text").jsonPrimitive.content)
             assertEquals("0.0", reader.getValue("layout").jsonObject.getValue("threshold").toString())
             assertEquals("true", reader.getValue("layout").jsonObject.getValue("vertical").toString())

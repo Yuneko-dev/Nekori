@@ -2,17 +2,22 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import eu.kanade.tachiyomi.ui.reader.setting.NovelTtsEngine
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.tts.tiktok.TikTokTtsEngine
 
 class TtsControllerTextTest {
     private lateinit var preferences: ReaderPreferences
@@ -102,5 +107,51 @@ class TtsControllerTextTest {
         controller.speak("Alpha.\nBeta.")
         verify(exactly = 2) { engine.speak("Alpha.", TextToSpeech.QUEUE_FLUSH, null, any()) }
         verify(exactly = 2) { engine.speak("Beta.", TextToSpeech.QUEUE_ADD, null, any()) }
+    }
+
+    @Test
+    fun `stayPaused rebuild with TikTok invalidates stale playback and resume speaks rebuilt chunk`() = withEngine {
+        val tikTok = mockk<TikTokTtsEngine>(relaxed = true)
+        every { preferences.novelTtsTikTokVoice.get() } returns "BV074_streaming"
+        every { tikTok.isSpeaking } returns true
+        TtsController::class.java.getDeclaredField("tikTokTts").apply { isAccessible = true }.set(controller, tikTok)
+        TtsController::class.java.getDeclaredField("activeEngine").apply { isAccessible = true }
+            .set(controller, NovelTtsEngine.TikTok)
+
+        val firstUtteranceId = slot<String>()
+        every { tikTok.speak("First.", any(), any(), any(), capture(firstUtteranceId), any()) } returns Unit
+        controller.speak("First.\nSecond.")
+        controller.ttsCurrentChunkIndex = 1
+        controller.pause()
+        verify(exactly = 1) { tikTok.pause() }
+
+        // Rebuild while paused (e.g. novelTtsReadImages changed) must invalidate old TikTok playback.
+        controller.ttsViewportParagraphIndex = 1
+        controller.hasViewportStartOverride = true
+        controller.speak("First.\nImage. Second.", stayPaused = true)
+
+        assertTrue(controller.isPaused())
+        assertEquals(1, controller.ttsResumeChunkIndex)
+        verify(exactly = 1) { tikTok.invalidatePendingPlayback() }
+        verify(exactly = 0) { tikTok.speak("Image. Second.", any(), any(), any(), any(), any()) }
+
+        // Resume must queue the rebuilt chunk under the new playback generation instead of tikTok.resume().
+        val rebuiltUtteranceId = slot<String>()
+        every { tikTok.speak("Image. Second.", any(), any(), any(), capture(rebuiltUtteranceId), any()) } returns Unit
+        controller.resume()
+
+        assertFalse(controller.isPaused())
+        verify(exactly = 0) { tikTok.resume() }
+        verify(exactly = 1) { tikTok.speak("Image. Second.", any(), any(), any(), any(), any()) }
+        assertNotEquals(
+            firstUtteranceId.captured.substringBefore(':'),
+            rebuiltUtteranceId.captured.substringBefore(':'),
+        )
+        assertTrue(rebuiltUtteranceId.captured.endsWith(":1"))
+
+        // A normal pause/resume without rebuilding still uses TikTokTtsEngine.resume().
+        controller.pause()
+        controller.resume()
+        verify(exactly = 1) { tikTok.resume() }
     }
 }

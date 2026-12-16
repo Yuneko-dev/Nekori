@@ -1,10 +1,16 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal object NovelWebViewTtsDomScripts {
-    fun extractText(chapterId: Long?) = command("tts.extractText") {
+    fun extractText(chapterId: Long?, readImages: String = TtsImageAnnouncement.MODE_OFF) = command("tts.extractText") {
+        putChapterId(chapterId)
+        put("readImages", TtsImageAnnouncement.wireMode(readImages))
+    }
+
+    fun hasImages(chapterId: Long?) = command("tts.hasImages") {
         putChapterId(chapterId)
     }
 

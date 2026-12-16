@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.NovelReadingLayout
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -83,6 +84,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
             readerPref.novelTtsEngine,
             readerPref.novelTtsVoice,
             readerPref.novelTtsTikTokVoice,
+            readerPref.novelTtsReadImages,
             readerPref.novelStatusBarOrder,
             readerPref.navigationModeNovel,
             readerPref.novelNavInverted,
@@ -910,6 +912,16 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     preference = readerPreferences.novelTtsAutoNextChapter,
                     title = stringResource(TDMR.strings.settings_reader_tts_auto_next_title),
                     subtitle = stringResource(TDMR.strings.settings_reader_tts_auto_next_summary),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = readerPreferences.novelTtsReadImages,
+                    entries = mapOf(
+                        TtsImageAnnouncement.MODE_OFF to stringResource(TDMR.strings.novel_tts_read_images_off),
+                        TtsImageAnnouncement.MODE_IMAGE to stringResource(TDMR.strings.novel_tts_read_images_image),
+                        TtsImageAnnouncement.MODE_ALT to stringResource(TDMR.strings.novel_tts_read_images_alt),
+                    ),
+                    title = stringResource(TDMR.strings.pref_novel_tts_read_images),
+                    subtitleProvider = { value, entries -> entries[TtsImageAnnouncement.wireMode(value)] },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsBackgroundPlayback,

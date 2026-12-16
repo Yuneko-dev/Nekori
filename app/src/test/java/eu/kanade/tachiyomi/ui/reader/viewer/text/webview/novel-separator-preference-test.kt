@@ -40,6 +40,7 @@ class NovelSeparatorPreferenceTest {
             onChapterReloadRequested = { reloads++ },
             onBlockMediaChanged = {},
             onTtsSettingsChanged = {},
+            onTtsImageModeChanged = {},
             onTtsEngineChanged = {},
             onScrollbarVisibilityChanged = {},
         ).observe()

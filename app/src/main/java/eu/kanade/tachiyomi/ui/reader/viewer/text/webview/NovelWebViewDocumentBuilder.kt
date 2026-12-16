@@ -48,7 +48,7 @@ internal object NovelWebViewDocumentBuilder {
         val chapterNumber = chapterModel?.chapter_number ?: -1f
         val chapterPath = chapterModel?.url.orEmpty()
         val mediaBlockCss = if (input.blockMedia) {
-            "img, video, audio, source, svg, image { display: none !important; }"
+            "img, video, audio, source, svg, image, nekori-image-error { display: none !important; }"
         } else {
             ""
         }

@@ -367,6 +367,11 @@
     <string name="pref_novel_tts_voice">Giọng đọc</string>
     <string name="novel_tts_advanced_settings_info">Mở cài đặt trình đọc khi đang đọc để tùy chỉnh tô sáng, tự động bắt đầu và các tùy chọn TTS nâng cao khác.</string>
     <string name="pref_novel_tts_auto_next">Tự động đọc chương tiếp theo</string>
+    <string name="pref_novel_tts_read_images">Đọc ảnh</string>
+    <string name="novel_tts_read_images_off">Tắt</string>
+    <string name="novel_tts_read_images_image">\"Hình ảnh\"</string>
+    <string name="novel_tts_read_images_alt">Hình ảnh + văn bản thay thế</string>
+    <string name="novel_tts_image_label">Hình ảnh</string>
     <string name="novel_tts_playback_error">Chuyển văn bản thành giọng nói thất bại: %s</string>
 
     <!-- Translation Settings -->
@@ -680,6 +685,10 @@
     <string name="novel_chapter_translating_from_cache">Đang tải bản dịch từ mục tải xuống…</string>
     <string name="novel_reader_renderer_gone">Trình đọc đã hết bộ nhớ. Hãy mở lại chương để tiếp tục.</string>
     <string name="novel_error_copied">Đã sao chép</string>
+    <string name="novel_image_failed">Không thể tải ảnh</string>
+    <string name="novel_image_copy_link">Sao chép liên kết</string>
+    <string name="novel_image_link_copied">Đã sao chép liên kết ảnh</string>
+    <string name="novel_image_missing_file">Không có trong tệp của chương</string>
     <string name="novel_error_tap_to_dismiss">chạm để đóng</string>
     <string name="novel_error_technical_details">Chi tiết kỹ thuật</string>
     <string name="novel_error_no_anchor_chapter">Không có chương để tiếp tục cuộn vô hạn</string>

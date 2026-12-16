@@ -79,6 +79,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
@@ -136,6 +137,7 @@ import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
@@ -156,6 +158,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         const val AUTO_SCROLL_START_VERIFY_MS = 400L
         val SUMMARY_ACTIONS = setOf("cancel", "close", "regenerate")
         val IMAGE_URL_REGEX = Regex("\\.(?:avif|gif|jpe?g|png|svg|webp)$", RegexOption.IGNORE_CASE)
+        const val MAX_IMAGE_ERRORS = 256
         const val AUTO_SCROLL_MAX_START_ATTEMPTS = 3
     }
 
@@ -283,6 +286,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // Set while a media reload re-renders the chapter a paused TTS session is on, so the session survives.
     private var keepPausedTtsOnReload = false
     private val imageCache = NovelWebViewImageCache(activity.cacheDir, scope)
+    private val imageErrors = ConcurrentHashMap<String, String>()
+    private var ttsStartGeneration = 0
+    private var ttsChunksImageMode: String? = null
+    private var pendingImageModeRestart: Pair<Int, Int>? = null
 
     private var lastSavedProgress = 0f
 
@@ -879,7 +886,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     val fallbackChapter = activity.viewModel.state.value.viewerChapters?.currChapter
                     val fallbackChapterId = currentPage?.chapter?.chapter?.id ?: fallbackChapter?.chapter?.id
                     val fallbackLoader = fallbackChapter?.pageLoader
-                    imageCache.intercept(url, fallbackChapterId, fallbackLoader, fallbackChapter)?.let { return it }
+                    imageCache.intercept(url, fallbackChapterId, fallbackLoader, fallbackChapter)?.let {
+                        imageErrors.remove(url)
+                        return it
+                    }
+                    if (url.startsWith(NovelWebViewImageCache.ASSET_URL_PREFIX) ||
+                        url.startsWith(NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE)
+                    ) {
+                        recordImageError(url, activity.stringResource(TDMR.strings.novel_image_missing_file))
+                    }
                     // Valid local routes have already had their chance; a miss must not reach either network stack.
                     if (NovelWebViewHosts.isAppOwned(url)) {
                         return WebResourceResponse(
@@ -1204,7 +1219,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 "feedback.retry" -> if (!isDestroyed) {
                     if (webChapterIsError) retryCurrentChapter() else inlineFeedback.retryPendingError()
                 }
-                "clipboard.copy" -> payload.string("text")?.let(::copyToClipboard)
+                "clipboard.copy" -> payload.string("text")?.let { text ->
+                    copyToClipboard(text, payload.string("kind"))
+                }
                 "media.playLocalVideo" -> launchLocalVideo(force = true)
                 "navigation.openNext" -> activity.loadNextChapter()
                 "navigation.previous" -> activity.loadPreviousChapter()
@@ -1230,6 +1247,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     protectedMediaPlaybackArmed = !incognito && protectedMediaPlaybackOrigin != null
                     reply(JsonPrimitive(protectedMediaPlaybackArmed))
                 }
+            }
+            "image.errorReason" -> {
+                val reason = payload.string("url")?.let(imageErrors::get)
+                reply(reason?.let(::JsonPrimitive) ?: JsonNull)
             }
             else -> reply(null)
         }
@@ -1418,10 +1439,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (activity.viewModel.reloadChapter(fromSource = shouldRetryFromSource(page))) showLoadingIndicator()
     }
 
-    private fun copyToClipboard(text: String) {
+    private fun copyToClipboard(text: String, kind: String? = null) {
+        val isImage = kind == "image"
         val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("error", text))
-        activity.toast(activity.stringResource(TDMR.strings.novel_error_copied))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(if (isImage) "image" else "error", text))
+        val toastRes = if (isImage) TDMR.strings.novel_image_link_copied else TDMR.strings.novel_error_copied
+        activity.toast(activity.stringResource(toastRes))
     }
 
     private fun JsonObject.string(key: String): String? =
@@ -1498,7 +1521,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             onTtsSettingsChanged = {
                 if (ttsController.ttsInitialized) ttsController.applySettings()
             },
+            onTtsImageModeChanged = ::restartTtsForImageModeChange,
             onTtsEngineChanged = {
+                ++ttsStartGeneration
+                pendingImageModeRestart = null
+                ttsChunksImageMode = null
                 ttsController.onEngineChanged()
                 dispatchTtsState()
             },
@@ -1591,6 +1618,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.destroy()
         curlController.destroy()
         imageCache.clear()
+        imageErrors.clear()
         retireDocumentPolicy()
         proxyServer?.close()
         proxyServer = null
@@ -2146,6 +2174,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         beginDocumentTransition(chapter != null)
         activity.closeFindInPage(this)
         inlineFeedback.clear()
+        imageErrors.clear()
         nextLoadRequiresManualRetry = false
 
         val chapterModel = chapter?.chapter
@@ -2320,7 +2349,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             name.equals("Accept", ignoreCase = true) && value.contains("image/", ignoreCase = true)
         }
         val looksLikeImage = IMAGE_URL_REGEX.containsMatchIn(request.url.path.orEmpty())
-        val imageRequestInit = if (acceptsImages || looksLikeImage) {
+        val isImageRequest = acceptsImages || looksLikeImage
+        val imageRequestInit = if (isImageRequest) {
             currentSourceContext?.imageRequestInit
         } else {
             null
@@ -2357,6 +2387,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 requestOwner?.release(call)
                 throw error
             }
+            if (isImageRequest) {
+                if (response.isSuccessful) {
+                    imageErrors.remove(url)
+                } else if (response.code >= 400) {
+                    recordImageError(url, "HTTP ${response.code}")
+                }
+            }
             val responseBody = response.body
             val contentType = responseBody.contentType()
             WebResourceResponse(
@@ -2378,6 +2415,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             )
         }.getOrElse { error ->
             val denied = error is ChapterRequestDeniedException
+            if (isImageRequest) recordImageError(url, formatImageRequestError(error))
             logcat(LogPriority.WARN) { "Failed to load a reader resource (${error.javaClass.simpleName})" }
             WebResourceResponse(
                 "text/plain",
@@ -2473,6 +2511,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     put("videoNextPlay", activity.stringResource(TDMR.strings.video_next_play))
                     put("videoSkipIntro", activity.stringResource(TDMR.strings.video_skip_intro))
                     put("close", activity.stringResource(MR.strings.action_close))
+                    put("ttsImageLabel", activity.stringResource(TDMR.strings.novel_tts_image_label))
+                    put("imageFailed", activity.stringResource(TDMR.strings.novel_image_failed))
+                    put("imageRetry", activity.stringResource(MR.strings.action_retry))
+                    put("imageCopyLink", activity.stringResource(TDMR.strings.novel_image_copy_link))
                 },
             )
             put("autoSaveInterval", 5_000)
@@ -2955,6 +2997,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsAutoStartOnLoad = false
         resumeTtsAfterRestore = false
         pendingTtsParagraphIndex = null
+        ++ttsStartGeneration
+        pendingImageModeRestart = null
+        ttsChunksImageMode = null
         cancelTtsChapterPreparation()
         ttsController.stop()
         dispatchTtsState()
@@ -3755,14 +3800,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val (chapterIdx, chapterId) = getTtsChapterContext()
-        executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId)) { result ->
-            if (!isTtsEnabled || !ttsController.isTtsAutoPlay || getTtsChapterContext().second != chapterId) {
+        val generation = ++ttsStartGeneration
+        pendingImageModeRestart = null
+        val imageMode = currentTtsImageMode()
+        executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId, imageMode)) { result ->
+            if (generation != ttsStartGeneration || !isTtsEnabled || !ttsController.isTtsAutoPlay ||
+                getTtsChapterContext().second != chapterId
+            ) {
                 return@executeReaderCommand
             }
             val text = unescapeJsResult(result ?: return@executeReaderCommand)
 
             if (text.isNotBlank() && text != "null") {
                 logcat(LogPriority.DEBUG) { "TTS (WebView): Starting to speak ${text.length} characters" }
+                ttsChunksImageMode = imageMode
                 ttsController.speak(text, chapterIdx, chapterId)
 
                 preFetchNextChapterForTts()
@@ -3780,6 +3831,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         resumeTtsAfterRestore = false
         pendingTtsAutoStartOnLoad = false
         pendingTtsParagraphIndex = null
+        ++ttsStartGeneration
+        pendingImageModeRestart = null
+        ttsChunksImageMode = null
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
         cancelTtsChapterPreparation()
@@ -3802,6 +3856,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
+        ++ttsStartGeneration
+        pendingImageModeRestart = null
         ttsController.pause()
         dispatchTtsState()
     }
@@ -3809,6 +3865,42 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun resumeTts() {
         if (!isTtsEnabled) return
         resetReadingEndProof()
+        val chunksImageMode = ttsChunksImageMode
+        val targetImageMode = currentTtsImageMode()
+        if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() &&
+            chunksImageMode != null && chunksImageMode != targetImageMode
+        ) {
+            val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: run {
+                ttsChunksImageMode = targetImageMode
+                ttsController.resume()
+                dispatchTtsState()
+                return
+            }
+            // A pause during an in-flight image-mode restart leaves chunks from the previous mode.
+            // Rebuild before resuming when the chapter has images so resume speaks the new mode.
+            val generation = ++ttsStartGeneration
+            pendingImageModeRestart = ttsController.getParagraphProgress().first to generation
+            executeReaderCommand(NovelWebViewTtsDomScripts.hasImages(chapterId)) { result ->
+                if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
+                if (result == "true") {
+                    val paragraphIndex = ttsController.getParagraphProgress().first
+                    pendingImageModeRestart = paragraphIndex to generation
+                    speakFromParagraph(
+                        paragraphIndex = paragraphIndex,
+                        chapterIdx = chapterIdx,
+                        chapterId = chapterId,
+                        generation = generation,
+                        stayPaused = false,
+                    )
+                } else {
+                    pendingImageModeRestart = null
+                    ttsChunksImageMode = targetImageMode
+                    ttsController.resume()
+                    dispatchTtsState()
+                }
+            }
+            return
+        }
         ttsController.resume()
         dispatchTtsState()
     }
@@ -3824,7 +3916,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun stepTtsParagraph(delta: Int) {
         if (!isTtsEnabled) return
         resetReadingEndProof()
+        val rebuildImages = needsImageModeRebuild()
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
+        if (rebuildImages && ttsController.ttsChunks.isNotEmpty()) {
+            startImageModeRestart(ttsController.getParagraphProgress().first, stayPaused = false)
+        }
         dispatchTtsState()
     }
 
@@ -3836,6 +3932,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             currentChapterIndex,
             activeChapter.chapter.id ?: currentPage?.chapter?.chapter?.id,
         )
+    }
+
+    private fun playbackTtsChapterContext(): Pair<Int, Long?>? {
+        val playbackId = ttsController.ttsPlaybackChapterId ?: return getTtsChapterContext()
+        val loadedIndex = loadedChapters.indexOfFirst { it.chapter.id == playbackId }
+        if (loadedIndex >= 0) return loadedIndex to playbackId
+        if (currentPage?.chapter?.chapter?.id == playbackId) return currentChapterIndex to playbackId
+        return null
+    }
+
+    private fun currentTtsImageMode(): String =
+        TtsImageAnnouncement.wireMode(preferences.novelTtsReadImages.get())
+
+    private fun isImageModeRestartPending(): Boolean =
+        pendingImageModeRestart?.second == ttsStartGeneration
+
+    private fun needsImageModeRebuild(): Boolean =
+        isImageModeRestartPending() || (ttsChunksImageMode != null && ttsChunksImageMode != currentTtsImageMode())
+
+    private fun recordImageError(url: String, reason: String) {
+        if (imageErrors.size >= MAX_IMAGE_ERRORS && !imageErrors.containsKey(url)) {
+            imageErrors.clear()
+        }
+        imageErrors[url] = reason
     }
 
     fun isTtsPaused(): Boolean = ttsController.isPaused()
@@ -3855,7 +3975,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
     fun seekTtsToParagraph(paragraphIndex: Int) {
         if (!isTtsEnabled) return
+        val rebuildImages = needsImageModeRebuild()
         ttsController.seekToParagraph(paragraphIndex)
+        if (rebuildImages && ttsController.ttsChunks.isNotEmpty()) {
+            startImageModeRestart(paragraphIndex, stayPaused = false)
+        }
         dispatchTtsState()
     }
 
@@ -3884,10 +4008,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val chapterId = getTtsChapterContext().second
+        val generation = ++ttsStartGeneration
+        pendingImageModeRestart = null
         executeReaderCommand(
             NovelWebViewTtsDomScripts.firstVisibleParagraph(chapterId),
         ) { rawIndex ->
-            if (rawIndex == null) return@executeReaderCommand
+            if (generation != ttsStartGeneration || rawIndex == null) return@executeReaderCommand
             val firstVisibleParagraphIndex = rawIndex.trim('"').toIntOrNull() ?: 0
             startTtsAtParagraph(firstVisibleParagraphIndex)
         }
@@ -3903,8 +4029,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      */
     private fun startTtsAtTaggedParagraph() {
         val chapterId = getTtsChapterContext().second
+        val generation = ++ttsStartGeneration
+        pendingImageModeRestart = null
         executeReaderCommand(NovelWebViewTtsDomScripts.taggedParagraph(chapterId)) { result ->
-            if (result == null) return@executeReaderCommand
+            if (generation != ttsStartGeneration || result == null) return@executeReaderCommand
             val index = result.trim().trim('"').toIntOrNull() ?: -1
             if (index >= 0) startTtsAtParagraph(index)
         }
@@ -3938,21 +4066,80 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.isTtsAutoPlay = true
         if (!ttsController.isPaused()) dispatchTtsState()
         val (chapterIdx, chapterId) = getTtsChapterContext()
-        executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId)) { result ->
-            if (!isTtsEnabled || !ttsController.isTtsAutoPlay || getTtsChapterContext().second != chapterId) {
+        val generation = ++ttsStartGeneration
+        pendingImageModeRestart = null
+        speakFromParagraph(
+            paragraphIndex = index,
+            chapterIdx = chapterIdx,
+            chapterId = chapterId,
+            generation = generation,
+            stayPaused = false,
+        )
+    }
+
+    private fun speakFromParagraph(
+        paragraphIndex: Int,
+        chapterIdx: Int,
+        chapterId: Long?,
+        generation: Int,
+        stayPaused: Boolean = false,
+    ) {
+        val imageMode = currentTtsImageMode()
+        executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId, imageMode)) { result ->
+            if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
+            pendingImageModeRestart = null
+            if (chapterId != null && loadedChapters.none { it.chapter.id == chapterId } &&
+                currentPage?.chapter?.chapter?.id != chapterId
+            ) {
                 return@executeReaderCommand
             }
             val text = unescapeJsResult(result ?: return@executeReaderCommand)
             if (text.isBlank() || text == "null") {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for selected paragraph" }
-                stopTts()
+                if (ttsController.isSpeaking() || ttsController.isPaused() || ttsController.isTtsAutoPlay) {
+                    stopTts()
+                }
                 return@executeReaderCommand
             }
-            ttsController.ttsViewportParagraphIndex = index.coerceAtLeast(0)
+            ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
             ttsController.hasViewportStartOverride = true
-            ttsController.speak(text, chapterIdx, chapterId)
+            ttsChunksImageMode = imageMode
+            ttsController.speak(
+                text = text,
+                chapterIndex = chapterIdx,
+                chapterId = chapterId,
+                stayPaused = stayPaused && ttsController.isPaused(),
+            )
             preFetchNextChapterForTts()
             dispatchTtsState()
+        }
+    }
+
+    private fun restartTtsForImageModeChange() {
+        if (!isTtsEnabled || !webChapterContentReady) return
+        if (ttsController.ttsChunks.isEmpty()) return
+        if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
+        startImageModeRestart(ttsController.getParagraphProgress().first)
+    }
+
+    private fun startImageModeRestart(paragraphIndex: Int, stayPaused: Boolean? = null) {
+        val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: return
+        val generation = ++ttsStartGeneration
+        pendingImageModeRestart = paragraphIndex to generation
+        executeReaderCommand(NovelWebViewTtsDomScripts.hasImages(chapterId)) { result ->
+            if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
+            if (result != "true") {
+                pendingImageModeRestart = null
+                ttsChunksImageMode = currentTtsImageMode()
+                return@executeReaderCommand
+            }
+            speakFromParagraph(
+                paragraphIndex = paragraphIndex,
+                chapterIdx = chapterIdx,
+                chapterId = chapterId,
+                generation = generation,
+                stayPaused = stayPaused ?: ttsController.isPaused(),
+            )
         }
     }
 
@@ -4040,3 +4227,12 @@ internal fun ReaderGestureTarget.tapAction(isVideoChapter: Boolean): ReaderTapAc
 /** Inline images can turn pages; image modals and interactive controls are classified as BLOCKED. */
 internal fun ReaderGestureTarget.allowsChapterSwipe(isPaged: Boolean): Boolean =
     this == ReaderGestureTarget.SURFACE || (isPaged && this == ReaderGestureTarget.IMAGE)
+
+internal fun formatImageRequestError(error: Throwable): String = when (error) {
+    is ChapterRequestDeniedException -> "HTTP 403"
+    is java.net.UnknownHostException -> "Host not found"
+    is java.net.SocketTimeoutException -> "Timed out"
+    is java.net.ConnectException -> "Connection refused"
+    is javax.net.ssl.SSLException -> "Secure connection failed"
+    else -> error.message?.takeIf { it.startsWith("HTTP ") } ?: error.javaClass.simpleName
+}

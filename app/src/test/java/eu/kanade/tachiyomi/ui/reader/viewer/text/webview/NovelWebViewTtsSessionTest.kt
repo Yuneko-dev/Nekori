@@ -14,10 +14,13 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcess
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
+import eu.kanade.tachiyomi.util.system.toast
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
@@ -25,12 +28,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.translation.service.TranslationPreferences
+import tachiyomi.i18n.novel.TDMR
+import java.util.concurrent.ConcurrentHashMap
 
 class NovelWebViewTtsSessionTest {
 
@@ -402,6 +414,277 @@ class NovelWebViewTtsSessionTest {
         dispatch.invoke(viewer)
         assertEquals(NovelWebViewViewer.TtsPlaybackState.STOPPED, state.value)
         verify(exactly = 2) { activity.onNovelTtsStateChanged() }
+    }
+
+    @Test
+    fun `image errorReason request returns recorded reason or JsonNull`() {
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        val errors = ConcurrentHashMap(mapOf("https://img.nekori.reader/c1/a.png" to "Not in the chapter's files"))
+        viewer.setField("imageErrors", errors)
+
+        val method = NovelWebViewViewer::class.java.getDeclaredMethod(
+            "handleReaderRequest",
+            String::class.java,
+            JsonObject::class.java,
+            Function1::class.java,
+        ).apply { isAccessible = true }
+
+        var hit: JsonElement? = null
+        method.invoke(
+            viewer,
+            "image.errorReason",
+            buildJsonObject { put("url", "https://img.nekori.reader/c1/a.png") },
+            { result: JsonElement? -> hit = result },
+        )
+        assertEquals(JsonPrimitive("Not in the chapter's files"), hit)
+
+        var miss: JsonElement? = null
+        method.invoke(
+            viewer,
+            "image.errorReason",
+            buildJsonObject { put("url", "https://img.nekori.reader/c1/missing.png") },
+            { result: JsonElement? -> miss = result },
+        )
+        assertEquals(JsonNull, miss)
+    }
+
+    @Test
+    fun `clipboard copy event uses image toast when kind is image`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val clipboard = mockk<android.content.ClipboardManager>(relaxed = true)
+        every { activity.getSystemService(android.content.ClipboardManager::class.java) } returns clipboard
+        every { activity.runOnUiThread(any()) } answers { firstArg<Runnable>().run() }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        viewer.setField("activity", activity)
+        every { viewer["handleReaderEvent"](any<String>(), any<JsonObject>()) } answers { callOriginal() }
+
+        val handleEvent = NovelWebViewViewer::class.java.getDeclaredMethod(
+            "handleReaderEvent",
+            String::class.java,
+            JsonObject::class.java,
+        ).apply { isAccessible = true }
+
+        mockkStatic("tachiyomi.core.common.i18n.LocalizeKt") {
+            mockkStatic("eu.kanade.tachiyomi.util.system.ToastExtensionsKt") {
+                mockkStatic(android.content.ClipData::class) {
+                    every { android.content.ClipData.newPlainText(any(), any()) } returns mockk(relaxed = true)
+                    every { activity.stringResource(TDMR.strings.novel_image_link_copied) } returns "Image link copied"
+                    every { activity.stringResource(TDMR.strings.novel_error_copied) } returns "Copied"
+                    every { activity.toast(any<String>(), any()) } returns mockk(relaxed = true)
+
+                    handleEvent.invoke(
+                        viewer,
+                        "clipboard.copy",
+                        buildJsonObject {
+                            put("text", "https://example.org/a.png")
+                            put("kind", "image")
+                        },
+                    )
+                    handleEvent.invoke(
+                        viewer,
+                        "clipboard.copy",
+                        buildJsonObject { put("text", "stack trace") },
+                    )
+
+                    verify(exactly = 1) { activity.toast("Image link copied", any()) }
+                    verify(exactly = 1) { activity.toast("Copied", any()) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `paused image mode change queries tts hasImages and rebuilds chunks with stayPaused`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val preferences = mockk<ReaderPreferences>(relaxed = true)
+        every { preferences.novelTtsEnabled.get() } returns true
+        every { preferences.novelTtsReadImages.get() } returns TtsImageAnnouncement.MODE_ALT
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { ttsChunks } returns listOf("Old line")
+            every { isPaused() } returns true
+            every { isSpeaking() } returns false
+            every { ttsPlaybackChapterId } returns 10L
+            every { getParagraphProgress() } returns (0 to 1)
+        }
+        val commands = mutableListOf<Pair<ReaderCommand, ((String?) -> Unit)?>>()
+        val bridge = mockk<NovelReaderBridge>(relaxed = true)
+        every { bridge.execute(any(), any()) } answers {
+            commands += firstArg<ReaderCommand>() to secondArg<((String?) -> Unit)?>()
+        }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer["dispatchTtsState"]() } returns Unit
+        every { viewer["preFetchNextChapterForTts"]() } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("readerBridge", bridge)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("docState", readyDocState())
+
+        val restart = NovelWebViewViewer::class.java.getDeclaredMethod("restartTtsForImageModeChange")
+            .apply { isAccessible = true }
+        restart.invoke(viewer)
+
+        assertEquals(1, commands.size)
+        assertEquals("tts.hasImages", commands[0].first.method)
+        assertEquals(JsonPrimitive("10"), commands[0].first.payload["chapterId"])
+
+        commands[0].second?.invoke("true")
+        assertEquals(2, commands.size)
+        assertEquals("tts.extractText", commands[1].first.method)
+        assertEquals(JsonPrimitive("alt"), commands[1].first.payload["readImages"])
+
+        commands[1].second?.invoke("\"Image. Sunset.\"")
+        verify(exactly = 1) { controller.speak("Image. Sunset.", 0, 10L, stayPaused = true) }
+        assertEquals(TtsImageAnnouncement.MODE_ALT, viewer.getField<String?>("ttsChunksImageMode"))
+    }
+
+    @Test
+    fun `resumeTts rebuilds mismatched image mode unpaused when chapter has images`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val preferences = mockk<ReaderPreferences>(relaxed = true)
+        every { preferences.novelTtsEnabled.get() } returns true
+        every { preferences.novelTtsReadImages.get() } returns TtsImageAnnouncement.MODE_IMAGE
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { ttsChunks } returns listOf("Old line")
+            every { isPaused() } returns true
+            every { ttsPlaybackChapterId } returns 10L
+            every { getParagraphProgress() } returns (0 to 1)
+        }
+        val commands = mutableListOf<Pair<ReaderCommand, ((String?) -> Unit)?>>()
+        val bridge = mockk<NovelReaderBridge>(relaxed = true)
+        every { bridge.execute(any(), any()) } answers {
+            commands += firstArg<ReaderCommand>() to secondArg<((String?) -> Unit)?>()
+        }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.resumeTts() } answers { callOriginal() }
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer["dispatchTtsState"]() } returns Unit
+        every { viewer["preFetchNextChapterForTts"]() } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("readerBridge", bridge)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
+
+        viewer.resumeTts()
+
+        assertEquals(1, commands.size)
+        assertEquals("tts.hasImages", commands[0].first.method)
+        commands[0].second?.invoke("true")
+        assertEquals(2, commands.size)
+        assertEquals("tts.extractText", commands[1].first.method)
+        assertEquals(JsonPrimitive("image"), commands[1].first.payload["readImages"])
+        commands[1].second?.invoke("\"Image.\"")
+
+        verify(exactly = 0) { controller.resume() }
+        verify(exactly = 1) { controller.speak("Image.", 0, 10L, stayPaused = false) }
+        assertEquals(TtsImageAnnouncement.MODE_IMAGE, viewer.getField<String?>("ttsChunksImageMode"))
+    }
+
+    @Test
+    fun `seek while image mode restart extractText is in flight supersedes stale restart`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val preferences = mockk<ReaderPreferences>(relaxed = true)
+        every { preferences.novelTtsEnabled.get() } returns true
+        every { preferences.novelTtsReadImages.get() } returns TtsImageAnnouncement.MODE_ALT
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { ttsChunks } returns listOf("Para 0", "Para 1", "Para 2")
+            every { isPaused() } returns false
+            every { isSpeaking() } returns true
+            every { ttsPlaybackChapterId } returns 10L
+            every { getParagraphProgress() } returns (0 to 3)
+        }
+        val commands = mutableListOf<Pair<ReaderCommand, ((String?) -> Unit)?>>()
+        val bridge = mockk<NovelReaderBridge>(relaxed = true)
+        every { bridge.execute(any(), any()) } answers {
+            commands += firstArg<ReaderCommand>() to secondArg<((String?) -> Unit)?>()
+        }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.seekTtsToParagraph(any()) } answers { callOriginal() }
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer["dispatchTtsState"]() } returns Unit
+        every { viewer["preFetchNextChapterForTts"]() } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("readerBridge", bridge)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("docState", readyDocState())
+
+        val restart = NovelWebViewViewer::class.java.getDeclaredMethod("restartTtsForImageModeChange")
+            .apply { isAccessible = true }
+        restart.invoke(viewer)
+
+        // Phase 1 completes and Phase 2 (extractText) is now in flight.
+        assertEquals("tts.hasImages", commands[0].first.method)
+        commands[0].second?.invoke("true")
+        assertEquals("tts.extractText", commands[1].first.method)
+
+        // User seeks to paragraph 2 while Phase 2 extractText is still pending.
+        viewer.seekTtsToParagraph(2)
+        assertEquals(3, commands.size)
+        assertEquals("tts.hasImages", commands[2].first.method)
+
+        // Stale Phase 2 callback must be ignored.
+        commands[1].second?.invoke("\"Stale text\"")
+        verify(exactly = 0) { controller.speak("Stale text", any(), any(), any()) }
+
+        // New restart completes from paragraph 2.
+        commands[2].second?.invoke("true")
+        assertEquals("tts.extractText", commands[3].first.method)
+        commands[3].second?.invoke("\"Para 0\\nPara 1\\nImage. Para 2\"")
+        verify(exactly = 1) { controller.ttsViewportParagraphIndex = 2 }
+        verify(exactly = 1) { controller.speak("Para 0\nPara 1\nImage. Para 2", 0, 10L, stayPaused = false) }
+    }
+
+    @Test
+    fun `stepping while paused with mismatched image mode triggers unpaused rebuild`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val preferences = mockk<ReaderPreferences>(relaxed = true)
+        every { preferences.novelTtsEnabled.get() } returns true
+        every { preferences.novelTtsReadImages.get() } returns TtsImageAnnouncement.MODE_IMAGE
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { ttsChunks } returns listOf("Para 0", "Para 1")
+            every { isPaused() } returns true
+            every { ttsPlaybackChapterId } returns 10L
+            every { getParagraphProgress() } returns (1 to 2)
+        }
+        val commands = mutableListOf<Pair<ReaderCommand, ((String?) -> Unit)?>>()
+        val bridge = mockk<NovelReaderBridge>(relaxed = true)
+        every { bridge.execute(any(), any()) } answers {
+            commands += firstArg<ReaderCommand>() to secondArg<((String?) -> Unit)?>()
+        }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.ttsNextParagraph() } answers { callOriginal() }
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer["dispatchTtsState"]() } returns Unit
+        every { viewer["preFetchNextChapterForTts"]() } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("readerBridge", bridge)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
+
+        viewer.ttsNextParagraph()
+
+        assertEquals(1, commands.size)
+        assertEquals("tts.hasImages", commands[0].first.method)
+        commands[0].second?.invoke("true")
+        assertEquals(2, commands.size)
+        assertEquals("tts.extractText", commands[1].first.method)
+        assertEquals(JsonPrimitive("image"), commands[1].first.payload["readImages"])
+        commands[1].second?.invoke("\"Para 0\\nImage. Para 1\"")
+        verify(exactly = 1) { controller.ttsViewportParagraphIndex = 1 }
+        verify(exactly = 1) { controller.speak("Para 0\nImage. Para 1", 0, 10L, stayPaused = false) }
+        assertEquals(TtsImageAnnouncement.MODE_IMAGE, viewer.getField<String?>("ttsChunksImageMode"))
     }
 
     private fun NovelWebViewViewer.setField(name: String, value: Any) {

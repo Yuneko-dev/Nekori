@@ -7,6 +7,7 @@ import eu.kanade.presentation.reader.DefaultStatusBarOrder
 import eu.kanade.presentation.reader.appbars.DefaultBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.presentation.reader.serializeStatusBarOrder
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
@@ -349,6 +350,10 @@ class ReaderPreferences(
     val novelTtsVoice: Preference<String> = preferenceStore.getString("pref_novel_tts_voice", "")
     val novelTtsTikTokVoice: Preference<String> = preferenceStore.getString("pref_novel_tts_tiktok_voice", "")
     val novelTtsAutoNextChapter: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_tts_auto_next", true)
+    val novelTtsReadImages: Preference<String> = preferenceStore.getString(
+        "pref_novel_tts_read_images",
+        TtsImageAnnouncement.MODE_OFF,
+    )
     val novelTtsHighlightStyle: Preference<String> = preferenceStore.getString(
         "pref_novel_tts_highlight_style",
         "background",

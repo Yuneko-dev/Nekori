@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,6 +27,19 @@ class NovelWebViewTtsDomScriptsTest {
         assertEquals(JsonPrimitive(true), highlight.payload["keepInView"])
         assertEquals("tts.extractText", NovelWebViewTtsDomScripts.extractText(null).method)
         assertEquals(JsonNull, NovelWebViewTtsDomScripts.extractText(null).payload["chapterId"])
+        assertEquals(JsonPrimitive("off"), NovelWebViewTtsDomScripts.extractText(null).payload["readImages"])
+        val extractAlt = NovelWebViewTtsDomScripts.extractText(42L, TtsImageAnnouncement.MODE_ALT)
+        assertEquals("tts.extractText", extractAlt.method)
+        assertEquals(JsonPrimitive("42"), extractAlt.payload["chapterId"])
+        assertEquals(JsonPrimitive("alt"), extractAlt.payload["readImages"])
+        assertEquals(
+            JsonPrimitive("off"),
+            NovelWebViewTtsDomScripts.extractText(42L, "unexpected").payload["readImages"],
+        )
+        val hasImages = NovelWebViewTtsDomScripts.hasImages(42L)
+        assertEquals("tts.hasImages", hasImages.method)
+        assertEquals(JsonPrimitive("42"), hasImages.payload["chapterId"])
+        assertEquals(JsonNull, NovelWebViewTtsDomScripts.hasImages(null).payload["chapterId"])
         assertEquals("tts.clearHighlight", NovelWebViewTtsDomScripts.CLEAR_HIGHLIGHT.method)
     }
 
