@@ -910,7 +910,6 @@
     <string name="pref_filter_update_categories_details">제외된 카테고리 업데이트는 포함되는 카테고리가 있어도 표시되지 않습니다.</string>
     <string name="pref_filter_upcoming_categories_details">제외 범주에 속한 작품은 포함 범주에 속해 있더라도 표시되지 않습니다.</string>
     <string name="ext_info_warning">경고</string>
-    <string name="ext_content_warning_safe">안전</string>
     <string name="ext_content_warning_mixed">혼합</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">이 확장 앱에서 제공하는 소스는 안전한 컨텐츠와 18세 이상 컨텐츠를 모두 포함할 수 있습니다.</string>

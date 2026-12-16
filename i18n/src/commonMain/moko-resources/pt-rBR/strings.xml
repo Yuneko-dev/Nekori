@@ -910,7 +910,6 @@
     <string name="pref_filter_update_categories_details">Atualizações nas categorias excluídas não serão exibidas mesmo que eles também estejam nas categorias incluídas.</string>
     <string name="pref_filter_upcoming_categories_details">Títulos nas categorias excluídas não serão exibidas, mesmo que eles também estejam nas categorias incluídas.</string>
     <string name="ext_info_warning">Aviso</string>
-    <string name="ext_content_warning_safe">Seguro</string>
     <string name="ext_content_warning_mixed">Misto</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">Fontes dessa extensão pode conter conteúdos tanto seguros quanto 18+.</string>

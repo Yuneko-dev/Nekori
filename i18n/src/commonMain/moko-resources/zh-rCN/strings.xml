@@ -910,7 +910,6 @@
     <string name="pref_filter_update_categories_details">同时属于包含和排除分类的作品更新将不予显示。</string>
     <string name="pref_filter_upcoming_categories_details">同时属于包含和排除分类的标题将不予显示。</string>
     <string name="ext_info_warning">警告</string>
-    <string name="ext_content_warning_safe">安全</string>
     <string name="ext_content_warning_mixed">混合</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">此插件的来源可能包含安全内容和 18+ 内容。</string>

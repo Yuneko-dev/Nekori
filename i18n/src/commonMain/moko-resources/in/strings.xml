@@ -903,7 +903,6 @@
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Tutup</string>
     <string name="ext_info_warning">Peringatan</string>
-    <string name="ext_content_warning_safe">Aman</string>
     <string name="ext_content_warning_mixed">Campuran</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">Sumber dari ekstensi ini mungkin berisi konten aman maupun 18+.</string>

@@ -910,7 +910,6 @@
     <string name="pref_filter_update_categories_details">Aktualisierungen in ausgeschlossen Kategorien werden nicht angezeigt, selbst wenn sie in eingeschlossenen Kategorien vorkommen.</string>
     <string name="pref_filter_upcoming_categories_details">Titel in ausgeschlossen Kategorien werden nicht angezeigt, selbst wenn sie in eingeschlossenen Kategorien vorkommen.</string>
     <string name="ext_info_warning">Warnung</string>
-    <string name="ext_content_warning_safe">Unbedenklich</string>
     <string name="ext_content_warning_mixed">Gemischt</string>
     <string name="ext_content_warning_nsfw">Ü18</string>
     <string name="ext_content_warning_mixed_description">Quellen dieser Erweiterung könnten sowohl unbedenkliche als auch Ü18-Inhalte enthalten.</string>

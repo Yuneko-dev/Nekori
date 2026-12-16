@@ -925,7 +925,6 @@
     <string name="pref_filter_update_categories_details">類別同時屬於「排除」及「包含」的更新將不會顯示。</string>
     <string name="pref_filter_upcoming_categories_details">類別同時屬於「排除」及「包含」的作品將不會顯示。</string>
     <string name="ext_info_warning">警告</string>
-    <string name="ext_content_warning_safe">安全</string>
     <string name="ext_content_warning_mixed">混合</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">來自此擴充套件的來源可能同時包含安全與 18+ 內容。</string>

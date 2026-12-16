@@ -903,7 +903,6 @@
     <string name="pref_filter_update_categories_details">除外対象カテゴリーに含まれる更新情報は、たとえそれらが対象カテゴリーにも含まれている場合でも表示されません。</string>
     <string name="pref_filter_upcoming_categories_details">除外対象カテゴリーに含まれるタイトルは、たとえそれらが対象カテゴリーにも含まれている場合でも表示されません。</string>
     <string name="ext_info_warning">Warning</string>
-    <string name="ext_content_warning_safe">Safe</string>
     <string name="ext_content_warning_mixed">Mixed</string>
     <string name="ext_content_warning_nsfw">18 歳以上</string>
     <string name="ext_content_warning_mixed_description">この拡張機能のソースには、安全なコンテンツと 18 歳以上向けのコンテンツの両方が含まれている可能性があります。</string>

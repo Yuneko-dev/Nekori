@@ -886,7 +886,6 @@
     <string name="donationCampaign.contactPlatform">ديسكورد</string>
     <string name="donationCampaign.dismiss">إغلاق</string>
     <string name="ext_info_warning">تحذير</string>
-    <string name="ext_content_warning_safe">آمن</string>
     <string name="ext_content_warning_mixed">مختلط</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">قد تحتوي المصادر الواردة من هذه الإضافة على محتوى آمن وآخر مخصص للبالغين (18+).</string>

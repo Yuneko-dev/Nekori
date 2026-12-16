@@ -323,7 +323,8 @@ internal class NovelWebViewImageCache(
         )
 
         // "&" and "," are always encoded in a path, so they end it: "a.png&quot;)" or the next srcset entry.
-        private val SCHEME_REF = Regex("${Regex.escape(NOVEL_IMAGE_SCHEME)}(?:(\\d+)/)?([^\"'<>\\s)&,]+)")
+        private const val SCHEME_PATH_CHARS = "[^\"'<>\\s)&,]+"
+        private val SCHEME_REF = Regex("${Regex.escape(NOVEL_IMAGE_SCHEME)}(?:(\\d+)/)?($SCHEME_PATH_CHARS)")
 
         /** Rewrites tsundoku-novel-image:// references to [ASSET_URL_PREFIX] urls tagged with [chapterId]. */
         fun toWebUrls(html: String, chapterId: Long?): String {
@@ -378,6 +379,6 @@ internal class NovelWebViewImageCache(
 
         private const val MAX_CONCURRENT_PREFETCHES = 3
         const val URL_SCHEME_NOVEL_IMAGE = NOVEL_IMAGE_SCHEME
-        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}([^\"'<>\\s)&,]+)")
+        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}($SCHEME_PATH_CHARS)")
     }
 }

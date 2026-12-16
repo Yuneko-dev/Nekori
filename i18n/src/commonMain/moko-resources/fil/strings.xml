@@ -910,7 +910,6 @@
     <string name="pref_filter_upcoming_categories_details">Hindi ipapakita ang mga update sa mga nakabukod na kategorya, kahit kabilang pa ang mga ito sa mga napiling kategorya.</string>
     <string name="theme_tokyonight">Tokyo sa Gabi</string>
     <string name="ext_info_warning">Babala</string>
-    <string name="ext_content_warning_safe">Ligtas</string>
     <string name="ext_content_warning_mixed">Halo</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">Ang mga source mula sa extension na ito ay maaaring maglaman ng parehong ligtas at 18+ na nilalaman.</string>

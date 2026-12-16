@@ -880,7 +880,6 @@
     <string name="action_filter_excluded_scanlators">Filtrare i scanlator esclusi</string>
     <string name="considering">Considerando</string>
     <string name="ext_info_warning">Avviso</string>
-    <string name="ext_content_warning_safe">Sicuro</string>
     <string name="ext_content_warning_mixed">Misto</string>
     <string name="ext_content_warning_nsfw">Per maggiorenni</string>
     <string name="ext_content_warning_mixed_description">La fonte per questa estensione potebbe contenere contenuto non sicuro o 18+.</string>

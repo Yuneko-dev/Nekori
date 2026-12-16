@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSearchViewModel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
@@ -109,6 +111,7 @@ class SearchViewModelTest {
         val allSources = listOf(localSource, nonJsSource, js0, js1, js2, js3)
         sourceManager = mockk {
             every { getAll() } returns allSources
+            every { this@mockk.get(any()) } answers { allSources.find { it.id == firstArg<Long>() } }
         }
         val mangaRepository = mockk<MangaRepository> {
             coEvery { insertNetworkManga(any()) } coAnswers { firstArg<List<Manga>>() }
@@ -232,6 +235,59 @@ class SearchViewModelTest {
             assertEquals(
                 setOf(LocalNovelSource.ID, 50L, 100L, 101L, 102L, 103L),
                 restoredState.items.keys.mapTo(mutableSetOf()) { it.id },
+            )
+        }
+
+    @Test
+    fun `MigrateSearchViewModel resolves NSFW sources when showNsfwSource is false`() =
+        runBlocking {
+            preferences.showNsfwSource.set(false)
+            preferences.pinnedSources.set(setOf("1", "50", "100", "101", "102", "103"))
+            preferences.migrationSources.set(listOf(100L, 102L, 103L))
+            coEvery { getManga.await(1L) } returns Manga.create().copy(id = 1L, source = 100L, title = "hero")
+
+            Injekt = InjektScope(DefaultRegistrar()).apply {
+                addSingleton(preferences)
+                addSingleton(sourceManager)
+                addSingleton(networkToLocalManga)
+                addSingleton(getManga)
+                addSingleton(jsPluginManager)
+            }
+
+            val migrateModel = MigrateSearchViewModel(mangaId = 1L)
+            try {
+                val migrateState = awaitIo {
+                    migrateModel.state.first { state ->
+                        state.items.size == 3 && state.items.values.all { it is SearchItemResult.Success }
+                    }
+                }
+                assertEquals(
+                    setOf(100L, 102L, 103L),
+                    migrateState.items.keys.mapTo(mutableSetOf()) { it.id },
+                )
+
+                // Toggling showNsfwSource while MigrateSearchViewModel is active must not prune configured targets.
+                preferences.showNsfwSource.set(true)
+                yield()
+                preferences.showNsfwSource.set(false)
+                yield()
+                assertEquals(
+                    setOf(100L, 102L, 103L),
+                    migrateModel.state.value.items.keys.mapTo(mutableSetOf()) { it.id },
+                )
+            } finally {
+                migrateModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            }
+
+            val globalModel = NovelGlobalSearchViewModel(initialQuery = "hero").also { model = it }
+            val globalState = awaitIo {
+                globalModel.state.first { state ->
+                    state.items.size == 4 && state.items.values.all { it is SearchItemResult.Success }
+                }
+            }
+            assertEquals(
+                setOf(LocalNovelSource.ID, 50L, 100L, 101L),
+                globalState.items.keys.mapTo(mutableSetOf()) { it.id },
             )
         }
 }

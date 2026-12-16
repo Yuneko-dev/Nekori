@@ -20,7 +20,7 @@ class MigrateSearchViewModel(
     getManga: GetManga = Injekt.get(),
     private val sourceManager: SourceManager = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : SearchViewModel() {
+) : SearchViewModel(filterNsfwSources = false) {
 
     companion object {
         val MANGA_ID_KEY = CreationExtras.Key<Long>()

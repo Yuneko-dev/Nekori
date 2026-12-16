@@ -902,7 +902,6 @@
     <string name="pref_filter_update_categories_details">Ĝisdatigoj en ekskluzivitaj kategorioj ne estos montrotaj, eĉ se ili estas ankaŭ en inkluzivitaj kategorioj.</string>
     <string name="pref_filter_upcoming_categories_details">Titoloj en ekskluzivitaj kategorioj ne estos montrotaj, eĉ se ili estas ankaŭ en inkluzivitaj kategorioj.</string>
     <string name="ext_info_warning">Averto</string>
-    <string name="ext_content_warning_safe">Sendanĝera</string>
     <string name="ext_content_warning_mixed">Miksa</string>
     <string name="ext_content_warning_nsfw">18+</string>
     <string name="ext_content_warning_mixed_description">Fontoj de ĉi tiu etendaĵo eble enhavas kaj sendanĝeran kaj 18+-an enhavon.</string>

@@ -1177,8 +1177,6 @@
 
     <!-- Browse: filter presets -->
     <string name="browse_filter_presets_title">Bộ lọc đã lưu</string>
-    <string name="browse_filter_preset_auto_apply">Tự động áp dụng bộ lọc mặc định khi mở nguồn</string>
-    <string name="browse_filter_preset_save_current">Lưu bộ lọc hiện tại thành bộ lọc đã lưu</string>
     <string name="browse_filter_preset_none_saved">Chưa có bộ lọc nào được lưu</string>
     <string name="browse_filter_preset_default_label">Bộ lọc mặc định</string>
     <string name="browse_filter_preset_remove_default_cd">Bỏ đặt mặc định</string>
@@ -1189,7 +1187,6 @@
     <string name="browse_filter_preset_set_default_label">Đặt làm bộ lọc mặc định</string>
     <string name="browse_filter_include_search_text">Bao gồm cả nội dung tìm kiếm hiện tại</string>
     <string name="browse_filter_preset_search_text">Tìm kiếm: %1$s</string>
-    <string name="browse_filter_preset_search_not_default">Có kèm nội dung tìm kiếm nên không thể đặt làm mặc định</string>
     <string name="browse_filter_save_preset_cd">Lưu bộ lọc</string>
     <string name="browse_filter_presets_cd">Bộ lọc đã lưu</string>
 

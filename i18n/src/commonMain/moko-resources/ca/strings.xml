@@ -870,7 +870,6 @@
     <string name="migrationListScreen.matchWithoutChapterToast">No s’ha trobat cap capítol, aquest element no es pot utilitzar per a migrar</string>
     <string name="action_filter_excluded_scanlators">Filtra els scanlators exclosos</string>
     <string name="ext_info_warning">Advertència</string>
-    <string name="ext_content_warning_safe">Segura</string>
     <string name="ext_content_warning_mixed">Mixta</string>
     <string name="ext_content_warning_nsfw">+18</string>
     <string name="ext_content_warning_mixed_description">Les fonts d’aquesta extensió poden contenir tant contingut segur com contingut +18.</string>

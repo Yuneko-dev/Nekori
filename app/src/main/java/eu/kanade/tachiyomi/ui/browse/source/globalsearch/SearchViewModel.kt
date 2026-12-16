@@ -38,6 +38,7 @@ abstract class SearchViewModel(
     private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
     private val getManga: GetManga = Injekt.get(),
     private val jsPluginManager: JsPluginManager = Injekt.get(),
+    private val filterNsfwSources: Boolean = true,
 ) : StateViewModel<SearchViewModel.State>(initialState) {
 
     private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
@@ -71,25 +72,27 @@ abstract class SearchViewModel(
                 mutableState.update { it.copy(onlyShowHasResults = state) }
             }
         }
-        var lastShowNsfw = preferences.showNsfwSource.get()
-        viewModelScope.launch {
-            preferences.showNsfwSource.changes()
-                .distinctUntilChanged()
-                .collectLatest { showNsfw ->
-                    if (showNsfw == lastShowNsfw) return@collectLatest
-                    lastShowNsfw = showNsfw
-                    lastQuery = null
-                    if (!showNsfw) {
-                        mutableState.update { current ->
-                            val filteredItems = current.items.filterKeys(::isSourceAllowedByNsfw)
-                            if (filteredItems.size == current.items.size) {
-                                current
-                            } else {
-                                current.copy(items = filteredItems.toSortedMap(sortComparator(filteredItems)))
+        if (filterNsfwSources) {
+            var lastShowNsfw = preferences.showNsfwSource.get()
+            viewModelScope.launch {
+                preferences.showNsfwSource.changes()
+                    .distinctUntilChanged()
+                    .collectLatest { showNsfw ->
+                        if (showNsfw == lastShowNsfw) return@collectLatest
+                        lastShowNsfw = showNsfw
+                        lastQuery = null
+                        if (!showNsfw) {
+                            mutableState.update { current ->
+                                val filteredItems = current.items.filterKeys(::isSourceAllowedByNsfw)
+                                if (filteredItems.size == current.items.size) {
+                                    current
+                                } else {
+                                    current.copy(items = filteredItems.toSortedMap(sortComparator(filteredItems)))
+                                }
                             }
                         }
                     }
-                }
+            }
         }
     }
 
@@ -109,7 +112,7 @@ abstract class SearchViewModel(
     }
 
     open fun getEnabledSources(): List<Source> {
-        val showNsfw = preferences.showNsfwSource.get()
+        val showNsfw = !filterNsfwSources || preferences.showNsfwSource.get()
         return sourceManager.getAll()
             .filter { (it.lang in enabledLanguages || it.isLocal()) && "${it.id}" !in disabledSources }
             .filter { showNsfw || isSourceAllowedByNsfw(it) }
@@ -215,7 +218,7 @@ abstract class SearchViewModel(
     private fun updateItem(source: Source, result: SearchItemResult) {
         if (source !in getEnabledSources()) return
         mutableState.update { state ->
-            if (!preferences.showNsfwSource.get() && !isSourceAllowedByNsfw(source)) {
+            if (filterNsfwSources && !preferences.showNsfwSource.get() && !isSourceAllowedByNsfw(source)) {
                 return@update state
             }
             val items = state.items + (source to result)

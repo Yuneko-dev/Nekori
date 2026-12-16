@@ -933,7 +933,6 @@
     <string name="dual_page_view_always">Всегда</string>
     <string name="dual_page_view_wide">Когда экран широкий</string>
     <string name="ext_info_warning">Предупреждение</string>
-    <string name="ext_content_warning_safe">Безопасное</string>
     <string name="ext_content_warning_mixed">Смешанное</string>
     <string name="ext_content_warning_nsfw">Для взрослых (18+)</string>
     <string name="ext_content_warning_mixed_description">Содержимое этого расширения может содержать безопасный и 18+ контент.</string>
