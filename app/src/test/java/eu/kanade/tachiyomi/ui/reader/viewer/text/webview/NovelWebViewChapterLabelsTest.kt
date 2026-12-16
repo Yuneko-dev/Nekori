@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
-import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
 import eu.kanade.tachiyomi.util.chapter.ChapterLabelTestContext
@@ -10,18 +9,19 @@ import io.mockk.mockk
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 
 class NovelWebViewChapterLabelsTest {
 
     @Test
     fun `quote context getter retains the raw blank chapter name`() {
         val chapter = ReaderChapter(
-            ChapterImpl().apply {
-                id = 7L
-                name = " \t\r\n"
-                url = "chapter//raw#path"
-                chapter_number = 2.5f
-            },
+            Chapter.create().copy(
+                id = 7L,
+                name = " \t\r\n",
+                url = "chapter//raw#path",
+                chapterNumber = 2.5,
+            ),
         )
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) }
         val viewer = mockk<NovelWebViewViewer>()

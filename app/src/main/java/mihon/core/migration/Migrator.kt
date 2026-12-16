@@ -5,12 +5,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
 
 object Migrator {
 
     private var result: Deferred<Boolean>? = null
     val scope = CoroutineScope(Dispatchers.IO + Job())
+
+    val isRunning: Boolean
+        get() = result?.isActive == true
 
     fun initialize(
         old: Int,
@@ -35,7 +37,7 @@ object Migrator {
         result = null
     }
 
-    fun awaitAndRelease(): Boolean = runBlocking {
-        await().also { release() }
+    suspend fun awaitAndRelease(): Boolean {
+        return await().also { release() }
     }
 }

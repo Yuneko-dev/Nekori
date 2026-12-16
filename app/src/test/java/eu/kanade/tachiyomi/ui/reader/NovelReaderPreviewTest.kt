@@ -57,7 +57,7 @@ class NovelReaderPreviewTest {
             status shouldBe Page.State.Ready
             this.chapter shouldBe chapter
         }
-        chapter.chapter.manga_id shouldBe preview.manga.id
+        chapter.chapter.mangaId shouldBe preview.manga.id
         preview.isLocal shouldBe true
 
         html = "<p>Reloaded</p>"

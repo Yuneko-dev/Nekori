@@ -37,14 +37,14 @@ class ChapterThumbnailPersistenceTest {
             val chapter = fixture.chapter(work, "//chapter//1#raw", legacy)
             assertNull(fixture.chapters.getChapterById(chapter.id)!!.thumbnail)
             val image = ChapterThumbnail("https://source.example/new.webp", 1.7)
-            fixture.chapters.update(ChapterUpdate(chapter.id, thumbnail = image, updateThumbnail = true))
-            fixture.chapters.update(ChapterUpdate(chapter.id, lastPageRead = 59))
+            fixture.chapters.update(ChapterUpdate(chapter.id) { thumbnail = image })
+            fixture.chapters.update(ChapterUpdate(chapter.id) { lastPageRead = 59 })
             val stored = fixture.chapters.getChapterById(chapter.id)!!
             assertEquals(image, stored.thumbnail)
-            assertEquals(59L, stored.lastPageRead)
+            assertEquals(59, stored.lastPageRead)
             assertEquals(legacy, stored.memo)
             assertEquals(chapter.url, stored.url)
-            fixture.chapters.update(ChapterUpdate(chapter.id, updateThumbnail = true))
+            fixture.chapters.update(ChapterUpdate(chapter.id) { thumbnail = null })
             assertNull(fixture.chapters.getChapterById(chapter.id)!!.thumbnail)
         }
     }

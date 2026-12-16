@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
-import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 
 class ViewerChaptersTest {
     @Test
@@ -27,7 +27,7 @@ class ViewerChaptersTest {
         third.state shouldBe ReaderChapter.State.Wait
     }
 
-    private fun loadedChapter() = ReaderChapter(ChapterImpl()).apply {
+    private fun loadedChapter() = ReaderChapter(Chapter.create()).apply {
         state = ReaderChapter.State.Loaded(emptyList())
     }
 }

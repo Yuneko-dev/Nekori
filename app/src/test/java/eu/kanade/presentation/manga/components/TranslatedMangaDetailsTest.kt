@@ -1,6 +1,7 @@
 package eu.kanade.presentation.manga.components
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.Manga
@@ -47,7 +48,7 @@ class TranslatedMangaDetailsTest {
             saveTagsToNotes = false,
         ).toMangaUpdate(manga)
 
-        assertEquals(MangaUpdate(id = manga.id), update)
+        assertUnchanged(update, manga.id)
     }
 
     @Test
@@ -85,7 +86,21 @@ class TranslatedMangaDetailsTest {
             saveTagsToNotes = true,
         ).toMangaUpdate(manga)
 
-        assertEquals(MangaUpdate(id = manga.id), update)
+        assertUnchanged(update, manga.id)
+    }
+
+    private fun assertUnchanged(update: MangaUpdate, expectedId: Long) {
+        assertEquals(expectedId, update.id)
+        assertFalse(update.isSet(MangaUpdate::title))
+        assertFalse(update.isSet(MangaUpdate::alternativeTitles))
+        assertFalse(update.isSet(MangaUpdate::author))
+        assertFalse(update.isSet(MangaUpdate::artist))
+        assertFalse(update.isSet(MangaUpdate::description))
+        assertFalse(update.isSet(MangaUpdate::genre))
+        assertFalse(update.isSet(MangaUpdate::status))
+        assertFalse(update.isSet(MangaUpdate::thumbnailUrl))
+        assertFalse(update.isSet(MangaUpdate::notes))
+        assertFalse(update.isSet(MangaUpdate::memo))
     }
 
     @Test

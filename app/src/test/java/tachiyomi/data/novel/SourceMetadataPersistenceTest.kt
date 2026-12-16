@@ -42,7 +42,7 @@ class SourceMetadataPersistenceTest {
                     SourceMetadata.Work(authors = listOf("A,B"), ratingOutOfFive = 4.0, contentType = "mixed"),
                 )
                 val work = fixture.work(path = "//work//$favorite/#x/", memo = memo, favorite = favorite)
-                if (favorite) fixture.works.update(MangaUpdate(work.id, author = "custom visible"))
+                if (favorite) fixture.works.update(MangaUpdate(work.id) { author = "custom visible" })
                 val incoming = work.copy(
                     title = "Browse title",
                     author = "not custom",
@@ -128,19 +128,18 @@ class SourceMetadataPersistenceTest {
         SourceMetadataSqlFixture.create().use { fixture ->
             val work = fixture.work(memo = buildJsonObject { put("keep", "original") })
             assertNull(fixture.works.updateWithMemo(work.id) { null })
-            assertNull(fixture.works.updateWithMemo(work.id) { MangaUpdate(id = work.id + 99, memo = empty) })
+            assertNull(fixture.works.updateWithMemo(work.id) { MangaUpdate(id = work.id + 99) { memo = empty } })
             fixture.driver.execute(
                 null,
-                "CREATE TRIGGER metadata_reject BEFORE UPDATE ON mangas " +
-                    "WHEN NEW.author = 'reject' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                "CREATE TRIGGER metadata_reject BEFORE UPDATE ON manga " +
+                    "WHEN NEW.remote_author = 'reject' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
                 0,
             ).await()
             val result = fixture.works.updateWithMemo(work.id) {
-                MangaUpdate(
-                    id = work.id,
-                    author = "reject",
-                    memo = SourceMetadata.mergeWork(it, SourceMetadata.Work(contentType = "video")),
-                )
+                MangaUpdate(id = work.id) {
+                    author = "reject"
+                    memo = SourceMetadata.mergeWork(it, SourceMetadata.Work(contentType = "video"))
+                }
             }
             assertNull(result)
             assertEquals(work.memo, fixture.works.getMemo(work.id))
@@ -165,15 +164,14 @@ class SourceMetadataPersistenceTest {
                 SourceMetadata.Chapter(scanlators = listOf("A,B")),
             )
             val chapter = fixture.chapter(work, "//chapter//#raw/", old)
-            val pending = ChapterUpdate(chapter.id, sourceMetadata = SourceMetadata.Chapter(contentType = "image"))
+            val pending = ChapterUpdate(chapter.id) { sourceMetadata = SourceMetadata.Chapter(contentType = "image") }
             fixture.chapters.update(
-                ChapterUpdate(
-                    chapter.id,
+                ChapterUpdate(chapter.id) {
                     memo = buildJsonObject {
                         old.forEach { (key, value) -> put(key, value) }
                         put("lateUser", "preserve")
-                    },
-                ),
+                    }
+                },
             )
             fixture.chapters.update(pending)
             val stored = fixture.chapters.getChapterById(chapter.id)!!
@@ -184,7 +182,10 @@ class SourceMetadataPersistenceTest {
             var rejected = false
             try {
                 fixture.chapters.update(
-                    ChapterUpdate(chapter.id, memo = empty, sourceMetadata = SourceMetadata.Chapter()),
+                    ChapterUpdate(chapter.id) {
+                        memo = empty
+                        sourceMetadata = SourceMetadata.Chapter()
+                    },
                 )
             } catch (_: IllegalArgumentException) {
                 rejected = true

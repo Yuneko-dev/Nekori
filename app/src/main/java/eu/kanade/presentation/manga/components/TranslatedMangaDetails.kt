@@ -33,11 +33,10 @@ data class TranslatedMangaDetails(
         val genres = translatedGenres?.takeIf { saveGenres && it.isNotEmpty() }?.let {
             if (mergeGenres) (manga.genre.orEmpty() + it).distinct() else it
         }
-        return MangaUpdate(
-            id = manga.id,
-            alternativeTitles = alternativeTitles,
-            genre = genres,
-            notes = notes.takeIf { it != manga.notes },
-        )
+        return MangaUpdate(manga.id) {
+            alternativeTitles?.let { this.alternativeTitles = it }
+            genres?.let { genre = it }
+            notes.takeIf { it != manga.notes }?.let { this.notes = it }
+        }
     }
 }

@@ -36,6 +36,7 @@ import tachiyomi.source.local.LocalNovelEntryRef
 import tachiyomi.source.local.LocalNovelSource
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Instant
 
 class LocalNovelDeletionTest {
     private val source = mockk<LocalNovelSource>()
@@ -66,11 +67,19 @@ class LocalNovelDeletionTest {
 
         coVerifyOrder {
             source.deleteNovelEntry(first.entry)
-            update.await(MangaUpdate(id = first.manga.id, favorite = false))
+            update.await(
+                match {
+                    it.id == first.manga.id && it.isSet(MangaUpdate::favoriteAt) && it.favoriteAt == null
+                },
+            )
             library.removeFromLibrary(first.manga.id)
             first.manga.removeCovers(covers)
             source.deleteNovelEntry(second.entry)
-            update.await(MangaUpdate(id = second.manga.id, favorite = false))
+            update.await(
+                match {
+                    it.id == second.manga.id && it.isSet(MangaUpdate::favoriteAt) && it.favoriteAt == null
+                },
+            )
             library.removeFromLibrary(second.manga.id)
             second.manga.removeCovers(covers)
         }
@@ -191,7 +200,12 @@ class LocalNovelDeletionTest {
     }
 
     private fun target(id: Long) = LocalNovelDeleteTarget(
-        Manga.create().copy(id = id, source = LocalNovelSource.ID, url = "Book$id.epub", favorite = true),
+        Manga.create().copy(
+            id = id,
+            source = LocalNovelSource.ID,
+            url = "Book$id.epub",
+            favoriteAt = Instant.fromEpochMilliseconds(1L),
+        ),
         LocalNovelEntryRef("Book$id.epub", false),
     )
 }

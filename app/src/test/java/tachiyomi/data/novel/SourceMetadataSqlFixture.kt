@@ -10,11 +10,11 @@ import kotlinx.serialization.json.JsonObject
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
-import tachiyomi.data.Chapters
 import tachiyomi.data.Database
-import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
-import tachiyomi.data.Mangas
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.IntColumnAdapter
+import tachiyomi.data.Manga_track
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -31,6 +31,9 @@ import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.interactor.GetTracks
+import kotlin.time.Instant
+import tachiyomi.data.Chapter as SqlChapter
+import tachiyomi.data.Manga as SqlManga
 
 /** Real repositories/schema, matching the existing app JDBC fixtures; no Android storage substitution claim. */
 internal class SourceMetadataSqlFixture private constructor(
@@ -54,7 +57,7 @@ internal class SourceMetadataSqlFixture private constructor(
                 source = source,
                 title = "Novel",
                 memo = memo,
-                favorite = favorite,
+                favoriteAt = if (favorite) Instant.fromEpochMilliseconds(1L) else null,
                 isNovel = true,
             ),
         ),
@@ -65,7 +68,10 @@ internal class SourceMetadataSqlFixture private constructor(
             listOf(
                 Chapter.create().copy(
                     mangaId = work.id, url = path, name = "Chapter", chapterNumber = 1.0,
-                    dateUpload = 100L, read = true, bookmark = true, lastPageRead = 37L, memo = memo,
+                    dateUpload = Instant.fromEpochMilliseconds(
+                        100L,
+                    ),
+                    read = true, bookmark = true, lastPageRead = 37, memo = memo,
                 ),
             ),
         ).single()
@@ -111,13 +117,27 @@ internal class SourceMetadataSqlFixture private constructor(
                     driver,
                     Database(
                         driver,
-                        Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
-                        History.Adapter(DateColumnAdapter),
-                        Mangas.Adapter(
-                            genreAdapter = StringListColumnAdapter,
-                            update_strategyAdapter = UpdateStrategyColumnAdapter,
-                            alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
-                            memoAdapter = MemoColumnAdapter,
+                        historyAdapter = History.Adapter(read_atAdapter = InstantColumnAdapter),
+                        mangaAdapter = SqlManga.Adapter(
+                            remote_genreAdapter = StringListColumnAdapter,
+                            remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                            user_favorite_atAdapter = InstantColumnAdapter,
+                            state_chapter_last_updateAdapter = InstantColumnAdapter,
+                            state_chapter_next_updateAdapter = InstantColumnAdapter,
+                            state_cover_last_modifiedAdapter = InstantColumnAdapter,
+                        ),
+                        chapterAdapter = SqlChapter.Adapter(
+                            remote_date_uploadAdapter = InstantColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            user_last_page_readAdapter = IntColumnAdapter,
+                            state_date_fetchAdapter = InstantColumnAdapter,
+                            remote_thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                        ),
+                        manga_trackAdapter = Manga_track.Adapter(
+                            start_dateAdapter = InstantColumnAdapter,
+                            finish_dateAdapter = InstantColumnAdapter,
                         ),
                     ),
                 )

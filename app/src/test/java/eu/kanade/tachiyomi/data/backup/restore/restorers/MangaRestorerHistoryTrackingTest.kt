@@ -12,12 +12,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.Chapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
-import tachiyomi.data.Chapters
 import tachiyomi.data.Database
-import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
-import tachiyomi.data.Mangas
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.IntColumnAdapter
+import tachiyomi.data.Manga
+import tachiyomi.data.Manga_track
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -31,7 +33,7 @@ import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
-import java.util.Date
+import kotlin.time.Instant
 
 class MangaRestorerHistoryTrackingTest {
 
@@ -63,13 +65,27 @@ class MangaRestorerHistoryTrackingTest {
                     driver.execute(null, "PRAGMA foreign_keys = ON", 0).await()
                     val database = Database(
                         driver,
-                        Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
-                        History.Adapter(DateColumnAdapter),
-                        Mangas.Adapter(
-                            genreAdapter = StringListColumnAdapter,
-                            update_strategyAdapter = UpdateStrategyColumnAdapter,
-                            alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
-                            memoAdapter = MemoColumnAdapter,
+                        historyAdapter = History.Adapter(read_atAdapter = InstantColumnAdapter),
+                        mangaAdapter = Manga.Adapter(
+                            remote_genreAdapter = StringListColumnAdapter,
+                            remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                            user_favorite_atAdapter = InstantColumnAdapter,
+                            state_chapter_last_updateAdapter = InstantColumnAdapter,
+                            state_chapter_next_updateAdapter = InstantColumnAdapter,
+                            state_cover_last_modifiedAdapter = InstantColumnAdapter,
+                        ),
+                        chapterAdapter = Chapter.Adapter(
+                            remote_date_uploadAdapter = InstantColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            user_last_page_readAdapter = IntColumnAdapter,
+                            state_date_fetchAdapter = InstantColumnAdapter,
+                            remote_thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                        ),
+                        manga_trackAdapter = Manga_track.Adapter(
+                            start_dateAdapter = InstantColumnAdapter,
+                            finish_dateAdapter = InstantColumnAdapter,
                         ),
                     )
                     return Fixture(driver, database)
@@ -98,13 +114,8 @@ class MangaRestorerHistoryTrackingTest {
             )
 
             val inserted = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
-            assertNull(inserted.last_read)
-            assertEquals(5_000L, inserted.time_read)
-
-            // Null last_read must survive resetted-history cleanup, unlike Date(0L).
-            fixture.database.historyQueries.removeResettedHistory()
-            val afterCleanup = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList()
-            assertEquals(1, afterCleanup.size)
+            assertNull(inserted.read_at)
+            assertEquals(5_000L, inserted.read_duration)
 
             fixture.restorer.restore(
                 BackupManga(
@@ -119,8 +130,13 @@ class MangaRestorerHistoryTrackingTest {
             )
 
             val updated = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
-            assertNull(updated.last_read)
-            assertEquals(8_000L, updated.time_read)
+            assertNull(updated.read_at)
+            assertEquals(8_000L, updated.read_duration)
+
+            // In DB v17+, NULL read_at is the resetted sentinel cleared by removeResettedHistory().
+            fixture.database.historyQueries.removeResettedHistory()
+            val afterCleanup = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList()
+            assertEquals(0, afterCleanup.size)
         }
     }
 
@@ -145,8 +161,8 @@ class MangaRestorerHistoryTrackingTest {
                 )
 
                 val row = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
-                assertEquals(Date(3_000L), row.last_read)
-                assertEquals(6_500L, row.time_read)
+                assertEquals(Instant.fromEpochMilliseconds(3_000L), row.read_at)
+                assertEquals(6_500L, row.read_duration)
 
                 fixture.restorer.restore(
                     BackupManga(
@@ -161,8 +177,8 @@ class MangaRestorerHistoryTrackingTest {
                 )
 
                 val updated = fixture.database.historyQueries.getHistoryByMangaId(mangaId).awaitAsList().single()
-                assertEquals(Date(3_000L), updated.last_read)
-                assertEquals(7_500L, updated.time_read)
+                assertEquals(Instant.fromEpochMilliseconds(3_000L), updated.read_at)
+                assertEquals(7_500L, updated.read_duration)
             }
         }
 

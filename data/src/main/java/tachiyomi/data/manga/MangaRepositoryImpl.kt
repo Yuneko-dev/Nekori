@@ -38,122 +38,43 @@ import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 class MangaRepositoryImpl(
     private val database: Database,
 ) : MangaRepository {
 
     override suspend fun getMangaById(id: Long): Manga {
-        return database.mangasQueries.getMangaById(id) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsOne()
+        return database.mangaQueries.getMangaById(id, MangaMapper::mapManga).awaitAsOne()
     }
 
     override suspend fun getMangaByIdOrNull(id: Long): Manga? = getMangasByIds(listOf(id)).firstOrNull()
 
     override suspend fun isFavorite(id: Long): Boolean {
-        return database.mangasQueries.getFavoriteById(id).awaitAsOneOrNull() == true
+        return database.mangaQueries.getFavoriteById(id).awaitAsOneOrNull() == true
     }
 
     override suspend fun getMangasByIds(ids: List<Long>): List<Manga> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(SQLITE_VARIABLE_LIMIT).flatMap { chunk ->
-            database.mangasQueries.getMangasByIds(chunk) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    memo,
-                    _, // Reserved banner column.
-                ->
-                MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                    memo = memo,
-                )
-            }.awaitAsList()
+            database.mangaQueries.getMangasByIds(chunk, MangaMapper::mapManga).awaitAsList()
         }
     }
 
     override suspend fun clearDescriptionsForMangaIds(ids: List<Long>) {
-        clearFieldsForMangaIds(ids) { database.mangasQueries.clearDescriptionsForIds(it) }
+        clearFieldsForMangaIds(ids) { database.mangaQueries.clearDescriptionsForIds(it) }
     }
 
     override suspend fun clearGenresForMangaIds(ids: List<Long>) {
-        clearFieldsForMangaIds(ids) { database.mangasQueries.clearGenresForIds(it) }
+        clearFieldsForMangaIds(ids) { database.mangaQueries.clearGenresForIds(it) }
     }
 
     override suspend fun clearDescriptionsAndGenresForMangaIds(ids: List<Long>) {
-        clearFieldsForMangaIds(ids) { database.mangasQueries.clearDescriptionsAndGenresForIds(it) }
+        clearFieldsForMangaIds(ids) { database.mangaQueries.clearDescriptionsAndGenresForIds(it) }
     }
 
-    override suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Long) {
-        clearFieldsForMangaIds(ids) { database.mangasQueries.clearThumbnailsForIds(coverLastModified, it) }
+    override suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Instant) {
+        clearFieldsForMangaIds(ids) { database.mangaQueries.clearThumbnailsForIds(coverLastModified, it) }
     }
 
     private suspend fun clearFieldsForMangaIds(ids: List<Long>, statement: suspend (List<Long>) -> Unit) {
@@ -166,51 +87,11 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
-        return database.mangasQueries.getMangaById(id) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToOne()
+        return database.mangaQueries.getMangaById(id, MangaMapper::mapManga).subscribeToOne()
     }
 
     override suspend fun getMemo(mangaId: Long): JsonObject {
-        return database.mangasQueries.getMemoById(mangaId).awaitAsOneOrNull() ?: JsonObject.EMPTY
+        return database.mangaQueries.getMemoById(mangaId).awaitAsOneOrNull() ?: JsonObject.EMPTY
     }
 
     override suspend fun updateWithMemo(
@@ -219,7 +100,7 @@ class MangaRepositoryImpl(
     ): MangaUpdate? {
         val committed = try {
             database.transactionWithResult<MangaUpdate?> {
-                val memo = database.mangasQueries.getMemoById(mangaId).awaitAsOneOrNull()
+                val memo = database.mangaQueries.getMemoById(mangaId).awaitAsOneOrNull()
                     ?: return@transactionWithResult null
                 val update = buildUpdate(memo) ?: return@transactionWithResult null
                 require(update.id == mangaId) { "Memo update changed row identity" }
@@ -237,390 +118,93 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getMangaByUrlAndSourceId(url: String, sourceId: Long): Manga? {
-        return database.mangasQueries.getMangaByUrlAndSource(
-            url,
-            sourceId,
-        ) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsOneOrNull()
+        return database.mangaQueries.getMangaByUrlAndSource(
+            sourceId = sourceId,
+            remoteUrl = url,
+            mapper = MangaMapper::mapManga,
+        ).awaitAsOneOrNull()
     }
 
     override suspend fun getLiteMangaByUrlAndSourceId(url: String, sourceId: Long): Manga? {
-        return database.mangasQueries.getLiteMangaByUrlAndSource(url, sourceId) {
+        return database.mangaQueries.getLiteMangaByUrlAndSource(
+            sourceId = sourceId,
+            remoteUrl = url,
+        ) {
                 id,
                 source,
-                url,
-                _,
-                _,
-                _,
-                _,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                last_update,
-                next_update,
-                _,
-                _,
-                _,
-                cover_last_modified,
-                date_added,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                is_novel,
+                remoteUrl,
+                remoteTitle,
+                remoteCover,
+                userFavoriteAt,
+                stateChapterLastUpdate,
+                stateChapterNextUpdate,
+                stateCoverLastModified,
             ->
-            MangaMapper.mapManga(
+            Manga(
                 id = id,
                 source = source,
-                url = url,
+                lastUpdate = stateChapterLastUpdate,
+                nextUpdate = stateChapterNextUpdate,
+                fetchInterval = 0,
+                favoriteAt = userFavoriteAt,
+                viewerFlags = 0,
+                chapterFlags = 0,
+                coverLastModified = stateCoverLastModified,
+                url = remoteUrl,
+                title = remoteTitle,
+                alternativeTitles = emptyList(),
                 artist = null,
                 author = null,
                 description = null,
                 genre = null,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = last_update ?: 0,
-                nextUpdate = next_update ?: 0,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = cover_last_modified,
-                dateAdded = date_added,
+                status = 0,
+                thumbnailUrl = remoteCover,
                 updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = 0,
+                initialized = false,
                 lastModifiedAt = 0,
                 favoriteModifiedAt = null,
                 version = 0,
-                isSyncing = 0,
-                notes = notes,
+                notes = "",
                 isNovel = false,
+                memo = JsonObject.EMPTY,
             )
         }.awaitAsOneOrNull()
     }
 
     override fun getMangaByUrlAndSourceIdAsFlow(url: String, sourceId: Long): Flow<Manga?> {
-        return database.mangasQueries.getMangaByUrlAndSource(
-            url,
-            sourceId,
-        ) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToOneOrNull()
+        return database.mangaQueries.getMangaByUrlAndSource(
+            sourceId = sourceId,
+            remoteUrl = url,
+            mapper = MangaMapper::mapManga,
+        ).subscribeToOneOrNull()
     }
 
     override suspend fun getFavorites(): List<Manga> {
-        return database.mangasQueries.getFavorites {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getFavorites(MangaMapper::mapManga).awaitAsList()
     }
 
     override suspend fun getFavoritesPaged(limit: Long, offset: Long): List<Manga> {
-        return database.mangasQueries.getFavoritesPaged(limit, offset) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getFavoritesPaged(limit, offset, MangaMapper::mapManga).awaitAsList()
     }
 
     override suspend fun getFavoritesCount(): Long {
-        return database.mangasQueries.getFavoritesCount().awaitAsOne()
+        return database.mangaQueries.getFavoritesCount().awaitAsOne()
     }
 
     override suspend fun getNovelFavoritesCount(): Long {
-        return database.mangasQueries.getNovelFavoritesCount().awaitAsOne()
+        return database.mangaQueries.getNovelFavoritesCount().awaitAsOne()
     }
 
     override suspend fun getFavoritesEntry(): List<Manga> {
-        return database.mangasQueries.getFavoritesEntry {
-                id,
-                source,
-                url,
-                title,
-                artist,
-                author,
-                thumbnail_url,
-                cover_last_modified,
-                favorite,
-                is_novel,
-            ->
-            MangaMapper.mapManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = artist,
-                author = author,
-                description = null,
-                genre = null,
-                title = title,
-                alternativeTitles = null,
-                status = 0,
-                thumbnailUrl = thumbnail_url,
-                favorite = favorite,
-                lastUpdate = 0,
-                nextUpdate = 0,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = cover_last_modified,
-                dateAdded = 0,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = "",
-                isNovel = is_novel,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getFavoritesEntry(MangaMapper::mapMangaEntry).awaitAsList()
     }
 
     override suspend fun getFavoritesEntryPaged(afterId: Long, limit: Long): List<Manga> {
-        return database.mangasQueries.getFavoritesEntryPaged(afterId, limit) {
-                id,
-                source,
-                url,
-                title,
-                artist,
-                author,
-                thumbnail_url,
-                cover_last_modified,
-                favorite,
-                is_novel,
-            ->
-            MangaMapper.mapManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = artist,
-                author = author,
-                description = null,
-                genre = null,
-                title = title,
-                alternativeTitles = null,
-                status = 0,
-                thumbnailUrl = thumbnail_url,
-                favorite = favorite,
-                lastUpdate = 0,
-                nextUpdate = 0,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = cover_last_modified,
-                dateAdded = 0,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = "",
-                isNovel = is_novel,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getFavoritesEntryPaged(afterId, limit, MangaMapper::mapMangaEntry).awaitAsList()
     }
 
     override fun getFavoritesEntryBySourceId(sourceId: Long): Flow<List<Manga>> {
-        return database.mangasQueries.getFavoritesEntryBySourceId(sourceId) {
-                id,
-                source,
-                url,
-                title,
-                artist,
-                author,
-                thumbnail_url,
-                cover_last_modified,
-                favorite,
-                is_novel,
-            ->
-            MangaMapper.mapManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = artist,
-                author = author,
-                description = null,
-                genre = null,
-                title = title,
-                alternativeTitles = null,
-                status = 0,
-                thumbnailUrl = thumbnail_url,
-                favorite = favorite,
-                lastUpdate = 0,
-                nextUpdate = 0,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = cover_last_modified,
-                dateAdded = 0,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = "",
-                isNovel = is_novel,
-            )
-        }.subscribeToList()
+        return database.mangaQueries.getFavoritesEntryBySourceId(sourceId, MangaMapper::mapMangaEntry).subscribeToList()
     }
 
     override suspend fun getFavoriteSourceAndUrl(): List<Pair<Long, String>> {
@@ -629,7 +213,7 @@ class MangaRepositoryImpl(
             return cachedFavoriteSourceUrl!!
         }
 
-        val result = database.mangasQueries.getFavoriteSourceAndUrl { source, url -> source to url }.awaitAsList()
+        val result = database.mangaQueries.getFavoriteSourceAndUrl { source, url -> source to url }.awaitAsList()
 
         cachedFavoriteSourceUrl = result
         favoriteSourceUrlCacheTimestamp = now
@@ -637,59 +221,19 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getFavoriteIdAndGenre(): List<Pair<Long, List<String>?>> {
-        return database.mangasQueries.getFavoriteIdAndGenre { id, genre ->
+        return database.mangaQueries.getFavoriteIdAndGenre { id, genre ->
             id to genre
         }.awaitAsList()
     }
 
     override suspend fun getFavoriteIdAndTotalCount(): List<Pair<Long, Long>> {
-        return database.mangasQueries.getFavoriteIdAndTotalCount { id, totalCount ->
+        return database.mangaQueries.getFavoriteIdAndTotalCount { id, totalCount ->
             id to totalCount
         }.awaitAsList()
     }
 
     override suspend fun getReadMangaNotInLibrary(): List<Manga> {
-        return database.mangasQueries.getReadMangaNotInLibrary {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getReadMangaNotInLibrary(MangaMapper::mapManga).awaitAsList()
     }
 
     @Volatile
@@ -736,79 +280,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.getLibraryManga: Executing DB query (cache invalid/expired)\\nFull call stack:\\n  $caller"
         }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.libraryGrid {
-                id,
-                source,
-                url,
-                _,
-                _,
-                _,
-                genre,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                _,
-                _,
-                _,
-                coverLastModified,
-                dateAdded,
-                _,
-                calculateInterval,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                isNovel,
-                totalCount,
-                readCount,
-                latestUpload,
-                chapterFetchedAt,
-                lastRead,
-                bookmarkCount,
-                categories,
-            ->
-            MangaMapper.mapLibraryManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = null,
-                author = null,
-                description = null,
-                genre = genre,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = notes,
-                isNovel = isNovel,
-                totalCount = totalCount,
-                readCount = readCount,
-                latestUpload = latestUpload,
-                chapterFetchedAt = chapterFetchedAt,
-                lastRead = lastRead,
-                bookmarkCount = bookmarkCount,
-                categories = categories,
-            )
-        }.awaitAsList()
+        val result = database.mangaQueries.libraryGrid(MangaMapper::mapLibraryManga).awaitAsList()
 
         val queryDuration = System.currentTimeMillis() - queryStart
         logcat(LogPriority.INFO) {
@@ -830,7 +302,7 @@ class MangaRepositoryImpl(
     ): List<LibraryManga> {
         // NOT IN () is invalid, so pad an empty exclusion list with a non-existent source id.
         val excluded = spec.excludedSourceIds.ifEmpty { listOf(-1L) }
-        return database.mangasQueries.libraryPageFiltered(
+        return database.mangaQueries.libraryPageFiltered(
             isNovel = isNovel,
             categoryId = categoryId,
             filterUnread = spec.filterUnread.toLong(),
@@ -848,268 +320,23 @@ class MangaRepositoryImpl(
             sortAscending = if (spec.sortAscending) 1L else 0L,
             limit = limit,
             offset = offset,
-        ) {
-                id,
-                source,
-                url,
-                _,
-                _,
-                _,
-                genre,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                _,
-                _,
-                _,
-                coverLastModified,
-                dateAdded,
-                _,
-                calculateInterval,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                isNovel,
-                totalCount,
-                readCount,
-                latestUpload,
-                chapterFetchedAt,
-                lastRead,
-                bookmarkCount,
-                categories,
-            ->
-            MangaMapper.mapLibraryManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = null,
-                author = null,
-                description = null,
-                genre = genre,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = notes,
-                isNovel = isNovel,
-                totalCount = totalCount,
-                readCount = readCount,
-                latestUpload = latestUpload,
-                chapterFetchedAt = chapterFetchedAt,
-                lastRead = lastRead,
-                bookmarkCount = bookmarkCount,
-                categories = categories,
-            )
-        }.awaitAsList()
+            mapper = MangaMapper::mapLibraryManga,
+        ).awaitAsList()
     }
 
     override suspend fun getLibraryMangaById(mangaId: Long): LibraryManga? {
-        return database.mangasQueries.libraryGridById(mangaId) {
-                id,
-                source,
-                url,
-                _,
-                _,
-                _,
-                genre,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                _,
-                _,
-                _,
-                coverLastModified,
-                dateAdded,
-                _,
-                calculateInterval,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                isNovel,
-                totalCount,
-                readCount,
-                latestUpload,
-                chapterFetchedAt,
-                lastRead,
-                bookmarkCount,
-                categories,
-            ->
-            MangaMapper.mapLibraryManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = null,
-                author = null,
-                description = null,
-                genre = genre,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = notes,
-                isNovel = isNovel,
-                totalCount = totalCount,
-                readCount = readCount,
-                latestUpload = latestUpload,
-                chapterFetchedAt = chapterFetchedAt,
-                lastRead = lastRead,
-                bookmarkCount = bookmarkCount,
-                categories = categories,
-            )
-        }.awaitAsOneOrNull()
+        return database.mangaQueries.libraryGridById(mangaId, MangaMapper::mapLibraryManga).awaitAsOneOrNull()
     }
 
     override suspend fun getLibraryMangaByIds(mangaIds: List<Long>): List<LibraryManga> {
         if (mangaIds.isEmpty()) return emptyList()
-        return database.mangasQueries.libraryGridByIds(mangaIds) {
-                id,
-                source,
-                url,
-                _,
-                _,
-                _,
-                genre,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                _,
-                _,
-                _,
-                coverLastModified,
-                dateAdded,
-                _,
-                calculateInterval,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                isNovel,
-                totalCount,
-                readCount,
-                latestUpload,
-                chapterFetchedAt,
-                lastRead,
-                bookmarkCount,
-                categories,
-            ->
-            MangaMapper.mapLibraryManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = null,
-                author = null,
-                description = null,
-                genre = genre,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = notes,
-                isNovel = isNovel,
-                totalCount = totalCount,
-                readCount = readCount,
-                latestUpload = latestUpload,
-                chapterFetchedAt = chapterFetchedAt,
-                lastRead = lastRead,
-                bookmarkCount = bookmarkCount,
-                categories = categories,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.libraryGridByIds(mangaIds, MangaMapper::mapLibraryManga).awaitAsList()
     }
 
     override suspend fun getLibraryMangaForUpdate(): List<LibraryMangaForUpdate> {
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.getLibraryMangaForUpdate: Executing lightweight query" }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.libraryForUpdate {
-                id,
-                source,
-                url,
-                title,
-                status,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                updateStrategy,
-                totalCount,
-                readCount,
-                categories,
-                isNovel,
-            ->
-            MangaMapper.mapLibraryMangaForUpdate(
-                id = id,
-                source = source,
-                url = url,
-                title = title,
-                status = status,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                updateStrategy = updateStrategy,
-                totalCount = totalCount,
-                readCount = readCount,
-                categories = categories,
-                isNovel = isNovel,
-            )
-        }.awaitAsList()
+        val result = database.mangaQueries.libraryForUpdate(MangaMapper::mapLibraryMangaForUpdate).awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
         logcat(LogPriority.INFO) {
             "MangaRepositoryImpl.getLibraryMangaForUpdate: Query completed in ${queryDuration}ms, returned ${result.size} items"
@@ -1121,79 +348,7 @@ class MangaRepositoryImpl(
     override fun getLibraryMangaAsFlow(): Flow<List<LibraryManga>> {
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.getLibraryMangaAsFlow: Creating new Flow subscription" }
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.getLibraryMangaAsFlow: Executing libraryGrid query" }
-        return database.mangasQueries.libraryGrid {
-                id,
-                source,
-                url,
-                _,
-                _,
-                _,
-                genre,
-                title,
-                _,
-                status,
-                thumbnailUrl,
-                favorite,
-                lastUpdate,
-                nextUpdate,
-                _,
-                _,
-                _,
-                coverLastModified,
-                dateAdded,
-                _,
-                calculateInterval,
-                _,
-                _,
-                _,
-                _,
-                notes,
-                isNovel,
-                totalCount,
-                readCount,
-                latestUpload,
-                chapterFetchedAt,
-                lastRead,
-                bookmarkCount,
-                categories,
-            ->
-            MangaMapper.mapLibraryManga(
-                id = id,
-                source = source,
-                url = url,
-                artist = null,
-                author = null,
-                description = null,
-                genre = genre,
-                title = title,
-                alternativeTitles = null,
-                status = status,
-                thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
-                lastUpdate = lastUpdate,
-                nextUpdate = nextUpdate,
-                initialized = false,
-                viewerFlags = 0,
-                chapterFlags = 0,
-                coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
-                updateStrategy = eu.kanade.tachiyomi.source.model.UpdateStrategy.ALWAYS_UPDATE,
-                calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
-                notes = notes,
-                isNovel = isNovel,
-                totalCount = totalCount,
-                readCount = readCount,
-                latestUpload = latestUpload,
-                chapterFetchedAt = chapterFetchedAt,
-                lastRead = lastRead,
-                bookmarkCount = bookmarkCount,
-                categories = categories,
-            )
-        }.subscribeToList()
+        return database.mangaQueries.libraryGrid(MangaMapper::mapLibraryManga).subscribeToList()
             // Log when debounce passes through
             .onEach { list ->
                 logcat(LogPriority.INFO) {
@@ -1209,47 +364,7 @@ class MangaRepositoryImpl(
     }
 
     override fun getFavoritesBySourceId(sourceId: Long): Flow<List<Manga>> {
-        return database.mangasQueries.getFavoriteBySourceId(sourceId) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToList()
+        return database.mangaQueries.getFavoriteBySourceId(sourceId, MangaMapper::mapManga).subscribeToList()
     }
 
     override suspend fun getDuplicateLibraryManga(
@@ -1261,73 +376,17 @@ class MangaRepositoryImpl(
         val altTitlesEncoded = altTitles.takeIf {
             it.isNotEmpty()
         }?.let(AlternativeTitlesColumnAdapter::encode).orEmpty()
-        return database.mangasQueries.getDuplicateLibraryManga(id, title, altTitlesEncoded, limit) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                totalCount,
-                readCount,
-            ->
-            MangaMapper.mapMangaWithChapterCount(
-                id = id,
-                source = source,
-                url = url,
-                artist = artist,
-                author = author,
-                description = description,
-                genre = genre,
-                title = title,
-                alternativeTitles = alternative_titles,
-                status = status,
-                thumbnailUrl = thumbnail_url,
-                favorite = favorite,
-                lastUpdate = last_update,
-                nextUpdate = next_update,
-                initialized = initialized,
-                viewerFlags = viewer,
-                chapterFlags = chapter_flags,
-                coverLastModified = cover_last_modified,
-                dateAdded = date_added,
-                updateStrategy = update_strategy,
-                calculateInterval = calculate_interval,
-                lastModifiedAt = last_modified_at,
-                favoriteModifiedAt = favorite_modified_at,
-                version = version,
-                isSyncing = is_syncing,
-                notes = notes,
-                isNovel = is_novel,
-                totalCount = totalCount,
-                readCount = readCount,
-            )
-        }.awaitAsList()
+        return database.mangaQueries.getDuplicateLibraryManga(
+            id = id,
+            title = title,
+            altTitles = altTitlesEncoded,
+            limit = limit,
+            mapper = MangaMapper::mapMangaWithChapterCount,
+        ).awaitAsList()
     }
 
     override suspend fun findDuplicatesExact(includeBlank: Boolean): List<DuplicateGroup> {
-        return database.mangasQueries.findDuplicatesExact(includeBlank) { normalizedTitle, ids, count ->
+        return database.mangaQueries.findDuplicatesExact(includeBlank) { normalizedTitle, ids, count ->
             DuplicateGroup(
                 normalizedTitle = normalizedTitle,
                 ids = ids.split(",").mapNotNull { id -> id.toLongOrNull() },
@@ -1337,7 +396,7 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun findDuplicatesContains(): List<DuplicatePair> {
-        return database.mangasQueries.findDuplicatesContains { idA, titleA, idB, titleB ->
+        return database.mangaQueries.findDuplicatesContains { idA, titleA, idB, titleB ->
             DuplicatePair(
                 idA = idA,
                 titleA = titleA,
@@ -1360,7 +419,7 @@ class MangaRepositoryImpl(
         // Side-effecting mapper: each row's strings are matched and discarded as the cursor
         // streams, so the full favorite metadata is never held in memory at once.
         if (matchAltTitle != null) {
-            database.mangasQueries.getFavoriteMetadataForSearch { id, author, artist, description, altTitles ->
+            database.mangaQueries.getFavoriteMetadataForSearch { id, author, artist, description, altTitles ->
                 if (matchAuthor != null && author != null && matchAuthor(author)) authorIds.add(id)
                 if (matchArtist != null && artist != null && matchArtist(artist)) artistIds.add(id)
                 if (matchDescription != null && description != null && matchDescription(description)) {
@@ -1371,7 +430,7 @@ class MangaRepositoryImpl(
         } else {
             // Skips the alternative_titles column entirely so its adapter never decodes when
             // alt-title matching wasn't requested (pref disabled or a field-scoped search).
-            database.mangasQueries.getFavoriteMetadataForSearchBasic { id, author, artist, description ->
+            database.mangaQueries.getFavoriteMetadataForSearchBasic { id, author, artist, description ->
                 if (matchAuthor != null && author != null && matchAuthor(author)) authorIds.add(id)
                 if (matchArtist != null && artist != null && matchArtist(artist)) artistIds.add(id)
                 if (matchDescription != null && description != null && matchDescription(description)) {
@@ -1383,13 +442,13 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getFavoriteIdAndTitle(): List<Pair<Long, String>> {
-        return database.mangasQueries.getFavoriteIdAndTitle { id, title ->
+        return database.mangaQueries.getFavoriteIdAndTitle { id, title ->
             id to title
         }.awaitAsList()
     }
 
     override suspend fun getFavoriteIdsForCategory(categoryId: Long): List<Long> {
-        return database.mangasQueries.getFavoriteIdsForCategory(categoryId).awaitAsList()
+        return database.mangaQueries.getFavoriteIdsForCategory(categoryId).awaitAsList()
     }
 
     override suspend fun getFavoriteIdsMatchingLibraryFilter(
@@ -1403,7 +462,7 @@ class MangaRepositoryImpl(
         includedTagsCsv: String,
     ): List<Long> {
         val excluded = excludedSourceIds.ifEmpty { listOf(-1L) }
-        return database.mangasQueries.getFavoriteIdsMatchingLibraryFilter(
+        return database.mangaQueries.getFavoriteIdsMatchingLibraryFilter(
             excludedSourceIds = excluded,
             filterUnread = filterUnread,
             filterStarted = filterStarted,
@@ -1427,9 +486,9 @@ class MangaRepositoryImpl(
             )
         }
         return if (categoryIds.isEmpty()) {
-            database.mangasQueries.getFavoriteSelectionMetrics(mapper).awaitAsList()
+            database.mangaQueries.getFavoriteSelectionMetrics(mapper).awaitAsList()
         } else {
-            database.mangasQueries.getFavoriteSelectionMetricsInCategories(categoryIds, mapper).awaitAsList()
+            database.mangaQueries.getFavoriteSelectionMetricsInCategories(categoryIds, mapper).awaitAsList()
         }
     }
 
@@ -1446,14 +505,14 @@ class MangaRepositoryImpl(
             )
         }
         return ids.chunked(500).flatMap { chunk ->
-            database.mangasQueries.getSelectionMetricsForIds(chunk, mapper).awaitAsList()
+            database.mangaQueries.getSelectionMetricsForIds(chunk, mapper).awaitAsList()
         }
     }
 
     override suspend fun getTotalCountsForIds(ids: List<Long>): List<Pair<Long, Long>> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(500).flatMap { chunk ->
-            database.mangasQueries.getTotalCountsForIds(chunk) { id, totalCount ->
+            database.mangaQueries.getTotalCountsForIds(chunk) { id, totalCount ->
                 id to totalCount
             }.awaitAsList()
         }
@@ -1462,7 +521,7 @@ class MangaRepositoryImpl(
     override suspend fun getFavoriteGenres(): List<Pair<Long, List<String>?>> {
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.getFavoriteGenres: Executing lightweight genres query" }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.getFavoriteGenres { id, genre ->
+        val result = database.mangaQueries.getFavoriteGenres { id, genre ->
             // genre is already List<String>? via StringListColumnAdapter
             id to genre
         }.awaitAsList()
@@ -1478,7 +537,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.getFavoriteGenresWithSource: Executing lightweight genres with source query"
         }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.getFavoriteGenresWithSource { id, source, genre ->
+        val result = database.mangaQueries.getFavoriteGenresWithSource { id, source, genre ->
             Triple(id, source, genre)
         }.awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
@@ -1497,7 +556,7 @@ class MangaRepositoryImpl(
         // Side-effecting mapper: fold each row as the cursor streams it. awaitAsList still
         // builds a List<Unit> (one cheap singleton ref per row), but the genre sublists are
         // decoded and discarded per row instead of all being held simultaneously.
-        database.mangasQueries.getFavoriteGenresWithSource { _, source, genre ->
+        database.mangaQueries.getFavoriteGenresWithSource { _, source, genre ->
             val isNovel = source in novelSourceIds
             if (wantNovel == null || wantNovel == isNovel) {
                 if (genre.isNullOrEmpty()) {
@@ -1518,7 +577,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.getFavoriteSourceUrlPairs: Executing ultra-lightweight source+url query"
         }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.getFavoriteSourceAndUrlPairs { source, url ->
+        val result = database.mangaQueries.getFavoriteSourceAndUrlPairs { source, url ->
             source to url
         }.awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
@@ -1533,7 +592,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.getFavoriteSourceIds: Executing ultra-lightweight source IDs query"
         }
         val queryStart = System.currentTimeMillis()
-        val result = database.mangasQueries.getFavoriteSourceIds().awaitAsList()
+        val result = database.mangaQueries.getFavoriteSourceIds().awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
         logcat(LogPriority.INFO) {
             "MangaRepositoryImpl.getFavoriteSourceIds: Query completed in ${queryDuration}ms, returned ${result.size} sources"
@@ -1544,207 +603,24 @@ class MangaRepositoryImpl(
     override suspend fun getMangaWithCounts(ids: List<Long>): List<MangaWithChapterCount> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(500).flatMap { chunk ->
-            database.mangasQueries.getMangaWithCounts(chunk) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    totalCount,
-                    readCount,
-                ->
-                MangaMapper.mapMangaWithChapterCount(
-                    id = id,
-                    source = source,
-                    url = url,
-                    artist = artist,
-                    author = author,
-                    description = description,
-                    genre = genre,
-                    title = title,
-                    alternativeTitles = alternative_titles,
-                    status = status,
-                    thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
-                    lastUpdate = last_update,
-                    nextUpdate = next_update,
-                    initialized = initialized,
-                    viewerFlags = viewer,
-                    chapterFlags = chapter_flags,
-                    coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
-                    updateStrategy = update_strategy,
-                    calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
-                    notes = notes,
-                    isNovel = is_novel,
-                    totalCount = totalCount,
-                    readCount = readCount,
-                )
-            }.awaitAsList()
+            database.mangaQueries.getMangaWithCounts(chunk, MangaMapper::mapMangaWithChapterCount).awaitAsList()
         }
     }
 
     override suspend fun getMangaWithCountsLight(ids: List<Long>): List<MangaWithChapterCount> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(500).flatMap { chunk ->
-            database.mangasQueries.getMangaWithCountsLight(chunk) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    totalCount,
-                    readCount,
-                ->
-                MangaMapper.mapMangaWithChapterCount(
-                    id = id,
-                    source = source,
-                    url = url,
-                    artist = artist,
-                    author = author,
-                    description = description,
-                    genre = genre,
-                    title = title,
-                    alternativeTitles = alternative_titles,
-                    status = status,
-                    thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
-                    lastUpdate = last_update,
-                    nextUpdate = next_update,
-                    initialized = initialized,
-                    viewerFlags = viewer,
-                    chapterFlags = chapter_flags,
-                    coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
-                    updateStrategy = update_strategy,
-                    calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
-                    notes = notes,
-                    isNovel = is_novel,
-                    totalCount = totalCount,
-                    readCount = readCount,
-                )
-            }.awaitAsList()
+            database.mangaQueries.getMangaWithCountsLight(chunk, MangaMapper::mapMangaWithChapterCount).awaitAsList()
         }
     }
 
     override suspend fun getMangaWithCountsLightWithGenre(ids: List<Long>): List<MangaWithChapterCount> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(500).flatMap { chunk ->
-            database.mangasQueries.getMangaWithCountsLightWithGenre(chunk) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    totalCount,
-                    readCount,
-                ->
-                MangaMapper.mapMangaWithChapterCount(
-                    id = id,
-                    source = source,
-                    url = url,
-                    artist = artist,
-                    author = author,
-                    description = description,
-                    genre = genre,
-                    title = title,
-                    alternativeTitles = alternative_titles,
-                    status = status,
-                    thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
-                    lastUpdate = last_update,
-                    nextUpdate = next_update,
-                    initialized = initialized,
-                    viewerFlags = viewer,
-                    chapterFlags = chapter_flags,
-                    coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
-                    updateStrategy = update_strategy,
-                    calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
-                    notes = notes,
-                    isNovel = is_novel,
-                    totalCount = totalCount,
-                    readCount = readCount,
-                )
-            }.awaitAsList()
+            database.mangaQueries.getMangaWithCountsLightWithGenre(
+                ids = chunk,
+                mapper = MangaMapper::mapMangaWithChapterCount,
+            ).awaitAsList()
         }
     }
 
@@ -1752,7 +628,7 @@ class MangaRepositoryImpl(
         if (ids.isEmpty()) return emptyMap()
         val result = HashMap<Long, List<String>?>(ids.size)
         ids.chunked(500).forEach { chunk ->
-            database.mangasQueries.getGenresForIds(chunk) { id, genre ->
+            database.mangaQueries.getGenresForIds(chunk) { id, genre ->
                 result[id] = genre
             }.awaitAsList()
         }
@@ -1765,63 +641,23 @@ class MangaRepositoryImpl(
         includedCategories: List<Long>,
     ): Flow<List<Manga>> {
         val timeZone = TimeZone.currentSystemDefault()
-        val epochMillis =
-            Clock.System.now().toLocalDateTime(timeZone).date.atStartOfDayIn(timeZone).toEpochMilliseconds()
-        return database.mangasQueries
+        val startOfDay = Clock.System.now().toLocalDateTime(timeZone).date.atStartOfDayIn(timeZone)
+        return database.mangaQueries
             .getUpcomingManga(
-                startOfDay = epochMillis,
+                startOfDay = startOfDay,
                 statuses = statuses,
                 includedEmpty = includedCategories.isEmpty(),
                 includedCategories = includedCategories,
                 excludedEmpty = excludedCategories.isEmpty(),
                 excludedCategories = excludedCategories,
-            ) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    memo,
-                    _, // Reserved banner column.
-                ->
-                MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                    memo = memo,
-                )
-            }
+                mapper = MangaMapper::mapManga,
+            )
             .subscribeToList()
     }
 
     override suspend fun resetViewerFlags(): Boolean {
         return try {
-            database.mangasQueries.resetViewerFlags()
+            database.mangaQueries.resetViewerFlags()
             true
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
@@ -1831,12 +667,12 @@ class MangaRepositoryImpl(
 
     override suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>) {
         database.transaction {
-            database.mangas_categoriesQueries.deleteMangaCategoryByMangaId(mangaId)
+            database.manga_categoryQueries.deleteMangaCategoryByMangaId(mangaId)
             categoryIds.map { categoryId ->
-                database.mangas_categoriesQueries.insert(mangaId, categoryId)
+                database.manga_categoryQueries.insert(mangaId, categoryId)
             }
         }
-        // Categories are now JOINed from mangas_categories at query time, no cache update needed
+        // Categories are now JOINed from manga_category at query time, no cache update needed
         invalidateLibraryCacheInternal()
     }
 
@@ -1844,11 +680,11 @@ class MangaRepositoryImpl(
         database.transaction {
             // Delete all existing categories for the mangas first
             mangaIds.forEach { mangaId ->
-                database.mangas_categoriesQueries.deleteMangaCategoryByMangaId(mangaId)
+                database.manga_categoryQueries.deleteMangaCategoryByMangaId(mangaId)
             }
             mangaIds.forEach { mangaId ->
                 categoryIds.forEach { categoryId ->
-                    database.mangas_categoriesQueries.insertBulkMangaCategory(mangaId, categoryId)
+                    database.manga_categoryQueries.insertBulkMangaCategory(mangaId, categoryId)
                 }
             }
         }
@@ -1859,7 +695,7 @@ class MangaRepositoryImpl(
         database.transaction {
             mangaIds.forEach { mangaId ->
                 categoryIds.forEach { categoryId ->
-                    database.mangas_categoriesQueries.insertBulkMangaCategory(mangaId, categoryId)
+                    database.manga_categoryQueries.insertBulkMangaCategory(mangaId, categoryId)
                 }
             }
         }
@@ -1869,7 +705,7 @@ class MangaRepositoryImpl(
     override suspend fun removeMangasCategories(mangaIds: List<Long>, categoryIds: List<Long>) {
         if (mangaIds.isEmpty() || categoryIds.isEmpty()) return
         database.transaction {
-            database.mangas_categoriesQueries.deleteBulkMangaCategories(mangaIds, categoryIds)
+            database.manga_categoryQueries.deleteBulkMangaCategories(mangaIds, categoryIds)
         }
         invalidateLibraryCacheInternal()
     }
@@ -1882,11 +718,11 @@ class MangaRepositoryImpl(
         if (mangaIds.isEmpty()) return
         database.transaction {
             if (removeCategoryIds.isNotEmpty()) {
-                database.mangas_categoriesQueries.deleteBulkMangaCategories(mangaIds, removeCategoryIds)
+                database.manga_categoryQueries.deleteBulkMangaCategories(mangaIds, removeCategoryIds)
             }
             mangaIds.forEach { mangaId ->
                 addCategoryIds.forEach { categoryId ->
-                    database.mangas_categoriesQueries.insertBulkMangaCategory(mangaId, categoryId)
+                    database.manga_categoryQueries.insertBulkMangaCategory(mangaId, categoryId)
                 }
             }
         }
@@ -1930,39 +766,36 @@ class MangaRepositoryImpl(
                 }
                 if (existing?.favorite == true && memo != existing.memo) {
                     // Browse may refresh only its source snapshot, never a favorite's visible custom fields.
-                    writeUpdates(MangaUpdate(id = existing.id, memo = memo))
+                    writeUpdates(MangaUpdate(existing.id) { this.memo = memo })
                 }
-                database.mangasQueries.insertNetworkManga(
-                    source = it.source,
-                    url = it.url,
-                    artist = it.artist,
-                    author = it.author,
-                    description = it.description,
-                    genre = if (normalizeTags) it.genre?.let { g -> normalizeTagList(g) } else it.genre,
-                    title = it.title,
-                    alternativeTitles = it.alternativeTitles,
-                    status = it.status,
-                    thumbnailUrl = it.thumbnailUrl,
-                    favorite = it.favorite,
-                    lastUpdate = it.lastUpdate,
-                    nextUpdate = it.nextUpdate,
-                    calculateInterval = it.fetchInterval.toLong(),
-                    initialized = it.initialized,
-                    viewerFlags = it.viewerFlags,
-                    chapterFlags = it.chapterFlags,
-                    coverLastModified = it.coverLastModified,
-                    dateAdded = it.dateAdded,
-                    updateStrategy = it.updateStrategy,
+                database.mangaQueries.insertNetworkManga(
+                    sourceId = it.source,
+                    remoteUrl = it.url,
+                    remoteTitle = it.title,
+                    remoteAuthor = it.author,
+                    remoteArtist = it.artist,
+                    remoteDescription = it.description,
+                    remoteGenre = if (normalizeTags) it.genre?.let { g -> normalizeTagList(g) } else it.genre,
+                    remoteStatus = it.status,
+                    remoteCover = it.thumbnailUrl,
+                    remoteUpdateStrategy = it.updateStrategy,
+                    remoteMemo = memo,
+                    userFavoriteAt = it.favoriteAt,
+                    userReaderFlags = it.viewerFlags,
+                    userChapterFlags = it.chapterFlags,
+                    stateChapterLastUpdate = it.lastUpdate,
+                    stateChapterNextUpdate = it.nextUpdate,
+                    stateChapterFetchInterval = it.fetchInterval.toLong(),
+                    stateCoverLastModified = it.coverLastModified,
+                    stateInitialized = it.initialized,
+                    remoteAlternativeTitles = it.alternativeTitles,
+                    stateIsNovel = it.isNovel,
                     version = it.version,
-                    isNovel = it.isNovel,
-                    memo = memo,
                     updateTitle = it.title.isNotBlank(),
                     updateCover = !it.thumbnailUrl.isNullOrBlank() && it.thumbnailUrl!!.contains("://"),
                     updateDetails = it.initialized,
-                    mapper = MangaMapper::mapMangaFull,
-                )
-                    .awaitAsOne()
-                    .copy(memo = memo)
+                    mapper = MangaMapper::mapManga,
+                ).awaitAsOne()
             }
         }
     }
@@ -1979,48 +812,48 @@ class MangaRepositoryImpl(
         val normalizeTags = normalizeTagsOnUpdate
         mangaUpdates.forEach { value ->
             val genre = if (normalizeTags) value.genre?.let { normalizeTagList(it) } else value.genre
-            database.mangasQueries.update(
-                source = value.source,
-                url = value.url,
-                artist = value.artist,
-                author = value.author,
-                description = value.description,
-                genre = genre,
-                title = value.title,
-                alternativeTitles = value.alternativeTitles,
-                status = value.status,
-                thumbnailUrl = value.thumbnailUrl,
-                favorite = value.favorite,
-                lastUpdate = value.lastUpdate,
-                nextUpdate = value.nextUpdate,
-                calculateInterval = value.fetchInterval?.toLong(),
-                initialized = value.initialized,
-                viewer = value.viewerFlags,
-                chapterFlags = value.chapterFlags,
-                coverLastModified = value.coverLastModified,
-                dateAdded = value.dateAdded,
-                mangaId = value.id,
-                updateStrategy = value.updateStrategy,
+            database.mangaQueries.update(
+                sourceId = value.source,
+                remoteUrl = value.url,
+                remoteTitle = value.title,
+                remoteAlternativeTitles = value.alternativeTitles,
+                remoteAuthor = value.author,
+                remoteArtist = value.artist,
+                remoteDescription = value.description,
+                remoteGenre = genre,
+                remoteStatus = value.status,
+                remoteCover = value.thumbnailUrl,
+                remoteUpdateStrategy = value.updateStrategy,
+                remoteMemo = value.memo,
+                userFavoriteAtSet = value.isSet(MangaUpdate::favoriteAt),
+                userFavoriteAt = value.favoriteAt,
+                userNotes = value.notes,
+                userReaderFlags = value.viewerFlags,
+                userChapterFlags = value.chapterFlags,
+                stateChapterLastUpdate = value.lastUpdate,
+                stateChapterNextUpdate = value.nextUpdate,
+                stateChapterFetchInterval = value.fetchInterval?.toLong(),
+                stateCoverLastModified = value.coverLastModified,
+                stateInitialized = value.initialized,
                 version = value.version,
                 isSyncing = 0,
-                notes = value.notes,
-                isNovel = value.isNovel,
-                memo = value.memo,
+                stateIsNovel = value.isNovel,
+                id = value.id,
             )
         }
-        val favoriteChangedIds = mangaUpdates.filter { it.favorite != null }.map { it.id }
+        val favoriteChangedIds = mangaUpdates.filter { it.isSet(MangaUpdate::favoriteAt) }.map { it.id }
         if (favoriteChangedIds.isNotEmpty()) {
             favoriteChangedIds.forEach { id ->
-                database.mangasQueries.recomputeAggregatesForManga(id)
+                database.mangaQueries.recomputeAggregatesForManga(id)
             }
         }
     }
 
     private fun updatesCommitted(mangaUpdates: Array<out MangaUpdate>) {
         // Always invalidate library cache since libraryGrid reads title, genre, cover,
-        // status, etc. directly from mangas table - any field change may affect library display
+        // status, etc. directly from manga table - any field change may affect library display
         invalidateLibraryCacheInternal()
-        if (mangaUpdates.any { it.favorite != null }) {
+        if (mangaUpdates.any { it.isSet(MangaUpdate::favoriteAt) }) {
             invalidateFavoriteUrlCache()
         }
     }
@@ -2029,7 +862,7 @@ class MangaRepositoryImpl(
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.refreshLibraryCache: Recomputing all aggregates" }
         val queryStart = System.currentTimeMillis()
         database.transaction {
-            database.mangasQueries.recomputeAllAggregates()
+            database.mangaQueries.recomputeAllAggregates()
         }
         val queryDuration = System.currentTimeMillis() - queryStart
         logcat(LogPriority.INFO) {
@@ -2042,7 +875,7 @@ class MangaRepositoryImpl(
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.refreshLibraryCacheIncremental: Recomputing all aggregates" }
         val queryStart = System.currentTimeMillis()
         database.transaction {
-            database.mangasQueries.recomputeAllAggregates()
+            database.mangaQueries.recomputeAllAggregates()
         }
         val queryDuration = System.currentTimeMillis() - queryStart
         logcat(LogPriority.INFO) {
@@ -2056,7 +889,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.refreshLibraryCacheForManga: Recomputing aggregates for manga $mangaId"
         }
         database.transaction {
-            database.mangasQueries.recomputeAggregatesForManga(mangaId)
+            database.mangaQueries.recomputeAggregatesForManga(mangaId)
         }
     }
 
@@ -2066,7 +899,7 @@ class MangaRepositoryImpl(
             "MangaRepositoryImpl.refreshLibraryCacheForMangas: Recomputing aggregates for ${mangaIds.size} manga"
         }
         database.transaction {
-            database.mangasQueries.recomputeAggregatesForMangas(mangaIds)
+            database.mangaQueries.recomputeAggregatesForMangas(mangaIds)
         }
     }
 
@@ -2114,32 +947,8 @@ class MangaRepositoryImpl(
 
                         // Only update if there's a difference
                         if (normalized != genres) {
-                            database.mangasQueries.update(
-                                source = null,
-                                url = null,
-                                artist = null,
-                                author = null,
-                                description = null,
+                            database.mangaQueries.updateGenre(
                                 genre = normalized.ifEmpty { null },
-                                title = null,
-                                alternativeTitles = null,
-                                status = null,
-                                thumbnailUrl = null,
-                                favorite = null,
-                                lastUpdate = null,
-                                nextUpdate = null,
-                                initialized = null,
-                                viewer = null,
-                                chapterFlags = null,
-                                coverLastModified = null,
-                                dateAdded = null,
-                                updateStrategy = null,
-                                calculateInterval = null,
-                                version = null,
-                                isSyncing = null,
-                                notes = null,
-                                isNovel = null,
-                                memo = null,
                                 mangaId = mangaId,
                             )
                             count++

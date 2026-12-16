@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
@@ -33,10 +34,10 @@ class LocalNovelPageLoader(
     override suspend fun getPages(): List<ReaderPage> {
         val source = this.source
         val chapter = this.chapter
-        val work = chapter.chapter.manga_id?.takeIf { it > 0 }?.let { Injekt.get<GetManga>().await(it) }
+        val work = chapter.chapter.mangaId.takeIf { it > 0 }?.let { Injekt.get<GetManga>().await(it) }
         val hints = work?.let { SourceMetadata.contentHints(it.memo, chapter.chapter.memo) }
 
-        val pages = (source as? CatalogueSource)?.getPageList(chapter.chapter)
+        val pages = (source as? CatalogueSource)?.getPageList(chapter.chapter.toSChapter())
             ?: listOf(Page(0, chapter.chapter.url))
 
         return pages.mapIndexed { index, page ->
@@ -52,7 +53,7 @@ class LocalNovelPageLoader(
         }
     }
     override suspend fun getPageDataStream(url: String): java.io.InputStream? {
-        val sChapter = chapter.chapter
+        val sChapter = chapter.chapter.toSChapter()
         return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(sChapter, url)
     }
 

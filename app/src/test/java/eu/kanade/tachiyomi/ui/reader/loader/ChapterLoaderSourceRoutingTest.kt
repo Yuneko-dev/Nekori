@@ -52,7 +52,8 @@ class ChapterLoaderSourceRoutingTest {
         every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns true
         coEvery { downloads.buildPageList(stub, any(), any(), any()) } returns listOf(Page(0, path))
         val online = ChapterContent(type = "image", html = "<img src='page.jpg'>", noPrefetch = true)
-        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { chapterContent = online })
+        coEvery { leased.getPageList(match { it.url == path && it.name == "One" }) } returns
+            listOf(Page(0, path).apply { chapterContent = online })
         var binds = 0
         val reader = ChapterLoader(
             mockk(),
@@ -84,7 +85,8 @@ class ChapterLoaderSourceRoutingTest {
         val plugin = mockk<JsSource>()
         val leased = mockk<JsSource> { every { isNovelSource } returns true }
         every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns false
-        coEvery { leased.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Retry" })
+        coEvery { leased.getPageList(match { it.url == path && it.name == "One" }) } returns
+            listOf(Page(0, path).apply { text = "Retry" })
         var unavailable = true
         val reader = ChapterLoader(
             mockk(),
@@ -109,7 +111,8 @@ class ChapterLoaderSourceRoutingTest {
     @Test
     fun `reopen reuses the page and checks the exact chapter identity once`() = runBlocking {
         every { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) } returns false
-        coEvery { source.getPageList(chapter.chapter) } returns listOf(Page(0, path).apply { text = "Original" })
+        coEvery { source.getPageList(match { it.url == path && it.name == "One" }) } returns
+            listOf(Page(0, path).apply { text = "Original" })
 
         loader.loadChapter(chapter)
         val page = chapter.pages!!.single()
@@ -119,12 +122,12 @@ class ChapterLoaderSourceRoutingTest {
         assertSame(chapter, page.chapter)
         assertEquals("Original", page.text)
         verify(exactly = 1) { downloads.isChapterDownloaded("One", null, path, "Book", 42L, skipCache = true) }
-        coVerify(exactly = 1) { source.getPageList(chapter.chapter) }
+        coVerify(exactly = 1) { source.getPageList(match { it.url == path && it.name == "One" }) }
     }
 
     @Test
     fun `forced reload bypasses download lookup and replaces the already loaded source page`() = runBlocking {
-        coEvery { source.getPageList(chapter.chapter) } returnsMany listOf(
+        coEvery { source.getPageList(match { it.url == path && it.name == "One" }) } returnsMany listOf(
             listOf(Page(0, path).apply { text = "Old" }),
             listOf(Page(0, path).apply { text = "Updated" }),
         )

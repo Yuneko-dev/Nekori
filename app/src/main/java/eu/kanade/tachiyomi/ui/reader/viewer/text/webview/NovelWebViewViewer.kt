@@ -1539,8 +1539,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             liftRestoreGuard(scrollRestoreToken)
             return
         }
-        val initialPosition = activity.viewModel.takeInitialPosition(page.chapter.chapter.id ?: -1L)
-        val savedProgress = initialPosition?.let { (it * 100).toInt() } ?: page.chapter.chapter.last_page_read
+        val initialPosition = activity.viewModel.takeInitialPosition(page.chapter.chapter.id)
+        val savedProgress = initialPosition?.let { (it * 100).toInt() } ?: page.chapter.chapter.lastPageRead
         val isRead = page.chapter.chapter.read
 
         val shouldRestore = if (initialPosition != null) {
@@ -1705,7 +1705,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (isVideoChapter()) {
             pagedController.disable()
             stopTts()
-            val progress = currentPage?.chapter?.chapter?.last_page_read?.coerceIn(0, 100) ?: 0
+            val progress = currentPage?.chapter?.chapter?.lastPageRead?.coerceIn(0, 100) ?: 0
             lastSavedProgress = progress / 100f
             lastPersistedPercent = progress
             awaitingFirstScrollSample = false
@@ -1825,7 +1825,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun shouldAutoMarkShortChapter(page: ReaderPage?): Boolean {
         if (!preferences.novelMarkShortChapterAsRead.get()) return false
         val chapter = page?.chapter?.chapter ?: return false
-        return !chapter.read && chapter.last_page_read <= 0
+        return !chapter.read && chapter.lastPageRead <= 0
     }
 
     override fun getView(): View = container
@@ -2650,7 +2650,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         video.playerConfig(
                             mode = "playback",
                             path = activeChapter?.chapter?.url.orEmpty(),
-                            progress = activeChapter?.chapter?.last_page_read?.coerceIn(0, 100) ?: 0,
+                            progress = activeChapter?.chapter?.lastPageRead?.coerceIn(0, 100) ?: 0,
                             nextChapterName = nextChapter?.chapter?.name,
                             proxyEndpoint = proxyServer?.endpoint,
                         ),
@@ -3276,7 +3276,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun showNextChapterButton(current: ReaderChapter?, next: ReaderChapter?) {
         fun label(item: ReaderChapter?) = item?.chapter?.let {
-            activity.chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+            activity.chapterTitleOrNumber(it.name, it.chapterNumber)
         }
         styler.injectNextChapterButton(label(current).orEmpty(), label(next))
     }
@@ -3332,7 +3332,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return false
         }
 
-        val chapterId = chapter.chapter.id ?: return false
+        val chapterId = chapter.chapter.id
 
         val prepared = prepareChapterContent(chapter, page, rawContent, isAppend = true)
         return withContext(Dispatchers.Main) {
@@ -3350,7 +3350,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     prepared.processed,
                     chapterId,
                     chapter.chapter.name,
-                    chapter.chapter.chapter_number,
+                    chapter.chapter.chapterNumber.toFloat(),
                     chapter.chapter.url,
                     prepared.direction,
                     prepared.language,

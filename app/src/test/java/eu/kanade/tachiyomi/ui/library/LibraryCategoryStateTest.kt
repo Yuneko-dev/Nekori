@@ -56,7 +56,7 @@ class LibraryCategoryStateTest {
     fun `category rows and selection resolve against the current resident snapshot`() {
         fun row(id: Long): LibraryItem {
             val manga = Manga.create().copy(id = id)
-            return LibraryItem(LibraryManga(manga, emptyList(), 0, 0, 0, 0, 0, 0))
+            return LibraryItem(LibraryManga(manga, emptyList(), 0, 0, 0, null, null, null))
         }
         val first = row(7)
         val second = row(9)

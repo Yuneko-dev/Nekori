@@ -125,7 +125,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
                     .map { manga -> async { coverCache.deleteFromCacheChecked(manga, true) } }
                     .awaitAll()
             }
-            mangaRepository.clearCoversForMangaIds(chunk, System.currentTimeMillis())
+            mangaRepository.clearCoversForMangaIds(chunk, kotlin.time.Clock.System.now())
         }
     }
 

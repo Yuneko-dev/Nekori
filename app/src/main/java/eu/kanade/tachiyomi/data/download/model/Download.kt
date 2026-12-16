@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
+import mihon.core.common.extensions.toEpochMillisOrZero
+import mihon.core.common.extensions.toInstantOrNull
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.GetManga
@@ -19,6 +21,7 @@ import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 data class Download(
     val source: CatalogueSource,
@@ -129,7 +132,7 @@ data class Download(
                 chapterName = chapter.name,
                 chapterUrl = chapter.url,
                 chapterScanlator = chapter.scanlator,
-                chapterDateUpload = chapter.dateUpload,
+                chapterDateUpload = chapter.dateUpload.toEpochMillisOrZero(),
                 chapterNumber = chapter.chapterNumber,
                 chapterMemo = chapter.memo,
             ).apply { this.bypassRateLimit = bypassRateLimit }
@@ -158,11 +161,11 @@ data class Download(
             read = false,
             bookmark = false,
             lastPageRead = 0,
-            dateFetch = 0,
+            dateFetch = Instant.fromEpochMilliseconds(0L),
             sourceOrder = 0,
             url = chapterUrl,
             name = chapterName,
-            dateUpload = chapterDateUpload,
+            dateUpload = chapterDateUpload.toInstantOrNull(),
             chapterNumber = chapterNumber,
             scanlator = chapterScanlator,
             lastModifiedAt = 0,

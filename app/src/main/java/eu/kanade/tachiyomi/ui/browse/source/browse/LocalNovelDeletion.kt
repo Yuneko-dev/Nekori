@@ -95,7 +95,11 @@ internal class LocalNovelDeletion(
                 if (!removed) return@withNonCancellableContext Outcome.DELETE_FAILED
 
                 val updated = try {
-                    updateManga.await(MangaUpdate(id = target.manga.id, favorite = false))
+                    updateManga.await(
+                        MangaUpdate(target.manga.id) {
+                            favoriteAt = null
+                        },
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

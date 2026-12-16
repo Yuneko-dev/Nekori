@@ -27,9 +27,9 @@ class CategoriesRestorer(
                         return@map existing
                     }
                     val category = database.transactionWithResult {
-                        database.categoriesQueries.insert(it.name, it.flags, it.contentType.toLong())
-                        val id = database.categoriesQueries.selectLastInsertedRowId().awaitAsOne()
-                        val order = database.categoriesQueries.getCategory(id).awaitAsOne().sort
+                        database.categoryQueries.insert(it.name, it.flags, it.contentType.toLong())
+                        val id = database.categoryQueries.selectLastInsertedRowId().awaitAsOne()
+                        val order = database.categoryQueries.getCategory(id).awaitAsOne().order
                         it.toCategory(id).copy(order = order)
                     }
                     // Later backup orders with this same raw name must see the row just inserted.

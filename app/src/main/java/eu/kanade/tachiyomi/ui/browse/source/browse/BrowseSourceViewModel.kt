@@ -903,10 +903,9 @@ class BrowseSourceViewModel(
     fun changeMangaFavorite(manga: Manga) {
         viewModelScope.launch {
             var new = manga.copy(
-                favorite = !manga.favorite,
-                dateAdded = when (manga.favorite) {
-                    true -> 0
-                    false -> Clock.System.now().toEpochMilliseconds()
+                favoriteAt = when (manga.favorite) {
+                    true -> null
+                    false -> Clock.System.now()
                 },
             )
 
@@ -1495,11 +1494,10 @@ class BrowseSourceViewModel(
                 val coverUri = localSource.refreshCover(manga.toSManga())
                 if (coverUri != null) {
                     updateManga.await(
-                        MangaUpdate(
-                            id = manga.id,
-                            thumbnailUrl = coverUri,
-                            coverLastModified = java.time.Instant.now().toEpochMilli(),
-                        ),
+                        MangaUpdate(manga.id) {
+                            thumbnailUrl = coverUri
+                            coverLastModified = Clock.System.now()
+                        },
                     )
                     refreshed++
                 }
@@ -1521,8 +1519,7 @@ class BrowseSourceViewModel(
             selection.forEach { manga ->
                 // Add to favorites
                 val newManga = manga.copy(
-                    favorite = true,
-                    dateAdded = java.time.Instant.now().toEpochMilli(),
+                    favoriteAt = Clock.System.now(),
                 )
                 updateManga.await(newManga.toMangaUpdate())
                 setMangaDefaultChapterFlags.await(manga)

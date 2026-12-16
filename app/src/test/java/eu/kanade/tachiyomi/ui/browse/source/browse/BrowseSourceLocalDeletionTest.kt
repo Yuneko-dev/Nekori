@@ -80,6 +80,7 @@ import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Instant
 
 /** Real local listing, exact filesystem delete, paging conversion/callback and Browse confirmation flow. */
 class BrowseSourceLocalDeletionTest {
@@ -118,7 +119,7 @@ class BrowseSourceLocalDeletionTest {
         source = LocalNovelSource()
         coEvery { repository.insertNetworkManga(any()) } coAnswers {
             firstArg<List<Manga>>().map { manga ->
-                manga.copy(id = manga.url.hashCode().toLong(), favorite = true)
+                manga.copy(id = manga.url.hashCode().toLong(), favoriteAt = Instant.fromEpochMilliseconds(1L))
             }
         }
         every { getManga.subscribe(any(), any()) } returns flowOf(null)
@@ -263,7 +264,12 @@ class BrowseSourceLocalDeletionTest {
     @Test
     fun `metadata handoff owns row identity even when repository reuses a database model`() = runBlocking {
         entry("Story.epub", directory = true)
-        val shared = Manga.create().copy(id = 1, source = LocalNovelSource.ID, url = "Story.epub", favorite = true)
+        val shared = Manga.create().copy(
+            id = 1,
+            source = LocalNovelSource.ID,
+            url = "Story.epub",
+            favoriteAt = Instant.fromEpochMilliseconds(1L),
+        )
         coEvery { repository.insertNetworkManga(any()) } returns listOf(shared)
         createModel()
         val pager = model.beginLocalNovelPager()

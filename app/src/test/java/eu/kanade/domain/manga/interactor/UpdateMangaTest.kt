@@ -21,6 +21,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.source.model.SourceMetadata
+import kotlin.time.Instant
 
 class UpdateMangaTest {
 
@@ -39,7 +40,7 @@ class UpdateMangaTest {
     fun `custom author, description, genre and status survive a refresh`() = runBlocking {
         val localManga = Manga.create().copy(
             id = 1L,
-            favorite = true,
+            favoriteAt = Instant.fromEpochMilliseconds(1L),
             author = "My author",
             description = "My description",
             genre = listOf("My genre"),
@@ -84,7 +85,7 @@ class UpdateMangaTest {
 
     @Test
     fun `fields flow through from source when no override is stored`() = runBlocking {
-        val localManga = Manga.create().copy(id = 1L, favorite = true)
+        val localManga = Manga.create().copy(id = 1L, favoriteAt = Instant.fromEpochMilliseconds(1L))
         val remoteManga = SManga.create().apply {
             title = "Title"
             author = "Scraped author"
@@ -117,7 +118,7 @@ class UpdateMangaTest {
 
     @Test
     fun `batched metadata update preserves newer chapter flags and defers cache writes`() = runBlocking {
-        val localManga = Manga.create().copy(id = 1L, favorite = true, chapterFlags = 0L)
+        val localManga = Manga.create().copy(id = 1L, favoriteAt = Instant.fromEpochMilliseconds(1L), chapterFlags = 0L)
         val remoteManga = SManga.create().apply {
             title = "Title"
             author = "Updated author"
@@ -148,7 +149,13 @@ class UpdateMangaTest {
     @Test
     fun `source metadata persists with visible metadata disabled and cache merges only after commit`() = runBlocking {
         val empty = JsonObject(emptyMap())
-        val local = Manga.create().copy(id = 1L, favorite = true, title = "Title", author = "user", memo = empty)
+        val local = Manga.create().copy(
+            id = 1L,
+            favoriteAt = Instant.fromEpochMilliseconds(1L),
+            title = "Title",
+            author = "user",
+            memo = empty,
+        )
         val liveMemo = SourceMetadata.mergeWork(
             buildJsonObject { put("liveUser", "keep") },
             SourceMetadata.Work(genres = listOf("old,raw")),
@@ -193,7 +200,7 @@ class UpdateMangaTest {
 
     @Test
     fun `failed memo commit returns false without emitting a deferred cache update`() = runBlocking {
-        val local = Manga.create().copy(id = 1L, favorite = true, title = "Title")
+        val local = Manga.create().copy(id = 1L, favoriteAt = Instant.fromEpochMilliseconds(1L), title = "Title")
         val remote = SManga.create().apply { title = "Title" }
         val repository = mockk<MangaRepository>()
         coEvery { repository.updateWithMemo(local.id, any()) } returns null

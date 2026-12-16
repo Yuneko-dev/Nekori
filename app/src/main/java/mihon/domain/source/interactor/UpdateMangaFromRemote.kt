@@ -21,6 +21,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
+import kotlin.time.Instant
 
 class UpdateMangaFromRemote(
     private val sourceManager: SourceManager,
@@ -38,7 +39,7 @@ class UpdateMangaFromRemote(
         fetchDetails: Boolean = false,
         fetchChapters: Boolean = false,
         manualFetch: Boolean = false,
-        fetchWindow: Pair<Long, Long> = Pair(0, 0),
+        fetchWindow: ClosedRange<Instant>? = null,
         onLibraryCacheUpdate: ((Long, (Manga) -> Manga) -> Unit)? = null,
     ): Result<RemoteMangaUpdate> {
         val source = sourceManager.getOrStub(manga.source)
@@ -48,6 +49,7 @@ class UpdateMangaFromRemote(
             fetchDetails = fetchDetails,
             fetchChapters = fetchChapters,
             manualFetch = manualFetch,
+            fetchWindow = fetchWindow,
             onLibraryCacheUpdate = onLibraryCacheUpdate,
         )
     }
@@ -58,7 +60,7 @@ class UpdateMangaFromRemote(
         fetchDetails: Boolean = false,
         fetchChapters: Boolean = false,
         manualFetch: Boolean = false,
-        fetchWindow: Pair<Long, Long> = Pair(0, 0),
+        fetchWindow: ClosedRange<Instant>? = null,
         forceRefresh: Boolean = false,
         onLibraryCacheUpdate: ((Long, (Manga) -> Manga) -> Unit)? = null,
     ): Result<RemoteMangaUpdate> {

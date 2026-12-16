@@ -262,13 +262,13 @@ class ClearDatabaseViewModel : StateViewModel<ClearDatabaseViewModel.State>(Stat
         }
         val deleted: Set<ReplacementTarget> = try {
             database.transactionWithResult<Set<ReplacementTarget>> {
-                val candidates = database.mangasQueries
+                val candidates = database.mangaQueries
                     .getNonLibraryMangaToDelete(state.selection, keepReadManga.toLong())
-                    .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source, it.url) }
-                database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
+                    .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source_id, it.remote_url) }
+                database.mangaQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
                 database.historyQueries.removeResettedHistory()
-                val surviving = database.mangasQueries.getIdentitiesBySourceIds(state.selection)
-                    .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source, it.url) }
+                val surviving = database.mangaQueries.getIdentitiesBySourceIds(state.selection)
+                    .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source_id, it.remote_url) }
                 candidates - surviving
             }
         } catch (e: Exception) {
@@ -277,8 +277,8 @@ class ClearDatabaseViewModel : StateViewModel<ClearDatabaseViewModel.State>(Stat
         }
         // A source lookup may have added the identity back after the deletion transaction committed.
         val confirmed = try {
-            val surviving = database.mangasQueries.getIdentitiesBySourceIds(state.selection)
-                .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source, it.url) }
+            val surviving = database.mangaQueries.getIdentitiesBySourceIds(state.selection)
+                .awaitAsList().mapTo(mutableSetOf()) { ReplacementTarget(it.source_id, it.remote_url) }
             deleted - surviving
         } catch (_: Exception) {
             return@withNonCancellableContext CleanupResult.Partial

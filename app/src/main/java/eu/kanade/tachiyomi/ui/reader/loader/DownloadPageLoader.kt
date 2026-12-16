@@ -3,7 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.loader
 import android.app.Application
 import android.net.Uri
 import com.hippo.unifile.UniFile
-import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -88,7 +88,7 @@ internal class DownloadPageLoader(
             policies == null || policies.keys == files.filter { it.isFile && it.name.isHtmlContentFileName() }
                 .mapNotNull { it.name }.toSet(),
         ) { "Offline chapter policy does not match directory pages" }
-        val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!, files)
+        val pages = downloadManager.buildPageList(source, manga, chapter.chapter, files)
         logcat { "DownloadPageLoader.getPagesFromDirectory: Got ${pages.size} pages from buildPageList" }
 
         return pages.map { page ->
@@ -123,7 +123,7 @@ internal class DownloadPageLoader(
         }
 
         // 3. Fallback to source (critical for edited EPUB chapters where the custom `.cbz` only contains 001.html)
-        return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(dbChapter, url)
+        return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(dbChapter.toSChapter(), url)
     }
 
     internal fun findDownloadedFile(fileName: String): UniFile? =

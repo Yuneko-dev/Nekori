@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.data.backup.models.backupTrackMapper
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import mihon.core.common.extensions.toEpochMillisOrZero
 import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.category.interactor.GetCategories
@@ -54,13 +55,13 @@ class MangaBackupCreator(
         // Entry for this manga
         val mangaObject = manga.toBackupManga()
 
-        mangaObject.excludedScanlators = database.excluded_scanlatorsQueries
+        mangaObject.excludedScanlators = database.excluded_scanlatorQueries
             .getExcludedScanlatorsByMangaId(manga.id)
             .awaitAsList()
 
         var cachedChapterUrlsById: Map<Long, String>? = null
         suspend fun getChapterUrlsById(): Map<Long, String> {
-            return cachedChapterUrlsById ?: database.chaptersQueries
+            return cachedChapterUrlsById ?: database.chapterQueries
                 .getChapterIdUrlsByMangaId(manga.id) { id, url -> id to url }
                 .awaitAsList()
                 .toMap()
@@ -70,7 +71,7 @@ class MangaBackupCreator(
         if (options.chapters) {
             // Backup all the chapters. The raw-memo query returns memo as bytes (no per-chapter
             // JSON decode/re-encode), which was the main allocation hotspot on large libraries.
-            val allChapters = database.chaptersQueries
+            val allChapters = database.chapterQueries
                 .getChaptersByMangaIdForBackup(
                     mangaId = manga.id,
                     mapper = backupChapterRawMemoMapper,
@@ -118,7 +119,7 @@ class MangaBackupCreator(
         }
 
         if (options.tracking) {
-            val tracks = database.manga_syncQueries
+            val tracks = database.manga_trackQueries
                 .getTracksByMangaId(manga.id, backupTrackMapper)
                 .awaitAsList()
             if (tracks.isNotEmpty()) {
@@ -132,7 +133,7 @@ class MangaBackupCreator(
                 val chapterUrlsById = getChapterUrlsById()
                 val history = historyByMangaId.mapNotNull { history ->
                     val url = chapterUrlsById[history.chapterId] ?: return@mapNotNull null
-                    BackupHistory(url, history.readAt?.time ?: 0L, history.readDuration)
+                    BackupHistory(url, history.readAt?.toEpochMilliseconds() ?: 0L, history.readDuration)
                 }
                 if (history.isNotEmpty()) {
                     mangaObject.history = history
@@ -157,7 +158,7 @@ private fun Manga.toBackupManga() =
         thumbnailUrl = this.thumbnailUrl,
         favorite = this.favorite,
         source = this.source,
-        dateAdded = this.dateAdded,
+        dateAdded = this.favoriteAt?.toEpochMilliseconds() ?: 0L,
         viewer = (this.viewerFlags.toInt() and ReadingMode.MASK),
         viewer_flags = this.viewerFlags.toInt(),
         chapterFlags = this.chapterFlags.toInt(),
@@ -169,4 +170,5 @@ private fun Manga.toBackupManga() =
         initialized = this.initialized,
         isNovel = this.isNovel,
         memo = MemoColumnAdapter.encode(this.memo),
+        nextUpdate = this.nextUpdate.toEpochMillisOrZero(),
     )

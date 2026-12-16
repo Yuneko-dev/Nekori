@@ -4,6 +4,7 @@ import io.kotest.assertions.nondeterministic.eventually
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -13,9 +14,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -139,6 +142,40 @@ class MigratorTest {
         verify { migrationJobFactory.create(capture(migrations)) }
         assertEquals(2, migrations.captured.size)
         eventually(2.seconds) { verify { migrationCompletedListener() } }
+    }
+
+    @AfterEach
+    fun releaseMigrator() {
+        Migrator.release()
+    }
+
+    @Test
+    fun `Migrator tracks isRunning while suspended and clears state on awaitAndRelease`() = runBlocking {
+        assertFalse(Migrator.isRunning)
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Boolean>()
+        var completed = false
+
+        Migrator.initialize(
+            old = 1,
+            new = 2,
+            migrations = listOf(
+                Migration.of(2f) {
+                    started.complete(Unit)
+                    gate.await()
+                },
+            ),
+            onMigrationComplete = { completed = true },
+        )
+
+        started.await()
+        assertTrue(Migrator.isRunning)
+
+        gate.complete(true)
+        assertTrue(Migrator.awaitAndRelease())
+        assertFalse(Migrator.isRunning)
+        assertFalse(Migrator.awaitAndRelease())
+        eventually(2.seconds) { assertTrue(completed) }
     }
 
     companion object {

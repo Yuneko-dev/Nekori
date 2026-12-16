@@ -89,7 +89,6 @@ import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.reader.settings.novelScrollbarMode
 import eu.kanade.presentation.theme.CoverBasedTheme
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -140,6 +139,7 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.translation.model.NovelAiTask
 import tachiyomi.domain.translation.model.NovelTarget
 import tachiyomi.i18n.MR
@@ -689,7 +689,7 @@ class ReaderActivity : BaseActivity() {
                         val chapterText = chapter?.let { ch ->
                             readerStatusBarChapterText(
                                 ch.name,
-                                ch.chapter_number.toDouble(),
+                                ch.chapterNumber,
                                 showNumber = novelStatusBarShowChapterNumber,
                                 showTitle = novelStatusBarShowChapterTitle,
                             )
@@ -1161,11 +1161,11 @@ class ReaderActivity : BaseActivity() {
             val configuration = LocalConfiguration.current
             val formattedChapterTitle = remember(
                 titleChapter?.name,
-                titleChapter?.chapter_number,
+                titleChapter?.chapterNumber,
                 chapterTitleDisplay,
                 configuration,
             ) {
-                titleChapter?.let { readerChapterTitle(it.name, it.chapter_number.toDouble(), chapterTitleDisplay) }
+                titleChapter?.let { readerChapterTitle(it.name, it.chapterNumber, chapterTitleDisplay) }
             }
 
             val bottomBarItems by viewModel.bottomBarItems.collectAsState()
@@ -1527,7 +1527,7 @@ class ReaderActivity : BaseActivity() {
             stringResource(TDMR.strings.tts_notification_title)
         }
         val chapter = readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter
-        val chapterTitle = chapter?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }.orEmpty()
+        val chapterTitle = chapter?.let { chapterTitleOrNumber(it.name, it.chapterNumber) }.orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 

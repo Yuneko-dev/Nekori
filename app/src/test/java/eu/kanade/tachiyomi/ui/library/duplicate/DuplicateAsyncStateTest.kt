@@ -45,6 +45,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.LocalNovelSource
 import java.io.IOException
+import kotlin.time.Instant
 
 /** Real IO jobs, explicit barriers and child joins: no sleeps, polling or virtual-time IO assumptions. */
 class DuplicateAsyncStateTest {
@@ -496,7 +497,7 @@ class DuplicateAsyncStateTest {
     )
 
     private fun entry(id: Long, title: String = "Novel $id") = MangaWithChapterCount(
-        Manga.create().copy(id = id, source = 7, title = title, favorite = true),
+        Manga.create().copy(id = id, source = 7, title = title, favoriteAt = Instant.fromEpochMilliseconds(1L)),
         chapterCount = id,
     )
 

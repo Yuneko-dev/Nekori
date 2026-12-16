@@ -342,7 +342,7 @@ class DuplicateDetectionViewModel(
                 SortMode.LATEST_ADDED ->
                     libraryFiltered.entries
                         .sortedByDescending { (_, novels) ->
-                            novels.maxOfOrNull { it.manga.dateAdded } ?: 0L
+                            novels.maxOfOrNull { it.manga.favoriteAt?.toEpochMilliseconds() ?: 0L } ?: 0L
                         }
                         .associate { it.key to it.value }
                 SortMode.CHAPTER_COUNT_DESC ->
@@ -1565,7 +1565,7 @@ class DuplicateDetectionViewModel(
                             try {
                                 if (mangaRepository.updateAll(
                                         chunk.map {
-                                            tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false)
+                                            tachiyomi.domain.manga.model.MangaUpdate(it) { favoriteAt = null }
                                         },
                                     )
                                 ) {

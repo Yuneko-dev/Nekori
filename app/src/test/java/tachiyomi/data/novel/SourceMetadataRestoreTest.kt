@@ -19,6 +19,7 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.source.model.SourceMetadata
+import kotlin.time.Instant
 
 class SourceMetadataRestoreTest {
     private val empty = JsonObject(emptyMap())
@@ -79,9 +80,9 @@ class SourceMetadataRestoreTest {
                         """"cover":"keep","contentType":"mixed"}}""",
                 ).jsonObject
                 val work = fixture.work("//version/$backupVersion/", memo = localRoot, favorite = true)
-                fixture.works.update(MangaUpdate(work.id, version = 5L))
+                fixture.works.update(MangaUpdate(work.id) { version = 5L })
                 val chapter = fixture.chapter(work, "//chapter//#same/", localRoot)
-                fixture.chapters.update(ChapterUpdate(chapter.id, version = 5L))
+                fixture.chapters.update(ChapterUpdate(chapter.id) { version = 5L })
                 val backupRoot = Json.parseToJsonElement(
                     """{"customInfo":{"author":"backup must not win"},"unrelated":"backup",""" +
                         """"added":"fill","nekori.source.work.v1":{"future":"backup","extraUnknown":[1,""" +
@@ -170,7 +171,8 @@ class SourceMetadataRestoreTest {
             val bytes = """{ "nekori.source.chapter.v1" : { "title" : "$title", "contentType" : "image" } }"""
                 .encodeToByteArray()
             val raw = backupChapterRawMemoMapper(
-                chapter.url, chapter.name, null, true, true, 37L, 1.0, 0L, 0L, 100L, 0L, 0L, bytes, null,
+                chapter.url, chapter.name, null, true, true, 37, 1.0, 0L,
+                Instant.fromEpochMilliseconds(0L), Instant.fromEpochMilliseconds(100L), 0L, 0L, bytes, null,
             )
             assertArrayEquals(bytes, raw.memo)
             assertEquals("image", SourceMetadata.chapter(raw.toChapterImpl().memo)?.contentType)
@@ -193,9 +195,11 @@ class SourceMetadataRestoreTest {
         chapters = listOf(
             BackupChapter(
                 url = chapter.url, name = chapter.name, scanlator = chapter.scanlator,
-                read = chapter.read, bookmark = chapter.bookmark, lastPageRead = chapter.lastPageRead,
+                read = chapter.read, bookmark = chapter.bookmark, lastPageRead = chapter.lastPageRead.toLong(),
                 chapterNumber = chapter.chapterNumber.toFloat(), sourceOrder = chapter.sourceOrder,
-                dateUpload = chapter.dateUpload, version = version, memo = MemoColumnAdapter.encode(chapterMemo),
+                dateUpload = chapter.dateUpload?.toEpochMilliseconds() ?: 0L,
+                version = version,
+                memo = MemoColumnAdapter.encode(chapterMemo),
             ),
         ),
     )

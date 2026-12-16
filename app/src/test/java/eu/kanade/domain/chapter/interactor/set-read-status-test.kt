@@ -72,9 +72,23 @@ class SetReadStatusTest {
 
         assertEquals(SetReadStatus.Result.Success, setReadStatus.await(read, chapter))
 
-        val update = ChapterUpdate(id = chapter.id, read = read, lastPageRead = if (read) null else 0)
         coVerify(exactly = 1) {
-            chapterRepository.updateAll(listOf(update))
+            chapterRepository.updateAll(
+                match { updates ->
+                    val u = updates.singleOrNull() ?: return@match false
+                    u.id == chapter.id &&
+                        u.isSet(ChapterUpdate::read) &&
+                        u.read == read &&
+                        if (read) {
+                            !u.isSet(ChapterUpdate::lastPageRead)
+                        } else {
+                            (
+                                u.isSet(ChapterUpdate::lastPageRead) &&
+                                    u.lastPageRead == 0
+                                )
+                        }
+                },
+            )
         }
         val locator = TranslationLocator(source.toString(), manga.title, chapter.name, chapter.url)
         coVerify(exactly = if (read && removeTranslations) 1 else 0) {

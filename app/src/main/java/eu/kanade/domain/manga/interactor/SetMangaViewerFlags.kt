@@ -11,10 +11,9 @@ class SetMangaViewerFlags(
     suspend fun awaitSetOrientation(id: Long, flag: Long) {
         val manga = mangaRepository.getMangaById(id)
         mangaRepository.update(
-            MangaUpdate(
-                id = id,
-                viewerFlags = manga.viewerFlags.setFlag(flag, ReaderOrientation.MASK.toLong()),
-            ),
+            MangaUpdate(id) {
+                viewerFlags = manga.viewerFlags.setFlag(flag, ReaderOrientation.MASK.toLong())
+            },
         )
     }
 

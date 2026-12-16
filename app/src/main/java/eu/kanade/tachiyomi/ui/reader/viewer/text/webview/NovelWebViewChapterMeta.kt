@@ -94,8 +94,8 @@ internal object NovelWebViewChapterMeta {
         put("id", model?.id?.toString().orEmpty())
         put("name", model?.name.orEmpty())
         put("path", model?.url.orEmpty())
-        put("progress", model?.last_page_read?.coerceAtLeast(0) ?: 0)
-        model?.chapter_number?.takeIf { it.isFinite() && it >= 0f }?.let { put("number", it) }
+        put("progress", model?.lastPageRead?.coerceAtLeast(0) ?: 0)
+        model?.chapterNumber?.takeIf { it.isFinite() && it >= 0.0 }?.let { put("number", it) }
         put("url", toAbsoluteChapterUrl(model?.url, novelUrl))
     }
 

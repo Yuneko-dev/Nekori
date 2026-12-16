@@ -8,6 +8,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConcurrencyModel.MultipleReadersSingleWriter
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConfiguration
@@ -48,19 +49,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
+import mihon.data.database.DatabaseRepositoryImpl
+import mihon.domain.database.repository.DatabaseRepository
 import nl.adaptivity.xmlutil.XmlDeclMode
 import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.storage.AndroidStorageFolderProvider
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.Chapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
-import tachiyomi.data.Chapters
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseMaintenance
-import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
-import tachiyomi.data.Mangas
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.IntColumnAdapter
+import tachiyomi.data.Manga
+import tachiyomi.data.Manga_track
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -88,7 +93,16 @@ class AppModule(val app: Application) : InjektModule {
         addSingleton(app)
         addSingleton<Context>(app)
 
+        addSingletonFactory {
+            DatabaseRepositoryImpl(lazy { get<SqlDriver>() })
+        }
+        addSingletonFactory<DatabaseRepository> {
+            get<DatabaseRepositoryImpl>()
+        }
+
         addSingletonFactory<SqlDriver> {
+            // Resolve before entering synchronized(lock) so onConfigure/onOpen never recurse into Injekt
+            val databaseRepository = get<DatabaseRepositoryImpl>()
             synchronized(lock) {
                 sqlDriverRef?.get()?.let { return@synchronized it }
 
@@ -109,6 +123,16 @@ class AppModule(val app: Application) : InjektModule {
                         isForeignKeyConstraintsEnabled = true,
                         concurrencyModel = MultipleReadersSingleWriter(isWal = true, walCount = if (isLowRam) 1 else 4),
                     ),
+                    onConfigure = {
+                        val version = executePragmaQuery(
+                            "user_version",
+                            { QueryResult.Value(it.apply { next() }.getLong(0)) },
+                        )
+                        databaseRepository.isMigrating.value = version in 1..<Database.Schema.version
+                    },
+                    onOpen = {
+                        databaseRepository.isMigrating.value = false
+                    },
                 )
                     .also { sqlDriverRef = WeakReference(it) }
             }
@@ -117,18 +141,28 @@ class AppModule(val app: Application) : InjektModule {
             Database(
                 driver = get(),
                 historyAdapter = History.Adapter(
-                    last_readAdapter = DateColumnAdapter,
+                    read_atAdapter = InstantColumnAdapter,
                 ),
-
-                mangasAdapter = Mangas.Adapter(
-                    genreAdapter = StringListColumnAdapter,
-                    update_strategyAdapter = UpdateStrategyColumnAdapter,
-                    alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
-                    memoAdapter = MemoColumnAdapter,
+                mangaAdapter = Manga.Adapter(
+                    remote_genreAdapter = StringListColumnAdapter,
+                    remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+                    remote_memoAdapter = MemoColumnAdapter,
+                    remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                    user_favorite_atAdapter = InstantColumnAdapter,
+                    state_chapter_last_updateAdapter = InstantColumnAdapter,
+                    state_chapter_next_updateAdapter = InstantColumnAdapter,
+                    state_cover_last_modifiedAdapter = InstantColumnAdapter,
                 ),
-                chaptersAdapter = Chapters.Adapter(
-                    memoAdapter = MemoColumnAdapter,
-                    thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                chapterAdapter = Chapter.Adapter(
+                    remote_date_uploadAdapter = InstantColumnAdapter,
+                    remote_memoAdapter = MemoColumnAdapter,
+                    user_last_page_readAdapter = IntColumnAdapter,
+                    state_date_fetchAdapter = InstantColumnAdapter,
+                    remote_thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                ),
+                manga_trackAdapter = Manga_track.Adapter(
+                    start_dateAdapter = InstantColumnAdapter,
+                    finish_dateAdapter = InstantColumnAdapter,
                 ),
             )
         }

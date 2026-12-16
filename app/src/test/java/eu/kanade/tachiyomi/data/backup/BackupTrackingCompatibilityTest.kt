@@ -6,6 +6,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.track.model.Track
+import kotlin.time.Instant
 
 class BackupTrackingCompatibilityTest {
 
@@ -24,8 +25,8 @@ class BackupTrackingCompatibilityTest {
     fun `modern tracking backup retains wide remote id and reading state without local row ids`() {
         val remoteId = Int.MAX_VALUE.toLong() + 1
         val backup = backupTrackMapper(
-            71L, 82L, 101L, remoteId, null, "Novel", 12.5, 300L, 2L, 8.25,
-            "https://example.org/title", 123L, 456L, true,
+            71L, 82L, 101L, remoteId, "https://example.org/title", null, "Novel", 12.5, 300L, 2L, 8.25,
+            Instant.fromEpochMilliseconds(123L), Instant.fromEpochMilliseconds(456L), true,
         )
         val bytes = ProtoBuf.encodeToByteArray(BackupTracking.serializer(), backup)
         val restored = ProtoBuf.decodeFromByteArray(BackupTracking.serializer(), bytes).getTrackImpl()
@@ -43,8 +44,8 @@ class BackupTrackingCompatibilityTest {
                 status = 2,
                 score = 8.25,
                 remoteUrl = "https://example.org/title",
-                startDate = 123,
-                finishDate = 456,
+                startDate = Instant.fromEpochMilliseconds(123L),
+                finishDate = Instant.fromEpochMilliseconds(456L),
                 private = true,
             ),
             restored,

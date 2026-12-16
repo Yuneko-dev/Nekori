@@ -105,7 +105,7 @@ class ReaderSearchJumpTest {
             fixture.installChapter()
             runCurrent()
             val model = withReadHooks(fixture.model)
-            fixture.chapter.chapter.read = true
+            fixture.chapter.chapter = fixture.chapter.chapter.copy(read = true)
             val saves = AtomicInteger()
             coEvery { fixture.updateChapter.await(any()) } coAnswers {
                 saves.incrementAndGet()
@@ -181,7 +181,7 @@ class ReaderSearchJumpTest {
             model.takeInitialPosition(1)
             model.saveNovelProgress(fixture.chapter, 96)
             awaitSave(saves, 1, model)
-            assertEquals(96, fixture.chapter.chapter.last_page_read)
+            assertEquals(96, fixture.chapter.chapter.lastPageRead)
             assertFalse(fixture.chapter.chapter.read)
             verify(exactly = 0) { model["updateTrackChapterRead"](any<ReaderChapter>()) }
             verify(exactly = 0) { model["deleteChapterIfNeeded"](any<ReaderChapter>()) }

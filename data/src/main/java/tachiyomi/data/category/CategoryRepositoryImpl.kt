@@ -13,23 +13,23 @@ class CategoryRepositoryImpl(
 ) : CategoryRepository {
 
     override suspend fun get(id: Long): Category? {
-        return database.categoriesQueries.getCategory(id, ::mapCategory).awaitAsOneOrNull()
+        return database.categoryQueries.getCategory(id, ::mapCategory).awaitAsOneOrNull()
     }
 
     override suspend fun getAll(): List<Category> {
-        return database.categoriesQueries.getCategories(::mapCategory).awaitAsList()
+        return database.categoryQueries.getCategories(::mapCategory).awaitAsList()
     }
 
     override fun getAllAsFlow(): Flow<List<Category>> {
-        return database.categoriesQueries.getCategories(::mapCategory).subscribeToList()
+        return database.categoryQueries.getCategories(::mapCategory).subscribeToList()
     }
 
     override suspend fun getCategoriesByMangaId(mangaId: Long): List<Category> {
-        return database.categoriesQueries.getCategoriesByMangaId(mangaId, ::mapCategory).awaitAsList()
+        return database.categoryQueries.getCategoriesByMangaId(mangaId, ::mapCategory).awaitAsList()
     }
 
     override fun getCategoriesByMangaIdAsFlow(mangaId: Long): Flow<List<Category>> {
-        return database.categoriesQueries.getCategoriesByMangaId(mangaId, ::mapCategory).subscribeToList()
+        return database.categoryQueries.getCategoriesByMangaId(mangaId, ::mapCategory).subscribeToList()
     }
 
     override suspend fun getCategoriesByMangaIds(mangaIds: List<Long>): Map<Long, List<Category>> {
@@ -37,7 +37,7 @@ class CategoryRepositoryImpl(
 
         val resultMap = mutableMapOf<Long, MutableList<Category>>()
         mangaIds.chunked(500).forEach { chunk ->
-            database.categoriesQueries.getCategoriesByMangaIds(chunk) { mangaId, id, name, order, flags, contentType ->
+            database.categoryQueries.getCategoriesByMangaIds(chunk) { mangaId, id, name, order, flags, contentType ->
                 resultMap.getOrPut(mangaId) { mutableListOf() }
                     .add(mapCategory(id, name, order, flags, contentType))
             }.awaitAsList()
@@ -46,24 +46,24 @@ class CategoryRepositoryImpl(
     }
 
     override suspend fun getAllMangaCategoryPairs(): List<Pair<Long, Long>> {
-        return database.mangas_categoriesQueries.getAllMangaCategoryPairs { mangaId, categoryId ->
+        return database.manga_categoryQueries.getAllMangaCategoryPairs { mangaId, categoryId ->
             mangaId to categoryId
         }.awaitAsList()
     }
 
     override suspend fun getCategoriesByContentType(contentType: Int): List<Category> {
-        return database.categoriesQueries.getCategoriesByContentType(contentType.toLong(), ::mapCategory).awaitAsList()
+        return database.categoryQueries.getCategoriesByContentType(contentType.toLong(), ::mapCategory).awaitAsList()
     }
 
     override fun getCategoriesByContentTypeAsFlow(contentType: Int): Flow<List<Category>> {
-        return database.categoriesQueries.getCategoriesByContentType(
+        return database.categoryQueries.getCategoriesByContentType(
             contentType.toLong(),
             ::mapCategory,
         ).subscribeToList()
     }
 
     override suspend fun insert(category: Category) {
-        database.categoriesQueries.insert(
+        database.categoryQueries.insert(
             name = category.name,
             flags = category.flags,
             contentType = category.contentType.toLong(),
@@ -71,33 +71,34 @@ class CategoryRepositoryImpl(
     }
 
     override suspend fun updateName(categoryId: Long, name: String) {
-        database.categoriesQueries.updateName(name = name, categoryId = categoryId)
+        database.categoryQueries.updateName(name = name, id = categoryId)
     }
 
     override suspend fun updateFlags(categoryId: Long, flags: Long) {
-        database.categoriesQueries.updateFlags(flags = flags, categoryId = categoryId)
+        database.categoryQueries.updateFlags(flags = flags, id = categoryId)
     }
 
     override suspend fun updateAllFlags(flags: Long?) {
-        database.categoriesQueries.updateAllFlags(flags = flags)
+        if (flags == null) return
+        database.categoryQueries.updateAllFlags(flags = flags)
     }
 
     override suspend fun updateAllOrders(orderedIds: List<Long>) {
         database.transaction {
-            val current = database.categoriesQueries.getUserCategoryIds().awaitAsList()
+            val current = database.categoryQueries.getUserCategoryIds().awaitAsList()
             val ids = orderedIds.filter { it in current } + current.filterNot { it in orderedIds }
             ids.forEachIndexed { index, categoryId ->
-                database.categoriesQueries.updateOrder(order = -index - 2L, categoryId = categoryId)
+                database.categoryQueries.updateOrder(order = -index - 2L, id = categoryId)
             }
             ids.forEachIndexed { index, categoryId ->
-                database.categoriesQueries.updateOrder(order = index.toLong(), categoryId = categoryId)
+                database.categoryQueries.updateOrder(order = index.toLong(), id = categoryId)
             }
         }
     }
 
     override suspend fun delete(categoryId: Long) {
-        database.categoriesQueries.delete(
-            categoryId = categoryId,
+        database.categoryQueries.delete(
+            id = categoryId,
         )
     }
 

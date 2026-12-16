@@ -26,7 +26,7 @@ class MostReadRowsTest {
     private fun stats(id: Long, duration: Long, inLibrary: Boolean) = MangaReadStats(
         mangaId = id,
         title = "Novel $id",
-        coverData = MangaCover(id, 1, inLibrary, null, 0),
+        coverData = MangaCover(id, 1, inLibrary, null, null),
         readDuration = duration,
         chapterCount = 1,
         lastRead = 0,

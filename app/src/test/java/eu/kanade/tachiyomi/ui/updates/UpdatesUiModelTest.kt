@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.model.UpdatesWithRelations
+import kotlin.time.Instant
 
 class UpdatesUiModelTest {
 
@@ -107,15 +108,17 @@ class UpdatesUiModelTest {
                 bookmark = false,
                 lastPageRead = 0,
                 sourceId = sourceId,
-                dateFetch = LocalDateTime(date, LocalTime(12, 0))
-                    .toInstant(TimeZone.currentSystemDefault())
-                    .toEpochMilliseconds(),
+                dateFetch = Instant.fromEpochMilliseconds(
+                    LocalDateTime(date, LocalTime(12, 0))
+                        .toInstant(TimeZone.currentSystemDefault())
+                        .toEpochMilliseconds(),
+                ),
                 coverData = MangaCover(
                     mangaId = mangaId,
                     sourceId = sourceId,
                     isMangaFavorite = true,
                     url = null,
-                    lastModified = 0,
+                    lastModified = null,
                 ),
             ),
             downloadStateProvider = { Download.State.NOT_DOWNLOADED },

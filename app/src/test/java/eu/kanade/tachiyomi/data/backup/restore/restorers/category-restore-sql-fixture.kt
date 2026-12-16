@@ -10,12 +10,14 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.data.AlternativeTitlesColumnAdapter
+import tachiyomi.data.Chapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
-import tachiyomi.data.Chapters
 import tachiyomi.data.Database
-import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
-import tachiyomi.data.Mangas
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.IntColumnAdapter
+import tachiyomi.data.Manga
+import tachiyomi.data.Manga_track
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -52,9 +54,9 @@ internal class CategoryRestoreSqlFixture private constructor(
     )
 
     suspend fun seedCategory(name: String, type: Int, order: Long = 7, flags: Long = 39): Category {
-        database.categoriesQueries.insert(name, flags, type.toLong())
-        val id = database.categoriesQueries.selectLastInsertedRowId().awaitAsOne()
-        database.categoriesQueries.updateOrder(order = order, categoryId = id)
+        database.categoryQueries.insert(name, flags, type.toLong())
+        val id = database.categoryQueries.selectLastInsertedRowId().awaitAsOne()
+        database.categoryQueries.updateOrder(order = order, id = id)
         return categories.get(id)!!
     }
 
@@ -80,13 +82,27 @@ internal class CategoryRestoreSqlFixture private constructor(
                     driver,
                     Database(
                         driver,
-                        Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
-                        History.Adapter(DateColumnAdapter),
-                        Mangas.Adapter(
-                            genreAdapter = StringListColumnAdapter,
-                            update_strategyAdapter = UpdateStrategyColumnAdapter,
-                            alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
-                            memoAdapter = MemoColumnAdapter,
+                        historyAdapter = History.Adapter(read_atAdapter = InstantColumnAdapter),
+                        mangaAdapter = Manga.Adapter(
+                            remote_genreAdapter = StringListColumnAdapter,
+                            remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                            user_favorite_atAdapter = InstantColumnAdapter,
+                            state_chapter_last_updateAdapter = InstantColumnAdapter,
+                            state_chapter_next_updateAdapter = InstantColumnAdapter,
+                            state_cover_last_modifiedAdapter = InstantColumnAdapter,
+                        ),
+                        chapterAdapter = Chapter.Adapter(
+                            remote_date_uploadAdapter = InstantColumnAdapter,
+                            remote_memoAdapter = MemoColumnAdapter,
+                            user_last_page_readAdapter = IntColumnAdapter,
+                            state_date_fetchAdapter = InstantColumnAdapter,
+                            remote_thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                        ),
+                        manga_trackAdapter = Manga_track.Adapter(
+                            start_dateAdapter = InstantColumnAdapter,
+                            finish_dateAdapter = InstantColumnAdapter,
                         ),
                     ),
                 )

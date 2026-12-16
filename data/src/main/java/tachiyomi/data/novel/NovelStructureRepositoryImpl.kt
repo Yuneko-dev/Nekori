@@ -13,6 +13,7 @@ import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.source.model.SourceMetadata
+import kotlin.time.Instant
 
 class NovelStructureRepositoryImpl(
     private val database: Database,
@@ -178,50 +179,51 @@ class NovelStructureRepositoryImpl(
                 .filter { it.first == sectionId }
                 .map { it.second }
                 .toSet()
-            val existingChapters = database.chaptersQueries.getChaptersByMangaIdUnfiltered(
-                mangaId,
-                ::mapChapter,
+            val existingChapters = database.chapterQueries.getChaptersByMangaId(
+                mangaId = mangaId,
+                applyScanlatorFilter = 0L,
+                mapper = ::mapChapter,
             ).awaitAsList()
             val existingByUrl = existingChapters.associateBy { it.url }
 
             val desiredChapterIds = chapters.distinctBy { it.url }.mapIndexed { index, chapter ->
                 val existing = existingByUrl[chapter.url]
                 val chapterId = if (existing == null) {
-                    database.chaptersQueries.insertReturningId(
+                    database.chapterQueries.insertReturningId(
                         mangaId = mangaId,
-                        url = chapter.url,
-                        name = chapter.name,
-                        scanlator = chapter.scanlator,
-                        read = chapter.read,
-                        bookmark = chapter.bookmark,
-                        lastPageRead = chapter.lastPageRead,
-                        chapterNumber = chapter.chapterNumber,
-                        sourceOrder = chapter.sourceOrder,
-                        dateFetch = chapter.dateFetch,
-                        dateUpload = chapter.dateUpload,
+                        remoteUrl = chapter.url,
+                        remoteName = chapter.name,
+                        remoteScanlator = chapter.scanlator,
+                        remoteChapterNumber = chapter.chapterNumber,
+                        remoteDateUpload = chapter.dateUpload,
+                        remoteOrder = chapter.sourceOrder,
+                        remoteMemo = chapter.memo,
+                        userRead = chapter.read,
+                        userBookmark = chapter.bookmark,
+                        userLastPageRead = chapter.lastPageRead,
+                        stateDateFetch = chapter.dateFetch,
+                        remoteThumbnail = chapter.thumbnail,
                         version = chapter.version,
-                        memo = chapter.memo,
-                        thumbnail = chapter.thumbnail,
                     ).awaitAsOne()
                 } else {
-                    database.chaptersQueries.update(
+                    database.chapterQueries.update(
                         mangaId = null,
-                        url = null,
-                        name = chapter.name,
-                        scanlator = chapter.scanlator,
-                        read = null,
-                        bookmark = null,
-                        lastPageRead = null,
-                        chapterNumber = chapter.chapterNumber,
-                        sourceOrder = chapter.sourceOrder,
-                        dateFetch = null,
-                        dateUpload = chapter.dateUpload.takeIf { it != 0L },
-                        chapterId = existing.id,
+                        remoteUrl = null,
+                        remoteName = chapter.name,
+                        remoteScanlator = chapter.scanlator,
+                        userRead = null,
+                        userBookmark = null,
+                        userLastPageRead = null,
+                        remoteChapterNumber = chapter.chapterNumber,
+                        remoteOrder = chapter.sourceOrder,
+                        stateDateFetch = null,
+                        remoteDateUpload = chapter.dateUpload,
+                        id = existing.id,
                         version = null,
                         isSyncing = 0,
-                        thumbnail = chapter.thumbnail,
+                        remoteThumbnail = chapter.thumbnail,
                         updateThumbnail = true,
-                        memo = SourceMetadata.chapter(chapter.memo)?.let {
+                        remoteMemo = SourceMetadata.chapter(chapter.memo)?.let {
                             SourceMetadata.mergeChapter(existing.memo, it)
                         },
                     )
@@ -238,7 +240,7 @@ class NovelStructureRepositoryImpl(
 
             val staleChapterIds = oldPageChapterIds - desiredChapterIds
             if (staleChapterIds.isNotEmpty()) {
-                database.chaptersQueries.removeChaptersWithIds(staleChapterIds.toList())
+                database.chapterQueries.removeChaptersWithIds(staleChapterIds.toList())
             }
         }
     }
@@ -257,38 +259,37 @@ class NovelStructureRepositoryImpl(
     private fun mapChapter(
         id: Long,
         mangaId: Long,
-        url: String,
-        name: String,
-        scanlator: String?,
-        read: Boolean,
-        bookmark: Boolean,
-        lastPageRead: Long,
-        chapterNumber: Double,
-        sourceOrder: Long,
-        dateFetch: Long,
-        dateUpload: Long,
+        remoteUrl: String,
+        remoteName: String,
+        remoteScanlator: String?,
+        remoteChapterNumber: Double,
+        remoteDateUpload: Instant?,
+        remoteOrder: Long,
+        remoteMemo: JsonObject,
+        userRead: Boolean,
+        userBookmark: Boolean,
+        userLastPageRead: Int,
+        stateDateFetch: Instant,
+        remoteThumbnail: ChapterThumbnail?,
         lastModifiedAt: Long,
         version: Long,
-        @Suppress("UNUSED_PARAMETER") isSyncing: Long,
-        memo: JsonObject,
-        thumbnail: ChapterThumbnail?,
     ) = Chapter(
         id = id,
         mangaId = mangaId,
-        url = url,
-        name = name,
-        scanlator = scanlator,
-        read = read,
-        bookmark = bookmark,
-        lastPageRead = lastPageRead,
-        chapterNumber = chapterNumber,
-        sourceOrder = sourceOrder,
-        dateFetch = dateFetch,
-        dateUpload = dateUpload,
+        read = userRead,
+        bookmark = userBookmark,
+        lastPageRead = userLastPageRead,
+        dateFetch = stateDateFetch,
+        sourceOrder = remoteOrder,
+        url = remoteUrl,
+        name = remoteName,
+        dateUpload = remoteDateUpload,
+        chapterNumber = remoteChapterNumber,
+        scanlator = remoteScanlator,
         lastModifiedAt = lastModifiedAt,
         version = version,
-        memo = memo,
-        thumbnail = thumbnail,
+        memo = remoteMemo,
+        thumbnail = remoteThumbnail,
     )
 
     private val NovelLayout.sectionKind: Long

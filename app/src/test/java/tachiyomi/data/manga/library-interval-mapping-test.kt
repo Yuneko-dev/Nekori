@@ -14,8 +14,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.core.common.preference.TriState
+import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Database
-import tachiyomi.data.MangasQueries
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.Manga
+import tachiyomi.data.MangaQueries
+import tachiyomi.data.MemoColumnAdapter
+import tachiyomi.data.StringListColumnAdapter
+import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.manga.model.applyFilter
 
@@ -53,14 +59,14 @@ class LibraryIntervalMappingTest {
                 override fun next() = QueryResult.Value(first.also { first = false })
                 override fun getLong(index: Int): Long = when (index) {
                     0, 1 -> 1L
-                    20 -> interval
+                    11 -> interval
                     else -> 0L
                 }
                 override fun getString(index: Int): String? = when (index) {
                     2 -> "/novel"
-                    6 -> null
-                    7 -> "Novel"
-                    33 -> "0"
+                    3, 6 -> null
+                    4 -> "Novel"
+                    19 -> "0"
                     else -> ""
                 }
                 override fun getBoolean(index: Int) = true
@@ -68,7 +74,17 @@ class LibraryIntervalMappingTest {
                 override fun getBytes(index: Int): ByteArray? = null
             })
         }
-        val queries = MangasQueries(driver, mockk())
-        return MangaRepositoryImpl(mockk<Database> { every { mangasQueries } returns queries })
+        val mangaAdapter = Manga.Adapter(
+            remote_genreAdapter = StringListColumnAdapter,
+            remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+            remote_memoAdapter = MemoColumnAdapter,
+            remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+            user_favorite_atAdapter = InstantColumnAdapter,
+            state_chapter_last_updateAdapter = InstantColumnAdapter,
+            state_chapter_next_updateAdapter = InstantColumnAdapter,
+            state_cover_last_modifiedAdapter = InstantColumnAdapter,
+        )
+        val queries = MangaQueries(driver, mangaAdapter)
+        return MangaRepositoryImpl(mockk<Database> { every { mangaQueries } returns queries })
     }
 }

@@ -102,6 +102,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Instant
 
 /** Real staging/store/worker flows; Android, typed Hermes transport and repository boundaries are substituted. */
 class MassImportFlowTest {
@@ -1165,8 +1166,7 @@ class MassImportFlowTest {
                     url = path,
                     title = "Already imported",
                     initialized = true,
-                    favorite = true,
-                    dateAdded = 1L,
+                    favoriteAt = Instant.fromEpochMilliseconds(1L),
                 )
             }
             val repository = mockk<MangaRepository>()
@@ -1184,8 +1184,14 @@ class MassImportFlowTest {
                 val update = firstArg<MangaUpdate>()
                 val entry = rows.entries.single { it.value.id == update.id }
                 rows[entry.key] = entry.value.copy(
-                    favorite = update.favorite ?: entry.value.favorite,
-                    dateAdded = update.dateAdded ?: entry.value.dateAdded,
+                    favoriteAt = if (update.isSet(
+                            MangaUpdate::favoriteAt,
+                        )
+                    ) {
+                        update.favoriteAt
+                    } else {
+                        entry.value.favoriteAt
+                    },
                 )
                 true
             }

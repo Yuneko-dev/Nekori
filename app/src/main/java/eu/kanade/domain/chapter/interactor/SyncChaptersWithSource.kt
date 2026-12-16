@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.source.novel.NovelStructureSource
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import mihon.core.common.extensions.toInstantOrNull
 import tachiyomi.data.chapter.ChapterSanitizer
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
@@ -29,9 +30,10 @@ import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.model.SourceMetadata
-import java.lang.Long.max
 import java.util.TreeSet
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 class SyncChaptersWithSource(
     private val downloadManager: DownloadManager,
@@ -60,7 +62,7 @@ class SyncChaptersWithSource(
         manga: Manga,
         source: Source,
         manualFetch: Boolean = false,
-        fetchWindow: Pair<Long, Long> = Pair(0, 0),
+        fetchWindow: ClosedRange<Instant>? = null,
         novelStructureOverride: NovelStructure? = null,
     ): List<Chapter> {
         val novelStructure = novelStructureOverride ?: (source as? NovelStructureSource)?.getNovelStructure(manga.url)
@@ -74,7 +76,7 @@ class SyncChaptersWithSource(
 
         val timeZone = TimeZone.currentSystemDefault()
         val now = Clock.System.now().toLocalDateTime(timeZone)
-        val nowMillis = now.toInstant(timeZone).toEpochMilliseconds()
+        val nowInstant = now.toInstant(timeZone)
 
         // Check if this source should have reversed chapter list
         val reversedSources = libraryPreferences.reversedChapterSources.get()
@@ -127,7 +129,7 @@ class SyncChaptersWithSource(
 
         // Used to not set upload date of older chapters
         // to a higher value than newer chapters
-        var maxSeenUploadDate = 0L
+        var maxSeenUploadDate: Instant? = null
 
         // Recognize chapter numbers, from the whole list since names alone don't always tell.
         val recognizedChapters = sourceChapters
@@ -143,11 +145,10 @@ class SyncChaptersWithSource(
             val sourcePatch = SourceMetadata.chapter(chapter.memo)
 
             if (dbChapter == null) {
-                val toAddChapter = if (chapter.dateUpload == 0L && sourcePatch?.releaseLabel == null) {
-                    val altDateUpload = if (maxSeenUploadDate == 0L) nowMillis else maxSeenUploadDate
-                    chapter.copy(dateUpload = altDateUpload)
+                val toAddChapter = if (chapter.dateUpload == null && sourcePatch?.releaseLabel == null) {
+                    chapter.copy(dateUpload = maxSeenUploadDate ?: nowInstant)
                 } else {
-                    maxSeenUploadDate = max(maxSeenUploadDate, sourceChapter.dateUpload)
+                    maxSeenUploadDate = listOfNotNull(maxSeenUploadDate, sourceChapter.dateUpload).maxOrNull()
                     chapter
                 }
                 newChapters.add(toAddChapter)
@@ -190,13 +191,16 @@ class SyncChaptersWithSource(
                         thumbnail = chapter.thumbnail,
                     )
 
-                    if (chapter.dateUpload != 0L) {
+                    if (chapter.dateUpload != null) {
                         toChangeChapter = toChangeChapter.copy(dateUpload = chapter.dateUpload)
                     }
-                    val update = toChangeChapter.toChapterUpdate()
-                    updatedChapters.add(
-                        if (sourceMetadataRow) update.copy(memo = null, sourceMetadata = sourcePatch) else update,
-                    )
+                    val update = toChangeChapter.toChapterUpdate().apply {
+                        if (sourceMetadataRow) {
+                            memo = null
+                            sourceMetadata = sourcePatch
+                        }
+                    }
+                    updatedChapters.add(update)
                 }
             }
         }
@@ -214,7 +218,9 @@ class SyncChaptersWithSource(
         // Return if there's nothing to add, delete, or update to avoid unnecessary db transactions.
         if (newChapters.isEmpty() && removedChapters.isEmpty() && updatedChapters.isEmpty()) {
             replaceNovelStructure(manga.id, novelStructure, dbChapters)
-            if (manualFetch || manga.fetchInterval == 0 || manga.nextUpdate < fetchWindow.first) {
+            val isNextUpdateBeforeWindow = fetchWindow != null &&
+                manga.nextUpdate.let { it == null || it < fetchWindow.start }
+            if (manualFetch || manga.fetchInterval == 0 || isNextUpdateBeforeWindow) {
                 updateManga.awaitUpdateFetchInterval(
                     manga,
                     timeZone,
@@ -253,7 +259,7 @@ class SyncChaptersWithSource(
         // Sources MUST return the chapters from most to less recent, which is common.
         var itemCount = newChapters.size
         val toAdd = newChapters.map { toAddItem ->
-            var chapter = toAddItem.copy(dateFetch = nowMillis + itemCount--)
+            var chapter = toAddItem.copy(dateFetch = nowInstant + (itemCount--).milliseconds)
 
             if (chapter.chapterNumber in readChapterNumbers && markDuplicateAsRead) {
                 changedOrDuplicateReadUrls.add(chapter.url)
@@ -287,13 +293,18 @@ class SyncChaptersWithSource(
             structure = novelStructure,
             chapters = getChaptersByMangaId.await(manga.id),
         )
-        updateManga.awaitUpdateFetchInterval(manga, timeZone, now, fetchWindow)
+        val excludedScanlators = getExcludedScanlators.await(manga.id).toHashSet()
+        // A first fetch lists the back catalogue, and chapters coming back under a deleted number were out already
+        val foundRelease = dbChapters.isNotEmpty() &&
+            toAdd.any { chapter ->
+                chapter.scanlator !in excludedScanlators &&
+                    !(chapter.isRecognizedNumber && chapter.chapterNumber in deletedChapterNumbers)
+            }
+        updateManga.awaitUpdateFetchInterval(manga, timeZone, now, fetchWindow, foundRelease)
 
         // Set this manga as updated since chapters were changed
         // Note that last_update actually represents last time the chapter list changed at all
         updateManga.awaitUpdateLastUpdate(manga.id)
-
-        val excludedScanlators = getExcludedScanlators.await(manga.id).toHashSet()
 
         return updatedToAdd.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
     }
@@ -311,7 +322,7 @@ class SyncChaptersWithSource(
             ?.takeIf { it.layout == NovelLayout.PAGED }
             ?: throw IllegalArgumentException("Novel ${manga.id} is not paged")
         require(pageNumber in 1..novelStructure.totalPages) { "Invalid novel page: $page" }
-        val nowMillis = Clock.System.now().toEpochMilliseconds()
+        val nowInstant = Clock.System.now()
         val orderedChapters = if (source.id.toString() in libraryPreferences.reversedChapterSources.get()) {
             rawSourceChapters.reversed()
         } else {
@@ -331,9 +342,13 @@ class SyncChaptersWithSource(
                             sourceChapter.chapter_number.toDouble(),
                         ),
                         sourceOrder = pagedSourceOrder(novelStructure.totalPages, pageNumber, index),
-                        dateFetch = 0L,
-                        dateUpload = sourceChapter.date_upload.takeIf { it != 0L }
-                            ?: if (SourceMetadata.chapter(sourceChapter.memo)?.releaseLabel != null) 0L else nowMillis,
+                        dateFetch = Instant.fromEpochMilliseconds(0L),
+                        dateUpload = sourceChapter.date_upload.toInstantOrNull()
+                            ?: if (SourceMetadata.chapter(sourceChapter.memo)?.releaseLabel != null) {
+                                null
+                            } else {
+                                nowInstant
+                            },
                     )
             }
         novelStructureRepository.reconcilePage(manga.id, page, chapters)

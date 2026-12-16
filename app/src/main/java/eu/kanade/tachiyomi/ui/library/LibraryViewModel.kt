@@ -99,6 +99,7 @@ import tachiyomi.source.local.isLocalNovel
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.random.Random
+import kotlin.time.Clock
 
 class LibraryViewModel(
     private val getLibraryManga: GetLibraryManga = Injekt.get(),
@@ -529,10 +530,10 @@ class LibraryViewModel(
                     sortAlphabetically(manga1, manga2)
                 }
                 LibrarySort.Type.LastRead -> {
-                    manga1.libraryManga.lastRead.compareTo(manga2.libraryManga.lastRead)
+                    compareValues(manga1.libraryManga.lastRead, manga2.libraryManga.lastRead)
                 }
                 LibrarySort.Type.LastUpdate -> {
-                    manga1.libraryManga.manga.lastUpdate.compareTo(manga2.libraryManga.manga.lastUpdate)
+                    compareValues(manga1.libraryManga.manga.lastUpdate, manga2.libraryManga.manga.lastUpdate)
                 }
                 LibrarySort.Type.UnreadCount -> when {
                     // Ensure unread content comes first
@@ -548,13 +549,13 @@ class LibraryViewModel(
                     manga1.downloadCount.compareTo(manga2.downloadCount)
                 }
                 LibrarySort.Type.LatestChapter -> {
-                    manga1.libraryManga.latestUpload.compareTo(manga2.libraryManga.latestUpload)
+                    compareValues(manga1.libraryManga.latestUpload, manga2.libraryManga.latestUpload)
                 }
                 LibrarySort.Type.ChapterFetchDate -> {
-                    manga1.libraryManga.chapterFetchedAt.compareTo(manga2.libraryManga.chapterFetchedAt)
+                    compareValues(manga1.libraryManga.chapterFetchedAt, manga2.libraryManga.chapterFetchedAt)
                 }
                 LibrarySort.Type.DateAdded -> {
-                    manga1.libraryManga.manga.dateAdded.compareTo(manga2.libraryManga.manga.dateAdded)
+                    compareValues(manga1.libraryManga.manga.favoriteAt, manga2.libraryManga.manga.favoriteAt)
                 }
                 LibrarySort.Type.TrackerMean -> {
                     val item1Score = trackerScores[manga1.id] ?: defaultTrackerScoreSortValue
@@ -679,7 +680,7 @@ class LibraryViewModel(
                 val toUpdate = libraryManga
                     .filter { !it.manga.isNovel }
                     .filter { sourceManager.get(it.manga.source)?.isNovelSource() == true }
-                    .map { MangaUpdate(id = it.manga.id, isNovel = true) }
+                    .map { MangaUpdate(it.manga.id) { isNovel = true } }
                 if (toUpdate.isNotEmpty()) {
                     viewModelScope.launchIO { updateManga.awaitAll(toUpdate) }
                 }
@@ -909,7 +910,7 @@ class LibraryViewModel(
                 manga.id to { libraryManga: LibraryManga ->
                     libraryManga.copy(
                         readCount = if (read) libraryManga.totalChapters else 0,
-                        lastRead = if (read) System.currentTimeMillis() else libraryManga.lastRead,
+                        lastRead = if (read) Clock.System.now() else libraryManga.lastRead,
                     )
                 }
             }
@@ -959,10 +960,9 @@ class LibraryViewModel(
             if (mangasToRemove.isNotEmpty()) {
                 val toDelete = mangasToRemove.map {
                     it.removeCovers(coverCache)
-                    MangaUpdate(
-                        favorite = false,
-                        id = it.id,
-                    )
+                    MangaUpdate(it.id) {
+                        favoriteAt = null
+                    }
                 }
                 updateManga.awaitAll(toDelete)
             }
@@ -1079,7 +1079,7 @@ class LibraryViewModel(
 
                 if (deleteFromLibrary) {
                     mangas.forEach { it.removeCovers(coverCache) }
-                    updateManga.awaitAll(chunk.map { MangaUpdate(id = it, favorite = false) })
+                    updateManga.awaitAll(chunk.map { MangaUpdate(it) { favoriteAt = null } })
                 }
             }
 

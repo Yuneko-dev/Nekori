@@ -3,6 +3,7 @@ package tachiyomi.domain.library.model
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import kotlin.time.Instant
 
 class LibraryMangaForUpdateTest {
 
@@ -24,9 +25,9 @@ class LibraryMangaForUpdateTest {
         url = "novel-path",
         title = "Novel",
         status = 0,
-        favorite = true,
-        lastUpdate = 0,
-        nextUpdate = 0,
+        favoriteAt = Instant.fromEpochMilliseconds(0),
+        lastUpdate = null,
+        nextUpdate = null,
         updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
         totalChapters = 0,
         readCount = 0,

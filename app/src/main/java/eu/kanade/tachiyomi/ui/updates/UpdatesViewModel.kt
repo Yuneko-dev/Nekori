@@ -125,7 +125,7 @@ class UpdatesViewModel(
                 },
             ) { updates, _, _, clearedAt, itemPreferences ->
                 val filteredUpdates = if (clearedAt > 0L) {
-                    updates.filter { it.dateFetch > clearedAt }
+                    updates.filter { it.dateFetch.toEpochMilliseconds() > clearedAt }
                 } else {
                     updates
                 }
@@ -348,7 +348,7 @@ class UpdatesViewModel(
         viewModelScope.launchIO {
             updates
                 .filterNot { it.update.bookmark == bookmark }
-                .map { ChapterUpdate(id = it.update.chapterId, bookmark = bookmark) }
+                .map { ChapterUpdate(it.update.chapterId) { this.bookmark = bookmark } }
                 .let { updateChapter.awaitAll(it) }
         }
         toggleAllSelection(false)

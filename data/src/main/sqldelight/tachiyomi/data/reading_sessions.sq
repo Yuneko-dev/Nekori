@@ -4,7 +4,7 @@ CREATE TABLE reading_sessions(
     started_at INTEGER NOT NULL,
     ended_at INTEGER NOT NULL,
     read_duration INTEGER NOT NULL,
-    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
     ON DELETE CASCADE,
     CHECK(ended_at >= started_at),
     CHECK(read_duration >= 0)
@@ -29,36 +29,36 @@ ORDER BY started_at DESC;
 getByMangaId:
 SELECT reading_sessions.*
 FROM reading_sessions
-JOIN chapters
-ON chapters._id = reading_sessions.chapter_id
-WHERE chapters.manga_id = :mangaId
+JOIN chapter
+ON chapter.id = reading_sessions.chapter_id
+WHERE chapter.manga_id = :mangaId
 ORDER BY reading_sessions.started_at DESC;
 
 getByMangaIdForBackup:
-SELECT chapters.url, reading_sessions.started_at, reading_sessions.ended_at, reading_sessions.read_duration
+SELECT chapter.remote_url, reading_sessions.started_at, reading_sessions.ended_at, reading_sessions.read_duration
 FROM reading_sessions
-JOIN chapters
-ON chapters._id = reading_sessions.chapter_id
-WHERE chapters.manga_id = :mangaId
+JOIN chapter
+ON chapter.id = reading_sessions.chapter_id
+WHERE chapter.manga_id = :mangaId
 ORDER BY reading_sessions.started_at;
 
 getBetweenWithRelations:
 SELECT
     reading_sessions._id,
     reading_sessions.chapter_id,
-    chapters.manga_id,
-    mangas.title,
-    mangas.thumbnail_url,
-    mangas.source,
-    mangas.favorite,
-    mangas.cover_last_modified,
-    chapters.name,
+    chapter.manga_id,
+    manga.remote_title,
+    manga.remote_cover,
+    manga.source_id,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified,
+    chapter.remote_name,
     reading_sessions.started_at,
     reading_sessions.ended_at,
     reading_sessions.read_duration
 FROM reading_sessions
-JOIN chapters ON chapters._id = reading_sessions.chapter_id
-JOIN mangas ON mangas._id = chapters.manga_id
+JOIN chapter ON chapter.id = reading_sessions.chapter_id
+JOIN manga ON manga.id = chapter.manga_id
 WHERE reading_sessions.started_at >= :fromInclusive
 AND reading_sessions.started_at < :untilExclusive
 ORDER BY reading_sessions.started_at DESC;

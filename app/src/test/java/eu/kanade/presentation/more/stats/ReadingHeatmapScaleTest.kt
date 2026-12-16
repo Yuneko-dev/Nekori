@@ -76,7 +76,7 @@ class ReadingHeatmapScaleTest {
         chapterId = 1,
         mangaId = 1,
         mangaTitle = "Novel",
-        coverData = MangaCover(1, 1, true, null, 0),
+        coverData = MangaCover(1, 1, true, null, null),
         chapterName = "Chapter",
         startedAt = 0,
         endedAt = duration,

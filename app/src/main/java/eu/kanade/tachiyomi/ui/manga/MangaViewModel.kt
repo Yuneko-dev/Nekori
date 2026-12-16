@@ -1289,7 +1289,7 @@ class MangaViewModel(
                         mangaId,
                         readCount = newReadCount,
                         bookmarkCount = newBookmarkCount,
-                        lastRead = if (read) System.currentTimeMillis() else null,
+                        lastRead = if (read) kotlin.time.Clock.System.now() else null,
                     )
                 }
             }
@@ -1369,7 +1369,7 @@ class MangaViewModel(
         viewModelScope.launchIO {
             chapters
                 .filterNot { it.bookmark == bookmarked }
-                .map { ChapterUpdate(id = it.id, bookmark = bookmarked) }
+                .map { ChapterUpdate(it.id) { bookmark = bookmarked } }
                 .let { updateChapter.awaitAll(it) }
 
             val changedIds = chapters.map { it.id }.toSet()

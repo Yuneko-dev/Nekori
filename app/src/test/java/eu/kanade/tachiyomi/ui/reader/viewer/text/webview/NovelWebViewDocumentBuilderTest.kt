@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import androidx.core.os.LocaleListCompat
-import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 import java.util.Locale
 
 class NovelWebViewDocumentBuilderTest {
@@ -274,11 +274,11 @@ class NovelWebViewDocumentBuilderTest {
     )
 
     private fun readerChapter(id: Long, path: String) = ReaderChapter(
-        ChapterImpl().apply {
-            this.id = id
-            url = path
-            name = "Chapter $id"
-            chapter_number = id.toFloat()
-        },
+        Chapter.create().copy(
+            id = id,
+            url = path,
+            name = "Chapter $id",
+            chapterNumber = id.toDouble(),
+        ),
     )
 }

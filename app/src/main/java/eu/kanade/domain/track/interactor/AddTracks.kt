@@ -67,15 +67,15 @@ class AddTracks(
                     tracker.setRemoteLastChapterRead(track.toDbTrack(), latestLocalReadChapterNumber.toInt())
                 }
 
-                if (track.startDate <= 0) {
+                if ((track.startDate?.toEpochMilliseconds() ?: 0L) <= 0L) {
                     val firstReadChapterDate = Injekt.get<GetHistory>().await(mangaId)
-                        .mapNotNull { it.readAt?.takeIf { d -> d.time > 0 } }
+                        .mapNotNull { it.readAt?.takeIf { d -> d.toEpochMilliseconds() > 0L } }
                         .minOrNull()
 
                     firstReadChapterDate?.let {
-                        val startDate = it.time
+                        val startDate = it.toEpochMilliseconds()
                         track = track.copy(
-                            startDate = startDate,
+                            startDate = it,
                         )
                         tracker.setRemoteStartDate(track.toDbTrack(), startDate)
                     }

@@ -1,0 +1,986 @@
+-- Port of mihon 17.sqm blob bde4e3f29e
+-- Fork columns, indexes, aggregates, novel structure, reading sessions and Cloud Sync triggers are carried over
+
+import eu.kanade.tachiyomi.source.model.UpdateStrategy;
+import kotlin.Boolean;
+import kotlin.String;
+import kotlin.collections.List;
+import kotlinx.serialization.json.JsonObject;
+import tachiyomi.domain.chapter.model.ChapterThumbnail;
+
+-- Every view reads `mangas`, so they are dropped here and recreated against the new tables at the end
+DROP VIEW IF EXISTS historyView;
+DROP VIEW IF EXISTS libraryView;
+DROP VIEW IF EXISTS updatesView;
+
+DROP TRIGGER IF EXISTS manga_agg_chapter_insert;
+DROP TRIGGER IF EXISTS manga_agg_chapter_update;
+DROP TRIGGER IF EXISTS manga_agg_chapter_delete;
+DROP TRIGGER IF EXISTS manga_agg_history_upsert;
+DROP TRIGGER IF EXISTS manga_agg_history_update;
+
+DROP TRIGGER IF EXISTS update_manga_version;
+DROP TRIGGER IF EXISTS update_last_modified_at_mangas;
+DROP TRIGGER IF EXISTS update_last_favorited_at_mangas;
+DROP TRIGGER IF EXISTS update_chapter_and_manga_version;
+DROP TRIGGER IF EXISTS update_last_modified_at_chapters;
+DROP TRIGGER IF EXISTS insert_manga_category_update_version;
+DROP TRIGGER IF EXISTS novel_chapter_sections_same_manga;
+
+-- damaged indexes
+
+-- Some databases hold rows their unique constraints should have rejected, which a damaged index explains. A
+-- write to a table also writes its indexes and fails on a damaged one, and a read through one can miss rows,
+-- so each table changed in place below is first copied from its rows alone, leaving its indexes behind.
+CREATE TABLE mangas_copy AS
+SELECT
+    _id, source, url, artist, author, description, genre, title, status, thumbnail_url, last_update, next_update,
+    initialized, viewer, chapter_flags, cover_last_modified, update_strategy, calculate_interval, notes, memo,
+    favorite_at, alternative_titles, is_novel, last_modified_at, favorite_modified_at, version, is_syncing, banner
+FROM mangas NOT INDEXED;
+DROP TABLE mangas;
+ALTER TABLE mangas_copy RENAME TO mangas;
+
+CREATE TABLE chapters_copy AS
+SELECT
+    _id, manga_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number, source_order, date_fetch,
+    date_upload, memo, last_modified_at, version, is_syncing, thumbnail
+FROM chapters NOT INDEXED;
+DROP TABLE chapters;
+ALTER TABLE chapters_copy RENAME TO chapters;
+
+CREATE TABLE history_copy AS
+SELECT _id, chapter_id, last_read, time_read
+FROM history NOT INDEXED;
+DROP TABLE history;
+ALTER TABLE history_copy RENAME TO history;
+
+CREATE TABLE mangas_categories_copy AS
+SELECT _id, manga_id, category_id
+FROM mangas_categories NOT INDEXED;
+DROP TABLE mangas_categories;
+ALTER TABLE mangas_categories_copy RENAME TO mangas_categories;
+
+CREATE TABLE manga_sync_copy AS
+SELECT
+    _id, manga_id, sync_id, remote_id, library_id, title, last_chapter_read, total_chapters, status, score,
+    remote_url, start_date, finish_date, private
+FROM manga_sync NOT INDEXED;
+DROP TABLE manga_sync;
+ALTER TABLE manga_sync_copy RENAME TO manga_sync;
+
+CREATE TABLE excluded_scanlators_copy AS
+SELECT manga_id, scanlator
+FROM excluded_scanlators NOT INDEXED;
+DROP TABLE excluded_scanlators;
+ALTER TABLE excluded_scanlators_copy RENAME TO excluded_scanlators;
+
+-- Merging duplicate chapters looks their history up by chapter
+CREATE INDEX history_chapter_id_index ON history(chapter_id);
+
+-- orphans
+
+-- Rows pointing at an entry, chapter or category that no longer exists were written while foreign keys weren't
+-- enforced. Nothing can reach them, and copied over they'd fail the foreign key check that ends the migration.
+DELETE FROM chapters WHERE manga_id NOT IN (SELECT _id FROM mangas);
+DELETE FROM history WHERE chapter_id NOT IN (SELECT _id FROM chapters);
+DELETE FROM mangas_categories
+WHERE manga_id NOT IN (SELECT _id FROM mangas) OR category_id NOT IN (SELECT _id FROM categories);
+DELETE FROM manga_sync WHERE manga_id NOT IN (SELECT _id FROM mangas);
+DELETE FROM excluded_scanlators WHERE manga_id NOT IN (SELECT _id FROM mangas);
+
+-- table - manga
+
+-- Entries sharing a source and url are merged into one, since the new table won't hold both. The copies are
+-- ranked with the ones in the library first, since that is the entry the user has, then by age. The first
+-- one stays, takes each detail it is missing from the first copy that has it, and takes over everything
+-- attached to the others.
+CREATE TEMP TABLE duplicate_mangas AS
+SELECT
+    _id,
+    first_value(_id) OVER (PARTITION BY source, url ORDER BY favorite_at IS NOT NULL DESC, _id ASC) AS keep_id,
+    row_number() OVER (PARTITION BY source, url ORDER BY favorite_at IS NOT NULL DESC, _id ASC) AS precedence,
+    favorite_at IS NOT NULL AS favorite
+FROM mangas
+WHERE (source, url) IN (
+    SELECT source, url
+    FROM mangas
+    GROUP BY source, url
+    HAVING count(*) > 1
+);
+
+-- Moving the chapters looks each one's entry up here, which without an index scans the whole table per chapter
+CREATE INDEX duplicate_mangas_id_index ON duplicate_mangas(_id);
+
+UPDATE mangas
+SET favorite_at = merged.favorite_at,
+    initialized = merged.initialized,
+    artist = merged.artist,
+    author = merged.author,
+    description = merged.description,
+    genre = merged.genre,
+    thumbnail_url = merged.thumbnail_url,
+    status = merged.status,
+    viewer = merged.viewer,
+    chapter_flags = merged.chapter_flags,
+    notes = merged.notes,
+    memo = merged.memo,
+    last_update = merged.last_update,
+    cover_last_modified = merged.cover_last_modified,
+    alternative_titles = merged.alternative_titles,
+    is_novel = merged.is_novel,
+    last_modified_at = merged.last_modified_at,
+    favorite_modified_at = merged.favorite_modified_at,
+    version = merged.version,
+    is_syncing = merged.is_syncing,
+    banner = merged.banner
+FROM (
+    SELECT DISTINCT
+        D.keep_id,
+        -- The earliest real date if any copy has one, else 0 if any copy is in the library, else NULL
+        coalesce(
+            min(nullif(M.favorite_at, 0)) OVER (PARTITION BY D.keep_id),
+            min(M.favorite_at) OVER (PARTITION BY D.keep_id)
+        ) AS favorite_at,
+        max(M.initialized) OVER (PARTITION BY D.keep_id) AS initialized,
+        first_value(M.artist) OVER (PARTITION BY D.keep_id ORDER BY M.artist IS NULL, D.precedence) AS artist,
+        first_value(M.author) OVER (PARTITION BY D.keep_id ORDER BY M.author IS NULL, D.precedence) AS author,
+        first_value(M.description) OVER (PARTITION BY D.keep_id ORDER BY M.description IS NULL, D.precedence) AS description,
+        first_value(M.genre) OVER (PARTITION BY D.keep_id ORDER BY M.genre IS NULL, D.precedence) AS genre,
+        first_value(M.thumbnail_url) OVER (PARTITION BY D.keep_id ORDER BY M.thumbnail_url IS NULL, D.precedence) AS thumbnail_url,
+        first_value(M.status) OVER (PARTITION BY D.keep_id ORDER BY M.status = 0, D.precedence) AS status,
+        first_value(M.viewer) OVER (PARTITION BY D.keep_id ORDER BY M.viewer = 0, D.precedence) AS viewer,
+        first_value(M.chapter_flags) OVER (PARTITION BY D.keep_id ORDER BY M.chapter_flags = 0, D.precedence) AS chapter_flags,
+        first_value(M.notes) OVER (PARTITION BY D.keep_id ORDER BY M.notes = '', D.precedence) AS notes,
+        first_value(M.memo) OVER (PARTITION BY D.keep_id ORDER BY M.memo = '{}', D.precedence) AS memo,
+        max(M.last_update) OVER (PARTITION BY D.keep_id) AS last_update,
+        max(M.cover_last_modified) OVER (PARTITION BY D.keep_id) AS cover_last_modified,
+        first_value(M.alternative_titles) OVER (
+            PARTITION BY D.keep_id
+            ORDER BY coalesce(M.alternative_titles, '') = '', D.precedence
+        ) AS alternative_titles,
+        max(M.is_novel) OVER (PARTITION BY D.keep_id) AS is_novel,
+        max(M.last_modified_at) OVER (PARTITION BY D.keep_id) AS last_modified_at,
+        max(M.favorite_modified_at) OVER (PARTITION BY D.keep_id) AS favorite_modified_at,
+        max(M.version) OVER (PARTITION BY D.keep_id) AS version,
+        max(M.is_syncing) OVER (PARTITION BY D.keep_id) AS is_syncing,
+        first_value(M.banner) OVER (PARTITION BY D.keep_id ORDER BY M.banner IS NULL, D.precedence) AS banner
+    FROM duplicate_mangas D
+    JOIN mangas M
+    ON M._id = D._id
+) AS merged
+WHERE mangas._id = merged.keep_id;
+
+-- Every child table is rebuilt further down and resolves the surviving entry there, so nothing
+-- else has to be rewritten here first.
+DELETE FROM mangas
+WHERE _id IN (SELECT _id FROM duplicate_mangas WHERE _id != keep_id);
+
+CREATE TABLE manga(
+    id INTEGER NOT NULL PRIMARY KEY,
+    source_id INTEGER NOT NULL,
+    remote_url TEXT NOT NULL,
+    remote_title TEXT NOT NULL,
+    remote_author TEXT,
+    remote_artist TEXT,
+    remote_description TEXT,
+    remote_genre TEXT AS List<String>,
+    remote_status INTEGER NOT NULL,
+    remote_cover TEXT,
+    remote_update_strategy INTEGER AS UpdateStrategy NOT NULL,
+    remote_memo BLOB AS JsonObject NOT NULL,
+    user_favorite_at INTEGER,
+    user_notes TEXT NOT NULL,
+    user_reader_flags INTEGER NOT NULL,
+    user_chapter_flags INTEGER NOT NULL,
+    state_chapter_last_update INTEGER,
+    state_chapter_next_update INTEGER,
+    state_chapter_fetch_interval INTEGER NOT NULL,
+    state_cover_last_modified INTEGER NOT NULL,
+    state_initialized INTEGER AS Boolean NOT NULL,
+    remote_alternative_titles TEXT AS List<String>,
+    state_is_novel INTEGER AS Boolean NOT NULL DEFAULT 0,
+    remote_banner TEXT,
+    last_modified_at INTEGER NOT NULL DEFAULT 0,
+    favorite_modified_at INTEGER,
+    version INTEGER NOT NULL DEFAULT 0,
+    is_syncing INTEGER NOT NULL DEFAULT 0,
+    -- Aggregate columns, maintained by the triggers in tsundoku_library.sq
+    state_total_count INTEGER NOT NULL DEFAULT 0,
+    state_read_count INTEGER NOT NULL DEFAULT 0,
+    state_bookmark_count INTEGER NOT NULL DEFAULT 0,
+    state_latest_upload INTEGER NOT NULL DEFAULT 0,
+    state_chapter_fetched_at INTEGER NOT NULL DEFAULT 0,
+    state_last_read INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(source_id, remote_url)
+);
+
+INSERT INTO manga(
+    id, source_id, remote_url, remote_title, remote_author, remote_artist, remote_description, remote_genre,
+    remote_status, remote_cover, remote_update_strategy, remote_memo, user_favorite_at, user_notes,
+    user_reader_flags, user_chapter_flags, state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
+    state_cover_last_modified, state_initialized, remote_alternative_titles, state_is_novel, remote_banner,
+    last_modified_at, favorite_modified_at, version, is_syncing
+)
+SELECT
+    _id, source, url, title, author, artist, description, genre,
+    status, thumbnail_url, update_strategy, memo,
+    favorite_at, notes,
+    viewer, chapter_flags, last_update, next_update, calculate_interval,
+    cover_last_modified, initialized, alternative_titles, is_novel, banner,
+    last_modified_at, favorite_modified_at, version, is_syncing
+FROM mangas;
+
+-- Rebuild and repoint novel_layouts and novel_sections to manga(id) before dropping mangas
+ALTER TABLE novel_layouts RENAME TO novel_layouts_temp;
+
+CREATE TABLE novel_layouts(
+    manga_id INTEGER NOT NULL PRIMARY KEY,
+    layout INTEGER NOT NULL,
+    total_pages INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE,
+    CHECK (
+        (layout = 2 AND total_pages >= 1) OR
+        (layout IN (0, 1) AND total_pages = 0)
+    )
+);
+
+INSERT INTO novel_layouts(manga_id, layout, total_pages)
+SELECT manga_id, layout, total_pages
+FROM (
+    SELECT
+        coalesce(D.keep_id, NL.manga_id) AS manga_id,
+        NL.layout,
+        NL.total_pages,
+        row_number() OVER (
+            PARTITION BY coalesce(D.keep_id, NL.manga_id)
+            ORDER BY coalesce(D.precedence, 0) ASC, NL.manga_id ASC
+        ) AS rn
+    FROM novel_layouts_temp NL
+    LEFT JOIN duplicate_mangas D ON D._id = NL.manga_id
+    WHERE coalesce(D.keep_id, NL.manga_id) IN (SELECT id FROM manga)
+)
+WHERE rn = 1;
+
+DROP TABLE novel_layouts_temp;
+
+CREATE TEMP TABLE novel_section_map AS
+SELECT
+    NS._id AS old_section_id,
+    first_value(NS._id) OVER (
+        PARTITION BY coalesce(D.keep_id, NS.manga_id), NS.kind, NS.name
+        ORDER BY coalesce(D.precedence, 0) ASC, NS._id ASC
+    ) AS keep_section_id
+FROM novel_sections NS
+LEFT JOIN duplicate_mangas D ON D._id = NS.manga_id
+WHERE coalesce(D.keep_id, NS.manga_id) IN (SELECT id FROM manga);
+
+CREATE INDEX novel_section_map_old_index ON novel_section_map(old_section_id);
+
+ALTER TABLE novel_sections RENAME TO novel_sections_temp;
+
+CREATE TABLE novel_sections(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    kind INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    page_number INTEGER,
+    path TEXT,
+    cover TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE,
+    UNIQUE(manga_id, kind, name),
+    CHECK (
+        (kind = 2 AND page_number >= 1 AND name = CAST(page_number AS TEXT)) OR
+        (kind IN (0, 1) AND page_number IS NULL)
+    )
+);
+
+INSERT INTO novel_sections(_id, manga_id, kind, name, page_number, path, cover, sort_order)
+SELECT
+    NS._id,
+    coalesce(D.keep_id, NS.manga_id),
+    NS.kind,
+    NS.name,
+    NS.page_number,
+    NS.path,
+    NS.cover,
+    NS.sort_order
+FROM novel_sections_temp NS
+LEFT JOIN duplicate_mangas D ON D._id = NS.manga_id
+JOIN novel_section_map M ON M.old_section_id = NS._id AND M.old_section_id = M.keep_section_id;
+
+DROP TABLE novel_sections_temp;
+
+CREATE INDEX novel_sections_manga_order_index ON novel_sections(manga_id, sort_order);
+
+DROP TABLE mangas;
+
+CREATE INDEX manga_user_favorite_at_index ON manga(user_favorite_at) WHERE user_favorite_at IS NOT NULL;
+CREATE INDEX manga_library_is_novel_index ON manga(state_is_novel) WHERE user_favorite_at IS NOT NULL;
+
+-- table - chapter
+
+-- The entries that merged in the previous group brought their chapters with them
+UPDATE chapters
+SET manga_id = (SELECT keep_id FROM duplicate_mangas WHERE _id = chapters.manga_id)
+WHERE manga_id IN (SELECT _id FROM duplicate_mangas WHERE _id != keep_id);
+
+-- Moving the chapters over brings rows for the same chapter together, and duplicates like those are
+-- what issue #647 is about in the first place. The one with reading history is kept, the oldest
+-- otherwise, and the read state and history of the others are merged into it.
+CREATE TEMP TABLE duplicate_chapters AS
+SELECT
+    _id,
+    first_value(_id) OVER (PARTITION BY manga_id, url ORDER BY has_history DESC, _id ASC) AS keep_id
+FROM (
+    SELECT
+        _id,
+        manga_id,
+        url,
+        EXISTS(SELECT 1 FROM history WHERE history.chapter_id = chapters._id) AS has_history
+    FROM chapters
+    WHERE (manga_id, url) IN (
+        SELECT manga_id, url
+        FROM chapters
+        GROUP BY manga_id, url
+        HAVING count(*) > 1
+    )
+);
+
+CREATE INDEX duplicate_chapters_id_index ON duplicate_chapters(_id);
+
+UPDATE chapters
+SET read = merged.read,
+    bookmark = merged.bookmark,
+    last_page_read = merged.last_page_read,
+    date_fetch = merged.date_fetch,
+    date_upload = merged.date_upload,
+    last_modified_at = merged.last_modified_at,
+    version = merged.version,
+    thumbnail = merged.thumbnail
+FROM (
+    SELECT
+        D.keep_id,
+        max(C.read) AS read,
+        max(C.bookmark) AS bookmark,
+        max(C.last_page_read) AS last_page_read,
+        -- 0 means the fetch date was never recorded rather than "the beginning of time", so it only
+        -- wins when no copy recorded one. Updates only lists chapters fetched after the entry joined
+        -- the library, so letting a 0 through would hide the merged chapter from it.
+        coalesce(min(nullif(C.date_fetch, 0)), 0) AS date_fetch,
+        max(C.date_upload) AS date_upload,
+        max(C.last_modified_at) AS last_modified_at,
+        max(C.version) AS version,
+        max(C.thumbnail) AS thumbnail
+    FROM duplicate_chapters D
+    JOIN chapters C
+    ON C._id = D._id
+    GROUP BY D.keep_id
+) AS merged
+WHERE chapters._id = merged.keep_id;
+
+-- The kept chapter has a history entry whenever any of its duplicates has one
+UPDATE history
+SET last_read = merged.last_read,
+    time_read = merged.time_read
+FROM (
+    SELECT
+        D.keep_id,
+        max(H.last_read) AS last_read,
+        -- Each duplicate accumulated its own reading time, so the durations add up; only the
+        -- last-read timestamp is a point in time and takes the latest.
+        sum(H.time_read) AS time_read
+    FROM duplicate_chapters D
+    JOIN history H
+    ON H.chapter_id = D._id
+    GROUP BY D.keep_id
+) AS merged
+WHERE history.chapter_id = merged.keep_id;
+
+-- Foreign keys are off during migrations, so the history of a discarded chapter goes explicitly
+DELETE FROM history
+WHERE chapter_id IN (SELECT _id FROM duplicate_chapters WHERE _id != keep_id);
+
+DELETE FROM chapters
+WHERE _id IN (SELECT _id FROM duplicate_chapters WHERE _id != keep_id);
+
+CREATE TABLE chapter(
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    remote_url TEXT NOT NULL,
+    remote_name TEXT NOT NULL,
+    remote_scanlator TEXT,
+    remote_chapter_number REAL NOT NULL,
+    remote_date_upload INTEGER NOT NULL,
+    remote_order INTEGER NOT NULL,
+    remote_memo BLOB NOT NULL,
+    user_read INTEGER NOT NULL,
+    user_bookmark INTEGER NOT NULL,
+    user_last_page_read INTEGER NOT NULL,
+    state_date_fetch INTEGER NOT NULL,
+    remote_thumbnail TEXT AS ChapterThumbnail,
+    last_modified_at INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 0,
+    is_syncing INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(manga_id, remote_url),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+INSERT INTO chapter(
+    id, manga_id, remote_url, remote_name, remote_scanlator, remote_chapter_number, remote_date_upload,
+    remote_order, remote_memo, user_read, user_bookmark, user_last_page_read, state_date_fetch,
+    remote_thumbnail, last_modified_at, version, is_syncing
+)
+SELECT
+    _id, manga_id, url, name, scanlator, chapter_number, date_upload,
+    source_order, memo, read, bookmark, last_page_read, date_fetch,
+    thumbnail, last_modified_at, version, is_syncing
+FROM chapters;
+
+-- Rebuild and repoint novel_chapter_sections and reading_sessions to chapter(id) before dropping chapters
+ALTER TABLE novel_chapter_sections RENAME TO novel_chapter_sections_temp;
+
+CREATE TABLE novel_chapter_sections(
+    chapter_id INTEGER NOT NULL PRIMARY KEY,
+    section_id INTEGER NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(section_id) REFERENCES novel_sections (_id)
+    ON DELETE CASCADE
+);
+
+INSERT INTO novel_chapter_sections(chapter_id, section_id, position)
+SELECT chapter_id, section_id, position
+FROM (
+    SELECT
+        coalesce(DC.keep_id, NCS.chapter_id) AS chapter_id,
+        M.keep_section_id AS section_id,
+        NCS.position,
+        row_number() OVER (
+            PARTITION BY coalesce(DC.keep_id, NCS.chapter_id)
+            ORDER BY (DC._id IS NULL OR DC._id = DC.keep_id) DESC, NCS.position ASC, NCS.section_id ASC
+        ) AS rn
+    FROM novel_chapter_sections_temp NCS
+    LEFT JOIN duplicate_chapters DC ON DC._id = NCS.chapter_id
+    JOIN novel_section_map M ON M.old_section_id = NCS.section_id
+    JOIN chapter C ON C.id = coalesce(DC.keep_id, NCS.chapter_id)
+    JOIN novel_sections NS ON NS._id = M.keep_section_id
+    WHERE C.manga_id = NS.manga_id
+)
+WHERE rn = 1;
+
+DROP TABLE novel_chapter_sections_temp;
+DROP TABLE novel_section_map;
+
+CREATE INDEX novel_chapter_sections_section_position_index
+ON novel_chapter_sections(section_id, position);
+
+CREATE TRIGGER novel_chapter_sections_same_manga
+BEFORE INSERT ON novel_chapter_sections
+BEGIN
+    SELECT RAISE(ABORT, 'Chapter and section must belong to the same novel')
+    WHERE (
+        SELECT manga_id
+        FROM chapter
+        WHERE id = new.chapter_id
+    ) != (
+        SELECT manga_id
+        FROM novel_sections
+        WHERE _id = new.section_id
+    );
+END;
+
+ALTER TABLE reading_sessions RENAME TO reading_sessions_temp;
+
+CREATE TABLE reading_sessions(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    chapter_id INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    read_duration INTEGER NOT NULL,
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
+    ON DELETE CASCADE,
+    CHECK(ended_at >= started_at),
+    CHECK(read_duration >= 0)
+);
+
+INSERT INTO reading_sessions(_id, chapter_id, started_at, ended_at, read_duration)
+SELECT
+    RS._id,
+    coalesce(DC.keep_id, RS.chapter_id),
+    RS.started_at,
+    RS.ended_at,
+    RS.read_duration
+FROM reading_sessions_temp RS
+LEFT JOIN duplicate_chapters DC ON DC._id = RS.chapter_id
+WHERE coalesce(DC.keep_id, RS.chapter_id) IN (SELECT id FROM chapter);
+
+DROP TABLE reading_sessions_temp;
+
+CREATE INDEX reading_sessions_chapter_started_index ON reading_sessions(chapter_id, started_at);
+CREATE INDEX reading_sessions_started_index ON reading_sessions(started_at);
+
+DROP TABLE duplicate_chapters;
+DROP TABLE chapters;
+
+CREATE INDEX chapter_state_date_fetch_index ON chapter(state_date_fetch);
+CREATE INDEX chapter_unread_state_date_fetch_index ON chapter(state_date_fetch) WHERE user_read = 0;
+CREATE INDEX chapter_library_aggregate_index
+ON chapter(manga_id, user_read, user_bookmark, remote_date_upload, state_date_fetch);
+CREATE INDEX chapter_manga_id_remote_scanlator_index ON chapter(manga_id, remote_scanlator);
+CREATE INDEX chapter_read_progress_index
+ON chapter(manga_id, user_read, user_last_page_read) WHERE user_read = 1 OR user_last_page_read != 0;
+
+-- table - category
+
+CREATE TABLE category(
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    `order` INTEGER NOT NULL UNIQUE,
+    flags INTEGER NOT NULL,
+    content_type INTEGER NOT NULL DEFAULT 0
+);
+
+-- `sort` was never unique, and reordering wrote colliding values often enough that it cannot simply be
+-- copied under the new constraint. The rows keep the order they were displayed in and are renumbered from
+-- 0, with ties broken by id. The system category is pinned to -1 rather than renumbered, because it is
+-- identified by id 0 everywhere else and sorts ahead of the categories the user made.
+INSERT INTO category(id, name, `order`, flags, content_type)
+SELECT
+    _id,
+    name,
+    CASE
+        WHEN _id <= 0 THEN -1
+        ELSE row_number() OVER (PARTITION BY (_id <= 0) ORDER BY sort, _id) - 1
+    END,
+    flags,
+    content_type
+FROM categories;
+
+-- Dropping the table takes `system_category_delete_trigger` with it
+DROP TABLE categories;
+
+CREATE TRIGGER IF NOT EXISTS system_category_delete_trigger BEFORE DELETE
+ON category
+BEGIN SELECT CASE
+    WHEN old.id <= 0 THEN
+        RAISE(ABORT, "System category can't be deleted")
+    END;
+END;
+
+-- table - manga_category
+
+-- The surrogate key is gone: a manga belongs to a category once, and that pair is the identity of the row
+CREATE TABLE manga_category(
+    manga_id INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    UNIQUE(manga_id, category_id),
+    FOREIGN KEY(category_id) REFERENCES category (id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+-- Entries merged in the manga group brought their category rows with them. When the entry is in the library,
+-- only the copies in it say where it belongs; a copy outside it can still hold the categories it had before
+-- it was removed. The same pair can appear twice by now, and membership carries nothing else, so the copies
+-- simply collapse.
+INSERT INTO manga_category(manga_id, category_id)
+SELECT DISTINCT coalesce(D.keep_id, MC.manga_id), MC.category_id
+FROM mangas_categories MC
+LEFT JOIN duplicate_mangas D
+ON D._id = MC.manga_id
+LEFT JOIN manga K
+ON K.id = D.keep_id
+WHERE D._id IS NULL OR D.favorite OR K.user_favorite_at IS NULL;
+
+DROP TABLE mangas_categories;
+
+CREATE INDEX manga_category_category_id_index ON manga_category(category_id);
+
+-- table - history
+
+ALTER TABLE history RENAME TO history_temp;
+
+CREATE TABLE history(
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL UNIQUE,
+    read_at INTEGER,
+    read_duration INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
+    ON DELETE CASCADE
+);
+
+INSERT INTO history(id, manga_id, chapter_id, read_at, read_duration)
+SELECT min(H._id), C.manga_id, H.chapter_id, max(H.last_read), sum(H.time_read)
+FROM history_temp H
+JOIN chapter C
+ON C.id = H.chapter_id
+GROUP BY H.chapter_id;
+
+DROP TABLE history_temp;
+
+CREATE INDEX history_manga_id_index ON history(manga_id);
+CREATE INDEX history_read_at_index ON history(read_at);
+
+-- table - excluded_scanlator
+
+CREATE TABLE excluded_scanlator(
+    manga_id INTEGER NOT NULL,
+    scanlator TEXT NOT NULL,
+    UNIQUE(manga_id, scanlator),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+INSERT INTO excluded_scanlator(manga_id, scanlator)
+SELECT DISTINCT coalesce(D.keep_id, ES.manga_id), ES.scanlator
+FROM excluded_scanlators ES
+LEFT JOIN duplicate_mangas D
+ON D._id = ES.manga_id;
+
+DROP TABLE excluded_scanlators;
+
+-- table - manga_track
+
+CREATE TEMP TABLE duplicate_tracks AS
+SELECT
+    T._id,
+    first_value(T._id) OVER (
+        PARTITION BY coalesce(D.keep_id, T.manga_id), T.sync_id
+        ORDER BY D.favorite DESC, T.last_chapter_read DESC, D.precedence ASC, T._id ASC
+    ) AS keep_track_id
+FROM manga_sync T
+LEFT JOIN duplicate_mangas D
+ON D._id = T.manga_id;
+
+DELETE FROM manga_sync
+WHERE _id IN (SELECT _id FROM duplicate_tracks WHERE _id != keep_track_id);
+
+DROP TABLE duplicate_tracks;
+
+CREATE TABLE manga_track(
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    tracker_id INTEGER NOT NULL,
+    remote_id INTEGER NOT NULL,
+    remote_url TEXT NOT NULL,
+    library_id INTEGER,
+    title TEXT NOT NULL,
+    last_chapter_read REAL NOT NULL,
+    total_chapters INTEGER NOT NULL,
+    status INTEGER NOT NULL,
+    score REAL NOT NULL,
+    start_date INTEGER NOT NULL,
+    finish_date INTEGER NOT NULL,
+    private INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (manga_id, tracker_id),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+INSERT INTO manga_track(
+    id, manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private
+)
+SELECT
+    T._id, coalesce(D.keep_id, T.manga_id), T.sync_id, T.remote_id, T.remote_url, T.library_id,
+    T.title, T.last_chapter_read, T.total_chapters, T.status, T.score, T.start_date,
+    T.finish_date, T.private
+FROM manga_sync T
+LEFT JOIN duplicate_mangas D
+ON D._id = T.manga_id;
+
+DROP TABLE duplicate_mangas;
+
+-- `idx_manga_sync_manga_id` is a prefix of the unique constraint
+DROP TABLE manga_sync;
+
+CREATE INDEX manga_track_tracker_id_remote_id_index ON manga_track(tracker_id, remote_id);
+
+-- table - source
+
+CREATE TABLE source(
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL,
+    is_novel INTEGER AS Boolean NOT NULL DEFAULT 0,
+    is_js INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+INSERT INTO source(id, name, language, is_novel, is_js)
+SELECT _id, name, lang, is_novel, is_js
+FROM sources;
+
+DROP TABLE sources;
+
+-- The views come back reading the new table
+CREATE VIEW historyView AS
+SELECT
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    history.read_at AS readAt,
+    history.read_duration AS readDuration,
+    max_read.read_at AS maxReadAt,
+    max_read.chapter_id AS maxReadAtChapterId
+FROM manga
+JOIN chapter
+ON manga.id = chapter.manga_id
+JOIN history
+ON chapter.id = history.chapter_id
+JOIN (
+    SELECT manga_id, chapter_id, MAX(read_at) AS read_at
+    FROM history
+    GROUP BY manga_id
+) AS max_read
+ON chapter.manga_id = max_read.manga_id;
+
+CREATE VIEW libraryView AS
+SELECT
+    M.*,
+    coalesce(C.total, 0) AS totalCount,
+    coalesce(C.readCount, 0) AS readCount,
+    coalesce(C.latestUpload, 0) AS latestUpload,
+    coalesce(C.fetchedAt, 0) AS chapterFetchedAt,
+    coalesce(C.lastRead, 0) AS lastRead,
+    coalesce(C.bookmarkCount, 0) AS bookmarkCount,
+    coalesce(MC.categories, '0') AS categories
+FROM manga M
+LEFT JOIN (
+    SELECT
+        chapter.manga_id,
+        count(*) AS total,
+        sum(user_read) AS readCount,
+        coalesce(max(chapter.remote_date_upload), 0) AS latestUpload,
+        coalesce(max(history.read_at), 0) AS lastRead,
+        coalesce(max(chapter.state_date_fetch), 0) AS fetchedAt,
+        sum(chapter.user_bookmark) AS bookmarkCount
+    FROM chapter
+    LEFT JOIN excluded_scanlator
+    ON chapter.manga_id = excluded_scanlator.manga_id
+    AND chapter.remote_scanlator = excluded_scanlator.scanlator
+    LEFT JOIN history
+    ON chapter.id = history.chapter_id
+    WHERE excluded_scanlator.scanlator IS NULL
+    AND chapter.manga_id IN (SELECT id FROM manga WHERE user_favorite_at IS NOT NULL)
+    GROUP BY chapter.manga_id
+) AS C
+ON M.id = C.manga_id
+LEFT JOIN (
+    SELECT manga_id, group_concat(category_id) AS categories
+    FROM manga_category
+    WHERE manga_id IN (SELECT id FROM manga WHERE user_favorite_at IS NOT NULL)
+    GROUP BY manga_id
+) AS MC
+ON MC.manga_id = M.id
+WHERE M.user_favorite_at IS NOT NULL;
+
+CREATE VIEW updatesView AS
+SELECT
+    manga.id AS mangaId,
+    manga.remote_title AS mangaTitle,
+    chapter.id AS chapterId,
+    chapter.remote_name AS chapterName,
+    chapter.remote_scanlator AS scanlator,
+    chapter.remote_url AS chapterUrl,
+    chapter.user_read AS read,
+    chapter.user_bookmark AS bookmark,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.remote_cover AS thumbnailUrl,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_date_upload AS dateUpload,
+    chapter.state_date_fetch AS dateFetch,
+    excluded_scanlator.scanlator AS excludedScanlator
+FROM manga JOIN chapter
+ON manga.id = chapter.manga_id
+LEFT JOIN excluded_scanlator
+ON manga.id = excluded_scanlator.manga_id
+AND chapter.remote_scanlator = excluded_scanlator.scanlator
+WHERE user_favorite_at IS NOT NULL
+AND state_date_fetch > user_favorite_at
+ORDER BY state_date_fetch DESC;
+
+-- Merged entries and chapters changed the counts, so every library entry is recomputed
+CREATE TEMP TABLE library_aggregates AS
+SELECT id, totalCount, readCount, bookmarkCount, latestUpload, chapterFetchedAt, lastRead
+FROM libraryView;
+
+CREATE INDEX library_aggregates_id_index ON library_aggregates(id);
+
+UPDATE manga
+SET state_total_count = A.totalCount,
+    state_read_count = A.readCount,
+    state_bookmark_count = A.bookmarkCount,
+    state_latest_upload = A.latestUpload,
+    state_chapter_fetched_at = A.chapterFetchedAt,
+    state_last_read = A.lastRead
+FROM library_aggregates AS A
+WHERE manga.id = A.id;
+
+DROP TABLE library_aggregates;
+
+DELETE FROM tsundoku_aggregate_suspension;
+
+CREATE TRIGGER manga_agg_chapter_insert
+AFTER INSERT ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = new.manga_id) IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM excluded_scanlator
+    WHERE manga_id = new.manga_id AND scanlator = new.remote_scanlator
+)
+BEGIN
+    UPDATE manga SET
+        state_total_count = state_total_count + 1,
+        state_read_count = state_read_count + new.user_read,
+        state_bookmark_count = state_bookmark_count + new.user_bookmark,
+        state_latest_upload = max(state_latest_upload, new.remote_date_upload),
+        state_chapter_fetched_at = max(state_chapter_fetched_at, new.state_date_fetch)
+    WHERE id = new.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_chapter_update
+AFTER UPDATE OF user_read, user_bookmark ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = new.manga_id) IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM excluded_scanlator
+    WHERE manga_id = new.manga_id AND scanlator = new.remote_scanlator
+)
+BEGIN
+    UPDATE manga SET
+        state_read_count = state_read_count + (new.user_read - old.user_read),
+        state_bookmark_count = state_bookmark_count + (new.user_bookmark - old.user_bookmark)
+    WHERE id = new.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_chapter_delete
+AFTER DELETE ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = old.manga_id) IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM tsundoku_aggregate_suspension WHERE manga_id = old.manga_id)
+BEGIN
+    UPDATE manga SET
+        state_total_count = coalesce((
+            SELECT count(*) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
+        ), 0),
+        state_read_count = coalesce((
+            SELECT sum(user_read) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
+        ), 0),
+        state_bookmark_count = coalesce((
+            SELECT sum(user_bookmark) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
+        ), 0),
+        state_latest_upload = coalesce((
+            SELECT max(remote_date_upload) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
+        ), 0),
+        state_chapter_fetched_at = coalesce((
+            SELECT max(state_date_fetch) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
+        ), 0)
+    WHERE id = old.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_history_upsert
+AFTER INSERT ON history
+BEGIN
+    UPDATE manga SET
+        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
+    WHERE id = new.manga_id
+    AND user_favorite_at IS NOT NULL;
+END;
+
+CREATE TRIGGER manga_agg_history_update
+AFTER UPDATE OF read_at ON history
+BEGIN
+    UPDATE manga SET
+        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
+    WHERE id = new.manga_id
+    AND user_favorite_at IS NOT NULL;
+END;
+
+-- Recreate all 6 Cloud Sync triggers on singular tables/columns
+CREATE TRIGGER update_last_favorited_at_mangas
+AFTER UPDATE OF user_favorite_at ON manga
+WHEN (old.user_favorite_at IS NULL) != (new.user_favorite_at IS NULL)
+BEGIN
+    UPDATE manga
+    SET favorite_modified_at = strftime('%s', 'now')
+    WHERE id = new.id;
+END;
+
+CREATE TRIGGER update_last_modified_at_mangas
+AFTER UPDATE ON manga
+FOR EACH ROW
+BEGIN
+    UPDATE manga
+    SET last_modified_at = strftime('%s', 'now')
+    WHERE id = new.id;
+END;
+
+CREATE TRIGGER update_manga_version AFTER UPDATE ON manga
+BEGIN
+    UPDATE manga SET version = version + 1
+    WHERE id = new.id AND new.is_syncing = 0 AND (
+        new.remote_url != old.remote_url OR
+        new.remote_description != old.remote_description OR
+        (new.user_favorite_at IS NULL) != (old.user_favorite_at IS NULL)
+    );
+END;
+
+CREATE TRIGGER update_last_modified_at_chapters
+AFTER UPDATE ON chapter
+FOR EACH ROW
+BEGIN
+    UPDATE chapter
+    SET last_modified_at = strftime('%s', 'now')
+    WHERE id = new.id;
+END;
+
+CREATE TRIGGER update_chapter_and_manga_version AFTER UPDATE ON chapter
+WHEN new.is_syncing = 0 AND (
+    new.user_read != old.user_read OR
+    new.user_bookmark != old.user_bookmark OR
+    new.user_last_page_read != old.user_last_page_read
+)
+BEGIN
+    UPDATE chapter SET version = version + 1
+    WHERE id = new.id;
+
+    UPDATE manga SET version = version + 1
+    WHERE id = new.manga_id AND (SELECT is_syncing FROM manga WHERE id = new.manga_id) = 0;
+END;
+
+CREATE TRIGGER insert_manga_category_update_version AFTER INSERT ON manga_category
+BEGIN
+    UPDATE manga
+    SET version = version + 1
+    WHERE id = new.manga_id AND (SELECT is_syncing FROM manga WHERE id = new.manga_id) = 0;
+END;

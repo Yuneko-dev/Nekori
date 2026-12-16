@@ -31,9 +31,9 @@ import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.source.model.SourceMetadata
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.util.Date
 import kotlin.math.max
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 class MangaRestorer(
     private val database: Database = Injekt.get(),
@@ -44,7 +44,7 @@ class MangaRestorer(
     private val getTracks: GetTracks = Injekt.get(),
     private val insertTrack: InsertTrack = Injekt.get(),
     private val novelStructureRepository: NovelStructureRepository = Injekt.get(),
-    fetchInterval: FetchInterval = Injekt.get(),
+    private val fetchInterval: FetchInterval = Injekt.get(),
 ) {
 
     private val timeZone = TimeZone.currentSystemDefault()
@@ -114,13 +114,17 @@ class MangaRestorer(
             manga.copyFrom(dbManga)
         }
         return updateManga(
-            restored.copy(id = dbManga.id, memo = restoredSourceMemo(dbManga.memo, manga.memo, preferBackup)),
+            restored.copy(
+                id = dbManga.id,
+                memo = restoredSourceMemo(dbManga.memo, manga.memo, preferBackup),
+                nextUpdate = dbManga.nextUpdate ?: manga.nextUpdate,
+            ),
         )
     }
 
     private fun Manga.copyFrom(newer: Manga): Manga {
         return this.copy(
-            favorite = this.favorite || newer.favorite,
+            favoriteAt = this.favoriteAt ?: newer.favoriteAt,
             author = newer.author,
             artist = newer.artist,
             description = newer.description,
@@ -133,33 +137,33 @@ class MangaRestorer(
     }
 
     suspend fun updateManga(manga: Manga): Manga {
-        database.mangasQueries.update(
-            source = manga.source,
-            url = manga.url,
-            artist = manga.artist,
-            author = manga.author,
-            description = manga.description,
-            genre = manga.genre,
-            title = manga.title,
-            status = manga.status,
-            thumbnailUrl = manga.thumbnailUrl,
-            favorite = manga.favorite,
-            lastUpdate = manga.lastUpdate,
-            nextUpdate = null,
-            calculateInterval = null,
-            initialized = manga.initialized,
-            viewer = manga.viewerFlags,
-            chapterFlags = manga.chapterFlags,
-            coverLastModified = manga.coverLastModified,
-            dateAdded = manga.dateAdded,
-            mangaId = manga.id,
-            updateStrategy = manga.updateStrategy,
+        database.mangaQueries.update(
+            sourceId = manga.source,
+            remoteUrl = manga.url,
+            remoteTitle = manga.title,
+            remoteAlternativeTitles = manga.alternativeTitles.takeIf { it.isNotEmpty() },
+            remoteAuthor = manga.author,
+            remoteArtist = manga.artist,
+            remoteDescription = manga.description,
+            remoteGenre = manga.genre,
+            remoteStatus = manga.status,
+            remoteCover = manga.thumbnailUrl,
+            remoteUpdateStrategy = manga.updateStrategy,
+            remoteMemo = manga.memo,
+            userFavoriteAtSet = true,
+            userFavoriteAt = manga.favoriteAt,
+            userNotes = manga.notes,
+            userReaderFlags = manga.viewerFlags,
+            userChapterFlags = manga.chapterFlags,
+            stateChapterLastUpdate = manga.lastUpdate,
+            stateChapterNextUpdate = manga.nextUpdate,
+            stateChapterFetchInterval = null,
+            stateCoverLastModified = manga.coverLastModified,
+            stateInitialized = manga.initialized,
             version = manga.version,
             isSyncing = 1,
-            notes = manga.notes,
-            alternativeTitles = manga.alternativeTitles.takeIf { it.isNotEmpty() },
-            isNovel = manga.isNovel,
-            memo = manga.memo,
+            stateIsNovel = manga.isNovel,
+            id = manga.id,
         )
         return manga
     }
@@ -223,7 +227,7 @@ class MangaRestorer(
                         read = true,
                         lastPageRead = dbChapter.lastPageRead,
                     )
-                } else if (updatedChapter.lastPageRead == 0L && dbChapter.lastPageRead != 0L) {
+                } else if (updatedChapter.lastPageRead == 0 && dbChapter.lastPageRead != 0) {
                     updatedChapter = updatedChapter.copy(
                         lastPageRead = dbChapter.lastPageRead,
                     )
@@ -237,26 +241,33 @@ class MangaRestorer(
     }
 
     private fun Chapter.forComparison() =
-        this.copy(id = 0L, mangaId = 0L, dateFetch = 0L, dateUpload = 0L, lastModifiedAt = 0L, version = 0L)
+        this.copy(
+            id = 0L,
+            mangaId = 0L,
+            dateFetch = Instant.DISTANT_PAST,
+            dateUpload = null,
+            lastModifiedAt = 0L,
+            version = 0L,
+        )
 
     private suspend fun insertNewChapters(chapters: List<Chapter>) {
         database.transaction {
             chapters.forEach { chapter ->
-                database.chaptersQueries.insert(
-                    chapter.mangaId,
-                    chapter.url,
-                    chapter.name,
-                    chapter.scanlator,
-                    chapter.read,
-                    chapter.bookmark,
-                    chapter.lastPageRead,
-                    chapter.chapterNumber,
-                    chapter.sourceOrder,
-                    chapter.dateFetch,
-                    chapter.dateUpload,
-                    chapter.version,
-                    chapter.memo,
-                    chapter.thumbnail,
+                database.chapterQueries.insert(
+                    mangaId = chapter.mangaId,
+                    remoteUrl = chapter.url,
+                    remoteName = chapter.name,
+                    remoteScanlator = chapter.scanlator,
+                    remoteChapterNumber = chapter.chapterNumber,
+                    remoteDateUpload = chapter.dateUpload,
+                    remoteOrder = chapter.sourceOrder,
+                    remoteMemo = chapter.memo,
+                    userRead = chapter.read,
+                    userBookmark = chapter.bookmark,
+                    userLastPageRead = chapter.lastPageRead,
+                    stateDateFetch = chapter.dateFetch,
+                    remoteThumbnail = chapter.thumbnail,
+                    version = chapter.version,
                 )
             }
         }
@@ -265,24 +276,24 @@ class MangaRestorer(
     private suspend fun updateExistingChapters(chapters: List<Chapter>) {
         database.transaction {
             chapters.forEach { chapter ->
-                database.chaptersQueries.update(
+                database.chapterQueries.update(
                     mangaId = null,
-                    url = null,
-                    name = null,
-                    scanlator = null,
-                    read = chapter.read,
-                    bookmark = chapter.bookmark,
-                    lastPageRead = chapter.lastPageRead,
-                    chapterNumber = null,
-                    sourceOrder = null,
-                    dateFetch = null,
-                    dateUpload = null,
-                    chapterId = chapter.id,
+                    remoteUrl = null,
+                    remoteName = null,
+                    remoteScanlator = null,
+                    userRead = chapter.read,
+                    userBookmark = chapter.bookmark,
+                    userLastPageRead = chapter.lastPageRead,
+                    remoteChapterNumber = null,
+                    remoteOrder = null,
+                    stateDateFetch = null,
+                    remoteDateUpload = null,
                     version = chapter.version,
                     isSyncing = 0,
-                    memo = chapter.memo,
-                    thumbnail = chapter.thumbnail,
+                    remoteMemo = chapter.memo,
                     updateThumbnail = chapter.thumbnail != null,
+                    remoteThumbnail = chapter.thumbnail,
+                    id = chapter.id,
                 )
             }
         }
@@ -294,31 +305,30 @@ class MangaRestorer(
      * @return id of [Manga], null if not found
      */
     private suspend fun insertManga(manga: Manga): Long {
-        return database.mangasQueries.insertReturningId(
-            source = manga.source,
-            url = manga.url,
-            artist = manga.artist,
-            author = manga.author,
-            description = manga.description,
-            genre = manga.genre,
-            title = manga.title,
-            status = manga.status,
-            thumbnailUrl = manga.thumbnailUrl,
-            favorite = manga.favorite,
-            lastUpdate = manga.lastUpdate,
-            nextUpdate = 0L,
-            calculateInterval = 0L,
-            initialized = manga.initialized,
-            viewerFlags = manga.viewerFlags,
-            chapterFlags = manga.chapterFlags,
-            coverLastModified = manga.coverLastModified,
-            dateAdded = manga.dateAdded,
-            updateStrategy = manga.updateStrategy,
+        return database.mangaQueries.insertReturningId(
+            sourceId = manga.source,
+            remoteUrl = manga.url,
+            remoteTitle = manga.title,
+            remoteAuthor = manga.author,
+            remoteArtist = manga.artist,
+            remoteDescription = manga.description,
+            remoteGenre = manga.genre,
+            remoteStatus = manga.status,
+            remoteCover = manga.thumbnailUrl,
+            remoteUpdateStrategy = manga.updateStrategy,
+            remoteMemo = manga.memo,
+            userFavoriteAt = manga.favoriteAt,
+            userNotes = manga.notes,
+            userReaderFlags = manga.viewerFlags,
+            userChapterFlags = manga.chapterFlags,
+            stateChapterLastUpdate = manga.lastUpdate,
+            stateChapterNextUpdate = manga.nextUpdate,
+            stateChapterFetchInterval = 0L,
+            stateCoverLastModified = manga.coverLastModified,
+            stateInitialized = manga.initialized,
+            remoteAlternativeTitles = manga.alternativeTitles,
+            stateIsNovel = manga.isNovel,
             version = manga.version,
-            notes = manga.notes,
-            alternativeTitles = manga.alternativeTitles,
-            isNovel = manga.isNovel,
-            memo = manga.memo,
         )
             .awaitAsOne()
     }
@@ -337,7 +347,13 @@ class MangaRestorer(
         restoreTracking(manga, tracks)
         restoreHistory(manga, history)
         restoreExcludedScanlators(manga, excludedScanlators)
-        updateManga.awaitUpdateFetchInterval(manga, timeZone, now, currentFetchWindow)
+        val mangaUpdate = fetchInterval.withFetchInterval(manga, now, timeZone, currentFetchWindow).apply {
+            // A next update still ahead was worked out with the chapters the backup came from
+            manga.nextUpdate
+                ?.takeIf { it >= currentFetchWindow.start }
+                ?.let { nextUpdate = it }
+        }
+        updateManga.await(mangaUpdate)
         return manga
     }
 
@@ -366,9 +382,9 @@ class MangaRestorer(
 
         if (categoryIdsToRestore.isNotEmpty()) {
             database.transaction {
-                database.mangas_categoriesQueries.deleteMangaCategoryByMangaId(manga.id)
+                database.manga_categoryQueries.deleteMangaCategoryByMangaId(manga.id)
                 categoryIdsToRestore.forEach { categoryId ->
-                    database.mangas_categoriesQueries.insert(manga.id, categoryId)
+                    database.manga_categoryQueries.insert(manga.id, categoryId)
                 }
             }
         }
@@ -386,7 +402,7 @@ class MangaRestorer(
             .filter { it.url in chaptersByUrl }
             .groupBy { chaptersByUrl.getValue(it.url).id }
             .map { (chapterId, copies) ->
-                val readAt = copies.maxOf { it.lastRead }.takeIf { it > 0L }?.let(::Date)
+                val readAt = copies.maxOf { it.lastRead }.takeIf { it > 0L }?.let { Instant.fromEpochMilliseconds(it) }
                 val readDuration = copies.sumOf { it.readDuration }
                 val dbHistory = existingHistory[chapterId]
 
@@ -395,8 +411,10 @@ class MangaRestorer(
                 } else {
                     Triple(
                         dbHistory.chapter_id,
-                        max(readAt?.time ?: 0L, dbHistory.last_read?.time ?: 0L).takeIf { it > 0L }?.let(::Date),
-                        max(readDuration, dbHistory.time_read) - dbHistory.time_read,
+                        max(readAt?.toEpochMilliseconds() ?: 0L, dbHistory.read_at?.toEpochMilliseconds() ?: 0L)
+                            .takeIf { it > 0L }
+                            ?.let { Instant.fromEpochMilliseconds(it) },
+                        max(readDuration, dbHistory.read_duration) - dbHistory.read_duration,
                     )
                 }
             }
@@ -405,9 +423,9 @@ class MangaRestorer(
         database.transaction {
             toUpdate.forEach { (chapterId, readAt, readDuration) ->
                 database.historyQueries.upsert(
-                    chapterId,
-                    readAt,
-                    readDuration,
+                    readAt = readAt,
+                    readDuration = readDuration,
+                    chapterId = chapterId,
                 )
             }
         }
@@ -444,21 +462,21 @@ class MangaRestorer(
         if (existingTracks.isEmpty()) return
         database.transaction {
             existingTracks.forEach { track ->
-                database.manga_syncQueries.update(
-                    track.mangaId,
-                    track.trackerId,
-                    track.remoteId,
-                    track.libraryId,
-                    track.title,
-                    track.lastChapterRead,
-                    track.totalChapters,
-                    track.status,
-                    track.score,
-                    track.remoteUrl,
-                    track.startDate,
-                    track.finishDate,
-                    track.private,
-                    track.id,
+                database.manga_trackQueries.update(
+                    mangaId = track.mangaId,
+                    trackerId = track.trackerId,
+                    remoteId = track.remoteId,
+                    remoteUrl = track.remoteUrl,
+                    libraryId = track.libraryId,
+                    title = track.title,
+                    lastChapterRead = track.lastChapterRead,
+                    totalChapters = track.totalChapters,
+                    status = track.status,
+                    score = track.score,
+                    startDate = track.startDate,
+                    finishDate = track.finishDate,
+                    private = track.private,
+                    id = track.id,
                 )
             }
         }
@@ -472,12 +490,12 @@ class MangaRestorer(
      */
     private suspend fun restoreExcludedScanlators(manga: Manga, excludedScanlators: List<String>) {
         if (excludedScanlators.isEmpty()) return
-        val existingExcludedScanlators = database.excluded_scanlatorsQueries
+        val existingExcludedScanlators = database.excluded_scanlatorQueries
             .getExcludedScanlatorsByMangaId(manga.id)
             .awaitAsList()
         val toInsert = excludedScanlators.filter { it !in existingExcludedScanlators }
         if (toInsert.isEmpty()) return
-        toInsert.forEach { database.excluded_scanlatorsQueries.insert(manga.id, it) }
+        toInsert.forEach { database.excluded_scanlatorQueries.insert(manga.id, it) }
     }
 
     private suspend fun restoreNovelStructure(

@@ -12,7 +12,17 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.Locale
 import kotlin.time.Instant
+
+@Composable
+fun relativeDateText(
+    date: Instant?,
+): String {
+    return relativeDateText(
+        localDate = date?.toLocalDateTime(TimeZone.currentSystemDefault())?.date,
+    )
+}
 
 @Composable
 fun relativeDateText(
@@ -34,7 +44,7 @@ fun relativeDateText(
 
     val preferences = remember { Injekt.get<UiPreferences>() }
     val relativeTime = remember { preferences.relativeTime.get() }
-    val dateFormat = remember { UiPreferences.dateFormat(preferences.dateFormat.get()) }
+    val dateFormat = remember { UiPreferences.dateFormat(preferences.dateFormat.get(), Locale.getDefault()) }
 
     return localDate?.toRelativeString(
         context = context,

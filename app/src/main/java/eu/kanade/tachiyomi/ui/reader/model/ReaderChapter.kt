@@ -1,17 +1,16 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
-import eu.kanade.domain.chapter.model.toDbChapter
-import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
+import tachiyomi.domain.chapter.model.Chapter
 import java.io.InputStream
 import java.util.IdentityHashMap
 
-data class ReaderChapter(val chapter: Chapter) {
+data class ReaderChapter(var chapter: Chapter) {
 
     val stateFlow = MutableStateFlow<State>(State.Wait)
     val wordCount = MutableStateFlow<Int?>(null)
@@ -78,7 +77,7 @@ data class ReaderChapter(val chapter: Chapter) {
         resourceLock,
     ) {
         if (generation != loadGeneration || currentLoader !== loader || loader.isRecycled) return false
-        if (!chapter.read) requestedPage = chapter.last_page_read
+        if (!chapter.read) requestedPage = chapter.lastPageRead
         state = State.Loaded(pages)
         true
     }
@@ -119,8 +118,6 @@ data class ReaderChapter(val chapter: Chapter) {
     var requestedPage: Int = 0
 
     private var references = 0
-
-    constructor(chapter: tachiyomi.domain.chapter.model.Chapter) : this(chapter.toDbChapter())
 
     fun ref() {
         synchronized(resourceLock) { references++ }

@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
-import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.buildChapterJson
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.buildChaptersJson
@@ -14,12 +13,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 
 class NovelWebViewChapterMetaTest {
 
     @Test
     fun chapterJsonKeepsIdsAsStringsAndPluginPathOpaque() {
-        val chapter = readerChapter(17, "path//with#opaque").apply { chapter.last_page_read = 23 }
+        val chapter = readerChapter(17, "path//with#opaque").apply {
+            this.chapter = this.chapter.copy(lastPageRead = 23)
+        }
         val json = buildChapterJson(chapter, "https://n.com")
 
         assertEquals(JsonPrimitive("17"), json["id"])
@@ -43,8 +45,10 @@ class NovelWebViewChapterMetaTest {
     fun chapterMetadataKeepsBlankNamesAndRawPathsInsteadOfDisplayFallback() {
         for (name in listOf("", " \t\r\n")) {
             val chapter = readerChapter(17, "path//with#opaque").apply {
-                this.chapter.name = name
-                this.chapter.chapter_number = 2.5f
+                this.chapter = this.chapter.copy(
+                    name = name,
+                    chapterNumber = 2.5,
+                )
             }
             val json = buildChapterJson(chapter, "https://n.com")
 
@@ -95,11 +99,11 @@ class NovelWebViewChapterMetaTest {
     }
 
     private fun readerChapter(id: Long, path: String) = ReaderChapter(
-        ChapterImpl().apply {
-            this.id = id
-            name = "Chapter $id"
-            url = path
-            chapter_number = id.toFloat()
-        },
+        Chapter.create().copy(
+            id = id,
+            name = "Chapter $id",
+            url = path,
+            chapterNumber = id.toDouble(),
+        ),
     )
 }

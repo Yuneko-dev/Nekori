@@ -43,11 +43,11 @@ import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.ChapterThumbnailColumnAdapter
-import tachiyomi.data.Chapters
 import tachiyomi.data.Database
-import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
-import tachiyomi.data.Mangas
+import tachiyomi.data.InstantColumnAdapter
+import tachiyomi.data.IntColumnAdapter
+import tachiyomi.data.Manga_track
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -70,6 +70,9 @@ import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Instant
+import tachiyomi.data.Chapter as SqlChapter
+import tachiyomi.data.Manga as SqlManga
 
 /** Real canonical page parsing and native consumption; the isolation case also uses the real SQL repository. */
 class JsSourceChapterPageSyncTest {
@@ -424,7 +427,13 @@ class JsSourceChapterPageSyncTest {
         assertEquals(if (reversed) paths else paths.reversed(), mapped.chapters.map { it.url })
         assertEquals(listOf(-2_000_000L, -1_999_999L), mapped.chapters.map { it.sourceOrder })
         assertEquals(if (reversed) listOf(10.0, 11.0) else listOf(11.0, 10.0), mapped.chapters.map { it.chapterNumber })
-        assertTrue(mapped.chapters.all { it.mangaId == manga.id && it.dateUpload == 1_000L && it.scanlator == "Group" })
+        assertTrue(
+            mapped.chapters.all {
+                it.mangaId == manga.id &&
+                    it.dateUpload == Instant.fromEpochMilliseconds(1_000L) &&
+                    it.scanlator == "Group"
+            },
+        )
         assertPageRequest(pageCalls().single(), RAW_WORK, 3L)
     }
 
@@ -475,7 +484,7 @@ class JsSourceChapterPageSyncTest {
                 assertTrue(existing.read && existing.bookmark)
                 assertEquals(saved.lastPageRead, existing.lastPageRead)
                 val inserted = rows.single { it.url == secondPath }
-                assertEquals(0L, inserted.dateUpload)
+                assertNull(inserted.dateUpload)
                 assertEquals("Last winter", SourceMetadata.chapter(inserted.memo)?.releaseLabel)
 
                 val stored = requireNotNull(db.structure.get(work.id))
@@ -686,10 +695,11 @@ class JsSourceChapterPageSyncTest {
             driver.execute(
                 null,
                 """
-                INSERT INTO mangas (
-                    _id, source, url, title, status, favorite, initialized,
-                    viewer, chapter_flags, cover_last_modified, date_added, is_novel, memo
-                ) VALUES (?, ?, ?, ?, 0, 1, 1, 0, 0, 0, 0, 1, X'7b7d')
+                INSERT INTO manga (
+                    id, source_id, remote_url, remote_title, remote_status, remote_update_strategy,
+                    remote_memo, user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
+                    state_chapter_fetch_interval, state_cover_last_modified, state_initialized, state_is_novel
+                ) VALUES (?, ?, ?, ?, 0, 0, X'7b7d', 1, '', 0, 0, 0, 0, 1, 1)
                 """.trimIndent(),
                 4,
             ) {
@@ -707,9 +717,9 @@ class JsSourceChapterPageSyncTest {
                         sourceOrder = page,
                         read = page != 2L,
                         bookmark = page == 1L,
-                        lastPageRead = page * 7,
-                        dateFetch = page * 100,
-                        dateUpload = page * 50,
+                        lastPageRead = (page * 7).toInt(),
+                        dateFetch = Instant.fromEpochMilliseconds(page * 100),
+                        dateUpload = Instant.fromEpochMilliseconds(page * 50),
                         chapterNumber = page.toDouble(),
                         memo = buildJsonObject { put("identity", "raw // $page") },
                     )
@@ -742,13 +752,27 @@ class JsSourceChapterPageSyncTest {
                         driver,
                         Database(
                             driver,
-                            Chapters.Adapter(MemoColumnAdapter, ChapterThumbnailColumnAdapter),
-                            History.Adapter(DateColumnAdapter),
-                            Mangas.Adapter(
-                                genreAdapter = StringListColumnAdapter,
-                                update_strategyAdapter = UpdateStrategyColumnAdapter,
-                                alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
-                                memoAdapter = MemoColumnAdapter,
+                            historyAdapter = History.Adapter(read_atAdapter = InstantColumnAdapter),
+                            mangaAdapter = SqlManga.Adapter(
+                                remote_genreAdapter = StringListColumnAdapter,
+                                remote_update_strategyAdapter = UpdateStrategyColumnAdapter,
+                                remote_memoAdapter = MemoColumnAdapter,
+                                remote_alternative_titlesAdapter = AlternativeTitlesColumnAdapter,
+                                user_favorite_atAdapter = InstantColumnAdapter,
+                                state_chapter_last_updateAdapter = InstantColumnAdapter,
+                                state_chapter_next_updateAdapter = InstantColumnAdapter,
+                                state_cover_last_modifiedAdapter = InstantColumnAdapter,
+                            ),
+                            chapterAdapter = SqlChapter.Adapter(
+                                remote_date_uploadAdapter = InstantColumnAdapter,
+                                remote_memoAdapter = MemoColumnAdapter,
+                                user_last_page_readAdapter = IntColumnAdapter,
+                                state_date_fetchAdapter = InstantColumnAdapter,
+                                remote_thumbnailAdapter = ChapterThumbnailColumnAdapter,
+                            ),
+                            manga_trackAdapter = Manga_track.Adapter(
+                                start_dateAdapter = InstantColumnAdapter,
+                                finish_dateAdapter = InstantColumnAdapter,
                             ),
                         ),
                     )

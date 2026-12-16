@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.MangaCover
+import kotlin.time.Instant
 
 class CoverThemeCacheTest {
     @Test
@@ -38,17 +39,17 @@ class CoverThemeCacheTest {
 
     @Test
     fun `library changes reuse the seed but changed covers do not`() {
-        val cover = MangaCover(101, 1, false, "cover.jpg", 1)
+        val cover = MangaCover(101, 1, false, "cover.jpg", Instant.fromEpochMilliseconds(1))
         CoverThemeCache.put(cover, 0xff123456.toInt())
         assertEquals(0xff123456.toInt(), CoverThemeCache[cover.copy(isMangaFavorite = true)])
-        assertFalse(CoverThemeCache.contains(cover.copy(lastModified = 2)))
+        assertFalse(CoverThemeCache.contains(cover.copy(lastModified = Instant.fromEpochMilliseconds(2))))
         assertFalse(CoverThemeCache.contains(cover.copy(url = "replacement.jpg")))
         assertFalse(CoverThemeCache.contains(cover.copy(sourceId = 2)))
     }
 
     @Test
     fun `covers without a suitable color are remembered`() {
-        val cover = MangaCover(102, 1, false, "blank.jpg", 1)
+        val cover = MangaCover(102, 1, false, "blank.jpg", Instant.fromEpochMilliseconds(1))
         CoverThemeCache.put(cover, null)
         assertTrue(CoverThemeCache.contains(cover))
         assertNull(CoverThemeCache[cover])
@@ -56,7 +57,7 @@ class CoverThemeCacheTest {
 
     @Test
     fun `background color completion reaches an already open screen`() = runBlocking {
-        val cover = MangaCover(104, 1, false, "async.jpg", 1)
+        val cover = MangaCover(104, 1, false, "async.jpg", Instant.fromEpochMilliseconds(1))
         val update = async(start = CoroutineStart.UNDISPATCHED) {
             withTimeout(1000) { CoverThemeCache.observe(cover).first { it == 42 } }
         }
@@ -70,7 +71,7 @@ class CoverThemeCacheTest {
 
     @Test
     fun `failed background extraction can be retried`() {
-        val cover = MangaCover(105, 1, false, "retry.jpg", 1)
+        val cover = MangaCover(105, 1, false, "retry.jpg", Instant.fromEpochMilliseconds(1))
         assertTrue(CoverThemeCache.begin(cover))
         CoverThemeCache.finish(cover)
         assertTrue(CoverThemeCache.begin(cover))
@@ -79,7 +80,7 @@ class CoverThemeCacheTest {
 
     @Test
     fun `old seeds are evicted to bound memory`() {
-        val cover = MangaCover(103, 1, false, "old.jpg", 1)
+        val cover = MangaCover(103, 1, false, "old.jpg", Instant.fromEpochMilliseconds(1))
         CoverThemeCache.put(cover, 1)
         repeat(256) { index ->
             CoverThemeCache.put(cover.copy(mangaId = 1000L + index), index)

@@ -89,6 +89,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.max
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val MEMORY_PRESSURE_THRESHOLD = 0.85
 
@@ -211,15 +212,16 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 0
             }
         }
-        val currentTime = System.currentTimeMillis()
+        val currentTime = Clock.System.now()
 
         val libraryManga = getLibraryManga.awaitForUpdate()
 
         mangaToUpdate = libraryManga
             .filter { it.id in mangaIdSet }
             .filter {
-                if (skipUpdateTime > 0 && it.lastUpdate > 0) {
-                    val daysSinceUpdate = (currentTime - it.lastUpdate) / (1000 * 60 * 60 * 24)
+                val lastUpdate = it.lastUpdate
+                if (skipUpdateTime > 0 && lastUpdate != null) {
+                    val daysSinceUpdate = (currentTime - lastUpdate).inWholeDays
                     daysSinceUpdate >= skipUpdateTime
                 } else {
                     true
@@ -251,11 +253,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         val skipUpdateTime = libraryPreferences.skipUpdateTime.get()
         val skippedUpdates = mutableListOf<Pair<Manga, String?>>()
         val timeZone = TimeZone.currentSystemDefault()
-        val (_, fetchWindowUpperBound) = fetchInterval.getWindow(
+        val fetchWindowUpperBound = fetchInterval.getWindow(
             Clock.System.now().toLocalDateTime(timeZone).date,
             timeZone,
-        )
-        val currentTime = System.currentTimeMillis()
+        ).endInclusive
+        val currentTime = Clock.System.now()
 
         val libraryManga = getLibraryManga.awaitForUpdate()
 
@@ -309,7 +311,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                         false
                     }
 
-                    MANGA_OUTSIDE_RELEASE_PERIOD in restrictions && it.nextUpdate > fetchWindowUpperBound -> {
+                    MANGA_OUTSIDE_RELEASE_PERIOD in restrictions &&
+                        it.nextUpdate.let { next -> next != null && next > fetchWindowUpperBound } -> {
                         skippedUpdates.add(
                             it.toManga() to context.stringResource(MR.strings.skipped_reason_not_in_release_period),
                         )
@@ -317,8 +320,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                     }
 
                     // Explicitly define parameters to fix compiler ambiguity
-                    skipUpdateTime > 0 && it.lastUpdate > 0 -> {
-                        val daysSinceUpdate = (currentTime - it.lastUpdate) / (1000 * 60 * 60 * 24)
+                    skipUpdateTime > 0 && it.lastUpdate != null -> {
+                        val daysSinceUpdate = (currentTime - it.lastUpdate!!).inWholeDays
                         if (daysSinceUpdate < skipUpdateTime) {
                             skippedUpdates.add(
                                 it.toManga() to "Skipped: Updated $daysSinceUpdate day(s) ago",
@@ -523,7 +526,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
      */
     private suspend fun updateManga(
         manga: Manga,
-        fetchWindow: Pair<Long, Long>,
+        fetchWindow: ClosedRange<Instant>,
         libraryCacheUpdates: ConcurrentHashMap<Long, (Manga) -> Manga>,
     ): RemoteMangaUpdate {
         val source = sourceManager.getOrStub(manga.source)

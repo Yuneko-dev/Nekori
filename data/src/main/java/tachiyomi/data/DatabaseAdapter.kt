@@ -7,11 +7,11 @@ import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import logcat.logcat
 import tachiyomi.domain.chapter.model.ChapterThumbnail
-import java.util.Date
+import kotlin.time.Instant
 
-object DateColumnAdapter : ColumnAdapter<Date, Long> {
-    override fun decode(databaseValue: Long): Date = Date(databaseValue)
-    override fun encode(value: Date): Long = value.time
+object InstantColumnAdapter : ColumnAdapter<Instant, Long> {
+    override fun decode(databaseValue: Long): Instant = Instant.fromEpochMilliseconds(databaseValue)
+    override fun encode(value: Instant): Long = value.toEpochMilliseconds()
 }
 
 private const val LIST_OF_STRINGS_SEPARATOR = ", "
@@ -52,7 +52,7 @@ object StringListColumnAdapter : ColumnAdapter<List<String>, String> {
 // Alternative titles frequently contain ", " (e.g. "Vol. 1, Part 2"), which the
 // legacy ", " separator would wrongly split into multiple entries. Use the
 // non-printable unit separator so any punctuation inside a title is preserved.
-private const val ALT_TITLES_SEPARATOR = ""
+private const val ALT_TITLES_SEPARATOR = " "
 object AlternativeTitlesColumnAdapter : ColumnAdapter<List<String>, String> {
     override fun decode(databaseValue: String): List<String> {
         if (databaseValue.isEmpty()) return emptyList()
@@ -106,4 +106,11 @@ object MemoColumnAdapter : ColumnAdapter<JsonObject, ByteArray> {
     override fun encode(value: JsonObject): ByteArray {
         return value.toString().encodeToByteArray()
     }
+}
+
+// SQLite has one integer type, so a column holding a value that cannot exceed Int range narrows
+// here rather than at every call site that reads or writes it.
+object IntColumnAdapter : ColumnAdapter<Int, Long> {
+    override fun decode(databaseValue: Long): Int = databaseValue.toInt()
+    override fun encode(value: Int): Long = value.toLong()
 }

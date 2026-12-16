@@ -36,6 +36,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Date
 import kotlin.system.measureTimeMillis
+import kotlin.time.Instant
 
 /**
  * A manager to handle synchronization tasks in the app, such as updating
@@ -79,8 +80,8 @@ class SyncManager(
         if (!syncPreferences.isSyncEnabled()) return
 
         // Reset isSyncing in case it was left over or failed syncing during restore.
-        database.mangasQueries.resetIsSyncing()
-        database.chaptersQueries.resetIsSyncing()
+        database.mangaQueries.resetIsSyncing()
+        database.chapterQueries.resetIsSyncing()
 
         val syncOptions = syncPreferences.getSyncSettings()
         val incognito = Injekt.get<eu.kanade.domain.source.interactor.GetIncognitoState>()
@@ -219,97 +220,11 @@ class SyncManager(
     }
 
     private suspend fun getAllMangaFromDB(): List<Manga> {
-        return database.mangasQueries.getAllManga {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(
-                id, source, url, artist, author, description, genre, title, alternative_titles, status,
-                thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags,
-                cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at,
-                favorite_modified_at, version, is_syncing, notes, is_novel,
-            ).copy(memo = memo)
-        }.awaitAsList()
+        return database.mangaQueries.getAllManga(MangaMapper::mapManga).awaitAsList()
     }
 
     private suspend fun getAllMangaThatNeedsSync(): List<Manga> {
-        return database.mangasQueries.getMangasWithFavoriteTimestamp {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-                _, // Reserved banner column.
-            ->
-            MangaMapper.mapManga(
-                id, source, url, artist, author, description, genre, title, alternative_titles, status,
-                thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags,
-                cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at,
-                favorite_modified_at, version, is_syncing, notes, is_novel,
-            ).copy(memo = memo)
-        }.awaitAsList()
+        return database.mangaQueries.getMangasWithFavoriteTimestamp(MangaMapper::mapManga).awaitAsList()
     }
 
     private suspend fun isMangaDifferent(localManga: Manga, remoteManga: BackupManga): Boolean {
@@ -419,7 +334,13 @@ class SyncManager(
             val key = Triple(nonFavorite.source, nonFavorite.url, nonFavorite.title)
             localMangaMap[key]?.let { localManga ->
                 if (localManga.favorite != nonFavorite.favorite) {
-                    val updatedManga = localManga.copy(favorite = nonFavorite.favorite)
+                    val updatedManga = localManga.copy(
+                        favoriteAt = if (nonFavorite.favorite) {
+                            Instant.fromEpochMilliseconds(nonFavorite.dateAdded)
+                        } else {
+                            null
+                        },
+                    )
                     mangaRestorer.updateManga(updatedManga)
                 }
             }

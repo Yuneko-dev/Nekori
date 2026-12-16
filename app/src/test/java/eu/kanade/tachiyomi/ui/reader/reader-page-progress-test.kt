@@ -39,7 +39,7 @@ class ReaderPageProgressTest {
 
                 selectAndAwaitIo(fixture, model, page)
 
-                assertEquals(savedProgress, fixture.chapter.chapter.last_page_read)
+                assertEquals(savedProgress, fixture.chapter.chapter.lastPageRead)
                 assertFalse(fixture.chapter.chapter.read)
                 assertEquals(0, fixture.chapter.requestedPage)
                 assertEquals(1, model.state.value.currentPage)
@@ -61,7 +61,7 @@ class ReaderPageProgressTest {
 
                 selectAndAwaitIo(fixture, model, page, blocked = mode == "incognito")
 
-                assertEquals(73, fixture.chapter.chapter.last_page_read)
+                assertEquals(73, fixture.chapter.chapter.lastPageRead)
                 assertFalse(fixture.chapter.chapter.read)
                 assertEquals(0, fixture.chapter.requestedPage)
                 assertEquals(1, model.state.value.currentPage)
@@ -75,7 +75,7 @@ class ReaderPageProgressTest {
         fixture: ReaderViewModelTestFixture,
         progress: Int,
     ): Pair<ReaderViewModel, ReaderPage> {
-        fixture.chapter.chapter.last_page_read = progress
+        fixture.chapter.chapter = fixture.chapter.chapter.copy(lastPageRead = progress)
         val page = ReaderPage(0).also { it.chapter = fixture.chapter }
         fixture.chapter.state = ReaderChapter.State.Loaded(listOf(page))
         fixture.installChapter()

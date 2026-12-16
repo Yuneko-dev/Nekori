@@ -30,6 +30,7 @@ import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import kotlin.time.Instant
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 class KitsuApiTest {
@@ -296,8 +297,8 @@ class KitsuApiTest {
         status = Kitsu.READING,
         score = score,
         remoteUrl = "https://kitsu.app/manga/re-zero-novel",
-        startDate = 0L,
-        finishDate = 0L,
+        startDate = null,
+        finishDate = null,
         private = false,
     )
 }
