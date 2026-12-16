@@ -94,6 +94,7 @@ class DuplicateAsyncStateTest {
             coverCache = covers,
             translatedChapterRepository = translations,
             setMangaCategories = categoryWriter,
+            context = mockk(relaxed = true),
         )
     }
 

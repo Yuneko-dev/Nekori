@@ -62,7 +62,7 @@ data object HistoryTab : Tab {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
-        val viewModel = viewModel<HistoryViewModel>()
+        val viewModel = dev.zacsweers.metrox.viewmodel.metroViewModel<HistoryViewModel>()
         val state by viewModel.state.collectAsState()
 
         HistoryScreen(

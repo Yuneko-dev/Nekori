@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data.translation
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -15,12 +18,12 @@ import tachiyomi.domain.translation.model.normalized
 import tachiyomi.domain.translation.model.resolve
 import tachiyomi.domain.translation.model.validateCustomHeaders
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@SingleIn(AppScope::class)
 class AiSettingsStore(
-    private val preferences: TranslationPreferences = Injekt.get(),
-    private val json: Json = Injekt.get(),
+    private val preferences: TranslationPreferences,
+    private val json: Json,
 ) {
     @Volatile
     private var guidelinesCache: Pair<String, List<UserGuidelines>>? = null

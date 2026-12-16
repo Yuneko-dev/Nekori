@@ -23,17 +23,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class BackupRestoreJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val notifier = BackupNotifier(context)
-    private val backupRestoreStatus: BackupRestoreStatus = Injekt.get()
+    private val notifier by lazy { context.appGraph.backupNotifier }
+    private val backupRestoreStatus: BackupRestoreStatus get() = context.appGraph.backupRestoreStatus
 
     override suspend fun doWork(): Result {
         val uri = inputData.getString(LOCATION_URI_KEY)?.toUri()
@@ -52,7 +51,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         return try {
             setForegroundSafely()
             withContext(Dispatchers.IO) {
-                BackupRestorer(context, notifier, isSync).restore(uri, options)
+                context.appGraph.backupRestorerFactory.create(notifier, isSync).restore(uri, options)
             }
             Result.success()
         } catch (e: Exception) {

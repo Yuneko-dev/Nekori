@@ -12,9 +12,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.stats.AdvancedStatsScreenContent
 import eu.kanade.presentation.more.stats.StatsScreenContent
@@ -22,14 +22,12 @@ import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class StatsScreen : Screen() {
 
@@ -38,9 +36,9 @@ class StatsScreen : Screen() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
 
-        val viewModel = viewModel<StatsViewModel>()
+        val viewModel = metroViewModel<StatsViewModel>()
         val state by viewModel.state.collectAsState()
-        val useModernStatsPreference = remember { Injekt.get<ReaderPreferences>().useModernStats }
+        val useModernStatsPreference = remember { context.appGraph.readerPreferences.useModernStats }
         val useModernStats by useModernStatsPreference.changes().collectAsState(useModernStatsPreference.get())
 
         Scaffold(

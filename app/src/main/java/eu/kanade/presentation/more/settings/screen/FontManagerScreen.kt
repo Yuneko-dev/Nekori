@@ -1,6 +1,6 @@
 package eu.kanade.presentation.more.settings.screen
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,17 +65,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.tachiyomi.data.font.FontDownloadState
 import eu.kanade.tachiyomi.data.font.FontInfo
 import eu.kanade.tachiyomi.data.font.FontManager
@@ -86,16 +93,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mihon.core.viewmodel.StateViewModel
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.shouldExpandFAB
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
 class FontManagerScreen : Screen {
@@ -105,7 +112,7 @@ class FontManagerScreen : Screen {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val screenModel = viewModel<FontManagerViewModel>()
+        val screenModel = metroViewModel<FontManagerViewModel>()
         val state by screenModel.state.collectAsState()
         val listState = rememberLazyListState()
 
@@ -424,7 +431,8 @@ private fun FontItem(
     onClick: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    val fontManager = remember { Injekt.get<FontManager>() }
+    val context = LocalContext.current
+    val fontManager = remember(context) { context.appGraph.fontManager }
     val preview by produceState<FontPreview>(FontPreview.Loading, fontInfo) {
         value = FontPreview.Loading
         value = withContext(Dispatchers.IO) {
@@ -595,11 +603,17 @@ private fun GoogleFontsDialog(
     )
 }
 
+@Inject
+@ViewModelKey(FontManagerViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class FontManagerViewModel(
-    private val fontManager: FontManager = Injekt.get(),
-    private val readerPreferences: ReaderPreferences = Injekt.get(),
-    private val context: Application = Injekt.get(),
-) : StateViewModel<FontManagerViewModel.State>(State()) {
+    private val fontManager: FontManager,
+    private val readerPreferences: ReaderPreferences,
+    private val context: Context,
+) : ViewModel() {
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
     data class State(
         val isLoading: Boolean = true,
@@ -617,7 +631,7 @@ class FontManagerViewModel(
     private var searchJob: Job? = null
 
     fun loadFonts() {
-        mutableState.update { it.copy(isLoading = true) }
+        state.update { it.copy(isLoading = true) }
 
         viewModelScope.launch {
             val systemFonts = fontManager.getSystemFonts()
@@ -628,7 +642,7 @@ class FontManagerViewModel(
                 readerPreferences.novelFontFamily.get()
             }
 
-            mutableState.update {
+            state.update {
                 it.copy(
                     isLoading = false,
                     systemFonts = systemFonts,
@@ -642,7 +656,7 @@ class FontManagerViewModel(
     fun selectFont(font: FontInfo) {
         readerPreferences.novelFontFamily.set(font.path)
         readerPreferences.novelUseOriginalFonts.set(false)
-        mutableState.update { it.copy(selectedFontPath = font.path) }
+        state.update { it.copy(selectedFontPath = font.path) }
     }
 
     fun importFont(uri: android.net.Uri) {
@@ -651,7 +665,7 @@ class FontManagerViewModel(
             result.fold(
                 onSuccess = { font ->
                     loadFonts()
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             message = context.contextStringResource(
                                 TDMR.strings.settings_font_manager_import_success,
@@ -661,7 +675,7 @@ class FontManagerViewModel(
                     }
                 },
                 onFailure = { error ->
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             message = context.contextStringResource(
                                 TDMR.strings.settings_font_manager_import_failed,
@@ -682,15 +696,15 @@ class FontManagerViewModel(
                 // Reset to default font if deleted font was selected
                 if (font.path == state.value.selectedFontPath) {
                     readerPreferences.novelFontFamily.set("")
-                    mutableState.update { it.copy(selectedFontPath = "") }
+                    state.update { it.copy(selectedFontPath = "") }
                 }
-                mutableState.update {
+                state.update {
                     it.copy(
                         message = context.contextStringResource(TDMR.strings.settings_font_manager_deleted, font.name),
                     )
                 }
             } else {
-                mutableState.update {
+                state.update {
                     it.copy(message = context.contextStringResource(TDMR.strings.settings_font_manager_delete_failed))
                 }
             }
@@ -699,7 +713,7 @@ class FontManagerViewModel(
 
     fun searchGoogleFonts(query: String, debounce: Boolean = true) {
         searchJob?.cancel()
-        mutableState.update {
+        state.update {
             it.copy(
                 googleFontsQuery = query,
                 googleFonts = emptyList(),
@@ -712,12 +726,12 @@ class FontManagerViewModel(
                 if (debounce) delay(250)
                 val fonts = fontManager.searchGoogleFonts(query)
                 ensureActive()
-                mutableState.update { it.copy(isSearchingGoogleFonts = false, googleFonts = fonts) }
+                state.update { it.copy(isSearchingGoogleFonts = false, googleFonts = fonts) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                mutableState.update {
+                state.update {
                     it.copy(
                         isSearchingGoogleFonts = false,
                         googleFontsError = e.message?.takeIf(String::isNotBlank)
@@ -734,18 +748,18 @@ class FontManagerViewModel(
 
     fun closeGoogleFonts() {
         searchJob?.cancel()
-        mutableState.update { it.copy(isSearchingGoogleFonts = false) }
+        state.update { it.copy(isSearchingGoogleFonts = false) }
     }
 
     fun downloadGoogleFont(fontFamily: String) {
         if (state.value.downloadingFont != null) return
-        mutableState.update { it.copy(downloadingFont = fontFamily) }
+        state.update { it.copy(downloadingFont = fontFamily) }
         viewModelScope.launch {
             fontManager.downloadGoogleFont(fontFamily).collect { downloadState ->
                 when (downloadState) {
                     is FontDownloadState.Downloading -> Unit
                     is FontDownloadState.Success -> {
-                        mutableState.update {
+                        state.update {
                             it.copy(
                                 downloadingFont = null,
                                 message = context.contextStringResource(
@@ -757,7 +771,7 @@ class FontManagerViewModel(
                         loadFonts()
                     }
                     is FontDownloadState.Error -> {
-                        mutableState.update {
+                        state.update {
                             it.copy(
                                 downloadingFont = null,
                                 message = context.contextStringResource(
@@ -773,6 +787,6 @@ class FontManagerViewModel(
     }
 
     fun clearMessage() {
-        mutableState.update { it.copy(message = null) }
+        state.update { it.copy(message = null) }
     }
 }

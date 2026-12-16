@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastMap
@@ -43,18 +44,15 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.TriStateListDialog
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.filterUserEnabled
-import tachiyomi.domain.category.interactor.GetCategories
+import mihon.app.di.appGraph
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.SourceOverride
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsNovelDownloadScreen : SearchableSettings {
 
@@ -67,7 +65,8 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val prefs = remember { Injekt.get<NovelDownloadPreferences>() }
+        val context = LocalContext.current
+        val prefs = remember(context) { context.appGraph.novelDownloadPreferences }
         return listOf(
             prefs.requestDelay(),
             prefs.requestJitter(),
@@ -86,8 +85,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
-        val getCategories = remember { Injekt.get<GetCategories>() }
+        val context = LocalContext.current
+        val novelDownloadPreferences = remember(context) { context.appGraph.novelDownloadPreferences }
+        val getCategories = remember(context) { context.appGraph.getCategories }
         val categories by getCategories.subscribe().collectAsState(initial = emptyList())
         val novelCategories = categories.filter { it.contentType != Category.CONTENT_TYPE_MANGA }
 
@@ -515,7 +515,8 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onAddNew: () -> Unit,
         onEdit: (SourceOverride) -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
+        val context = LocalContext.current
+        val sourceManager = remember(context) { context.appGraph.sourceManager }
         val overrides = remember(prefs.sourceOverrides().collectAsState().value) {
             prefs.getAllSourceOverrides().sortedWith(
                 compareBy(String.CASE_INSENSITIVE_ORDER) { override ->
@@ -612,10 +613,12 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onDismissRequest: () -> Unit,
         onSaved: () -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
+        val context = LocalContext.current
+        val sourceManager = remember(context) { context.appGraph.sourceManager }
+        val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
         val novelSources = remember {
             val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource }
-            val enabled = all.filterUserEnabled()
+            val enabled = all.filterUserEnabled(sourcePreferences)
             val existingSource = existing?.let { override -> all.find { it.id == override.sourceId } }
             (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })

@@ -31,7 +31,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.encodeToByteArray
+import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,10 +47,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -58,13 +56,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class DownloadCacheTest {
 
-    private lateinit var previousInjekt: InjektScope
     private val fileUris = mutableMapOf<String, Uri>()
 
     @BeforeEach
     fun installTestApplication() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar()).also { it.addSingleton<Application>(mockk(relaxed = true)) }
         // Keep real UniFile directory listing and real protobuf I/O. Only Android's URI conversion
         // needs a JVM stand-in, shared by serialization and deserialization for exact root equality.
         mockkStatic(Uri::class)
@@ -73,9 +68,8 @@ class DownloadCacheTest {
     }
 
     @AfterEach
-    fun restoreInjekt() {
+    fun tearDown() {
         unmockkStatic(Uri::class)
-        Injekt = previousInjekt
     }
 
     private fun fileUri(file: File): Uri {
@@ -242,7 +236,7 @@ class DownloadCacheTest {
             assertTrue(fixture.invalidationMarker.exists())
             assertEquals(
                 false,
-                ProtoBuf.decodeFromByteArray(RootDirectory.serializer(), fixture.indexFile.readBytes()).scanComplete,
+                fixture.readIndex().scanComplete,
             )
 
             fixture.failScan = false
@@ -840,7 +834,14 @@ class DownloadCacheTest {
             return manga.copy(id = 2L, title = title) to requireNotNull(UniFile.fromFile(directory))
         }
 
-        fun readIndex(): RootDirectory = ProtoBuf.decodeFromByteArray(RootDirectory.serializer(), indexFile.readBytes())
+        private val protoBuf = ProtoBuf {
+            serializersModule = SerializersModule {
+                @Suppress("UNCHECKED_CAST")
+                contextual(UniFile::class, UniFileAsStringSerializer(context) as KSerializer<UniFile>)
+            }
+        }
+
+        fun readIndex(): RootDirectory = protoBuf.decodeFromByteArray(RootDirectory.serializer(), indexFile.readBytes())
 
         fun writeLegacyPartialIndex(chapter: String) {
             val legacy = RootDirectory(
@@ -860,7 +861,7 @@ class DownloadCacheTest {
                 // partial tree. The decoder must treat that as incomplete.
                 scanComplete = null,
             )
-            indexFile.writeBytes(ProtoBuf.encodeToByteArray(legacy))
+            indexFile.writeBytes(protoBuf.encodeToByteArray(legacy))
         }
 
         private companion object {

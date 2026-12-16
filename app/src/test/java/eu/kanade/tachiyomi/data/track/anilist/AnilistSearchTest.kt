@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.track.anilist
 
 import android.os.SystemClock
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALOAuth
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -26,25 +27,21 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 class AnilistSearchTest {
 
-    private lateinit var previousInjekt: InjektScope
+    private lateinit var json: Json
     private lateinit var trackPreferences: TrackPreferences
+    private lateinit var networkHelper: NetworkHelper
     private val capturedRequests = mutableListOf<Pair<String, JsonObject>>()
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         capturedRequests.clear()
         mockkStatic(SystemClock::class)
         every { SystemClock.elapsedRealtime() } returns 1_000L
 
-        val json = Json {
+        json = Json {
             ignoreUnknownKeys = true
             explicitNulls = false
         }
@@ -86,21 +83,14 @@ class AnilistSearchTest {
             }
             .build()
 
-        val networkHelper = mockk<NetworkHelper> {
+        networkHelper = mockk<NetworkHelper> {
             every { this@mockk.client } returns client
-        }
-
-        Injekt = InjektScope(DefaultRegistrar()).apply {
-            addSingleton(json)
-            addSingleton(trackPreferences)
-            addSingleton(networkHelper)
         }
     }
 
     @AfterEach
     fun tearDown() {
         unmockkStatic(SystemClock::class)
-        Injekt = previousInjekt
     }
 
     @Test
@@ -155,7 +145,18 @@ class AnilistSearchTest {
     }
 
     private fun createAuthenticatedAnilist(): Anilist {
-        val anilist = Anilist(TrackerManager.ANILIST)
+        val anilist = Anilist(TrackerManager.ANILIST).also { tracker ->
+            tracker.attachDependencies(
+                TrackerDependencies(
+                    context = mockk(relaxed = true),
+                    networkService = networkHelper,
+                    trackPreferences = trackPreferences,
+                    json = json,
+                    addTracksLazy = lazy { mockk(relaxed = true) },
+                    insertTrack = mockk(relaxed = true),
+                ),
+            )
+        }
         val oauth = ALOAuth(
             accessToken = "test-access-token",
             expires = System.currentTimeMillis() + 3_600_000L,

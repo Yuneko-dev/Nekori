@@ -14,22 +14,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
-import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
+import mihon.app.di.appGraph
 import tachiyomi.domain.translation.model.NovelAiTask
 import tachiyomi.domain.translation.model.NovelTarget
 import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationPurpose
-import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 fun ReaderAiTaskSheet(
@@ -43,10 +41,11 @@ fun ReaderAiTaskSheet(
     onRun: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val context = LocalContext.current
     val translation = task == NovelAiTask.TRANSLATION
-    val prefs = remember { Injekt.get<TranslationPreferences>() }
+    val prefs = remember(context) { context.appGraph.translationPreferences }
     val engineId by prefs.engineId(TranslationPurpose.CHAPTER).collectAsState()
-    val engineManager = remember { Injekt.get<TranslationEngineManager>() }
+    val engineManager = remember(context) { context.appGraph.translationEngineManager }
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
             Text(

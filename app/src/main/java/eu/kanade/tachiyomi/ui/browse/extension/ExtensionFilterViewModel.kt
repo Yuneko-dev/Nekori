@@ -1,12 +1,20 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.ToggleLanguage
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -14,16 +22,19 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.system.logcat
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey(ExtensionFilterViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class ExtensionFilterViewModel(
-    private val preferences: SourcePreferences = Injekt.get(),
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val toggleLanguage: ToggleLanguage = Injekt.get(),
-) : StateViewModel<ExtensionFilterState>(ExtensionFilterState.Loading) {
+    private val preferences: SourcePreferences,
+    private val jsPluginManager: JsPluginManager,
+    private val toggleLanguage: ToggleLanguage,
+) : ViewModel() {
+
+    val state: StateFlow<ExtensionFilterState>
+        field = MutableStateFlow<ExtensionFilterState>(ExtensionFilterState.Loading)
 
     private val _events: Channel<ExtensionFilterEvent> = Channel()
     val events: Flow<ExtensionFilterEvent> = _events.receiveAsFlow()
@@ -45,7 +56,7 @@ class ExtensionFilterViewModel(
                     _events.send(ExtensionFilterEvent.FailedFetchingLanguages)
                 }
                 .collectLatest { (extensionLanguages, enabledLanguages) ->
-                    mutableState.update {
+                    state.update {
                         ExtensionFilterState.Success(
                             languages = extensionLanguages,
                             enabledLanguages = enabledLanguages,

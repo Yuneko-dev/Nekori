@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.os.Looper
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -24,14 +23,16 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.util.DebugLogger
-import dev.mihon.injekt.patchInjekt
-import eu.kanade.domain.DomainModule
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.createGraphFactory
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.crash.CrashActivity
 import eu.kanade.tachiyomi.crash.GlobalExceptionHandler
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.BufferedSourceFetcher
 import eu.kanade.tachiyomi.data.coil.ChapterThumbnailImage
 import eu.kanade.tachiyomi.data.coil.CoverRequestInterceptor
@@ -41,8 +42,7 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverKeyer
 import eu.kanade.tachiyomi.data.coil.MangaKeyer
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.notification.Notifications
-import eu.kanade.tachiyomi.di.AppModule
-import eu.kanade.tachiyomi.di.PreferenceModule
+import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.network.CrossSiteRedirectInterceptor
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -53,6 +53,7 @@ import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.notify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,8 +62,11 @@ import kotlinx.coroutines.flow.onEach
 import logcat.AndroidLogcatLogger
 import logcat.LogPriority
 import logcat.LogcatLogger
+import mihon.app.di.AppGraph
+import mihon.core.metro.AppCoroutineScope
+import mihon.core.metro.GraphProvider
+import mihon.core.migration.Migration
 import mihon.core.migration.Migrator
-import mihon.core.migration.migrations.migrations
 import org.conscrypt.Conscrypt
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
@@ -74,17 +78,46 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.widget.WidgetManager
 import tsundoku.telemetry.TelemetryConfig
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.injectLazy
 import java.security.Security
 import kotlin.concurrent.thread
 
-class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory {
+class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory, GraphProvider<AppGraph> {
 
-    private val basePreferences: BasePreferences by injectLazy()
-    private val privacyPreferences: PrivacyPreferences by injectLazy()
-    private val networkPreferences: NetworkPreferences by injectLazy()
+    override val graph: AppGraph by lazy {
+        createGraphFactory<AppGraph.Factory>().create(context = this, isDebugBuild = isDebugBuildType)
+    }
+
+    @Inject private lateinit var preferenceStore: PreferenceStore
+
+    @Inject private lateinit var basePreferences: BasePreferences
+
+    @Inject private lateinit var privacyPreferences: PrivacyPreferences
+
+    @Inject private lateinit var networkPreferences: NetworkPreferences
+
+    @Inject private lateinit var uiPreferences: UiPreferences
+
+    @Inject private lateinit var syncPreferences: SyncPreferences
+
+    // Lazy: only the image loader or async startup uses these, and process starts without UI never build them eagerly
+    @Inject private lateinit var coverCache: Lazy<CoverCache>
+
+    @Inject private lateinit var networkHelper: Lazy<NetworkHelper>
+
+    @Inject private lateinit var sourceManager: Lazy<SourceManager>
+
+    @Inject private lateinit var database: Lazy<Database>
+
+    @Inject private lateinit var downloadManager: Lazy<DownloadManager>
+
+    @Inject private lateinit var discordRpcManager: DiscordRpcManager
+
+    @Inject private lateinit var widgetManager: WidgetManager
+
+    @Inject private lateinit var migrations: Set<Migration>
+
+    @Inject @AppCoroutineScope
+    private lateinit var appScope: CoroutineScope
 
     private val disableIncognitoReceiver = DisableIncognitoReceiver()
 
@@ -92,7 +125,6 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun onCreate() {
         super<Application>.onCreate()
         eu.kanade.tachiyomi.jsruntime.JsRuntime.initializeWebViewHost(this)
-        patchInjekt()
         TelemetryConfig.init(applicationContext)
 
         GlobalExceptionHandler.initialize(applicationContext, CrashActivity::class.java)
@@ -114,9 +146,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // Warm up the WebView default user agent on the main (UI) thread before any source loads.
         // Some extensions call WebSettings.getDefaultUserAgent() while constructing their sources on
         // a background thread. Off the UI thread that call must wait for the UI thread to run
-        // Chromium startup; if the UI thread is simultaneously blocked building the source graph
-        // (Injekt lazy lock), the two deadlock and freeze the splash. Caching the UA here makes the
-        // later background calls return instantly without needing the UI thread.
+        // Chromium startup; if the UI thread is simultaneously blocked building the graph, the two
+        // deadlock and freeze the splash. Caching the UA here makes the later background calls
+        // return instantly without needing the UI thread.
         if (isMainProcess) {
             try {
                 WebSettings.getDefaultUserAgent(this)
@@ -125,39 +157,35 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             }
         }
 
-        // Injekt modules and the code after them read the default preferences straight away. Loading them takes a disk
-        // read, so start it on another thread while modules are imported; the first read then waits less or not at all
+        // Code after graph creation reads the default preferences straight away. Loading them takes a disk
+        // read, so start it on another thread while the graph initializes; the first read then waits less or not at all
         thread(name = "PreferencesPreload") {
             getSharedPreferences("${packageName}_preferences", MODE_PRIVATE)
         }
         // The first use of Dispatchers.Main finds its factory with a ServiceLoader, which reads the APK
         thread(name = "MainDispatcherPreload") { Dispatchers.Main }
 
-        Injekt.importModule(PreferenceModule(this))
-        Injekt.importModule(AppModule(this))
-        Injekt.importModule(DomainModule())
+        graph.inject(this)
 
-        // Asynchronously init expensive components for a faster cold start. Must run after all
-        // modules are imported
-        Injekt.get<CoroutineScope>().launchIO {
-            Injekt.get<NetworkHelper>()
+        // Asynchronously init expensive components for a faster cold start.
+        appScope.launchIO {
+            networkHelper.value
 
-            Injekt.get<SourceManager>()
+            sourceManager.value
 
-            Injekt.get<Database>()
+            database.value
 
-            Injekt.get<DownloadManager>()
+            downloadManager.value
         }
-        Injekt.get<DiscordRpcManager>().initialize()
+        discordRpcManager.initialize()
 
         setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
 
-        val syncPreferences: eu.kanade.domain.sync.SyncPreferences = Injekt.get()
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnAppStart) {
-            eu.kanade.tachiyomi.data.sync.SyncDataJob.startNow(this@App)
+            SyncDataJob.startNow(this@App)
         }
 
         val scope = ProcessLifecycleOwner.get().lifecycleScope
@@ -201,10 +229,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             .onEach(TelemetryConfig::setCrashlyticsEnabled)
             .launchIn(scope)
 
-        setAppCompatDelegateThemeMode(Injekt.get<UiPreferences>().themeMode.get())
+        setAppCompatDelegateThemeMode(uiPreferences.themeMode.get())
 
         // Updates widget update
-        WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
+        with(widgetManager) { init(scope) }
 
         if (!LogcatLogger.isInstalled) {
             val minLogPriority = when {
@@ -220,13 +248,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     private fun initializeMigrator() {
-        val preferenceStore = Injekt.get<PreferenceStore>()
         val preference = preferenceStore.getInt(Preference.appStateKey("last_version_code"), 0)
         logcat { "Migration from ${preference.get()} to ${BuildConfig.VERSION_CODE}" }
         Migrator.initialize(
             old = preference.get(),
             new = BuildConfig.VERSION_CODE,
-            migrations = migrations,
+            migrations = migrations.toList(),
             onMigrationComplete = {
                 logcat { "Updating last version to ${BuildConfig.VERSION_CODE}" }
                 preference.set(BuildConfig.VERSION_CODE)
@@ -237,7 +264,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun newImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(this).apply {
             val callFactoryLazy = lazy {
-                Injekt.get<NetworkHelper>().client.newBuilder()
+                networkHelper.value.client.newBuilder()
                     .addNetworkInterceptor(CrossSiteRedirectInterceptor)
                     .build()
             }
@@ -247,12 +274,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // MangaCoverFactory/MangaFactory below intentionally keep the raw, paced client since
             // covers ARE source traffic.
             val exemptCallFactoryLazy = lazy {
-                Injekt.get<NetworkHelper>().client.rateLimitExempt().newBuilder()
+                networkHelper.value.client.rateLimitExempt().newBuilder()
                     .addNetworkInterceptor(CrossSiteRedirectInterceptor)
                     .build()
             }
+            val coverCache = coverCache.value
+            val sourceManager = sourceManager.value
             components {
-                add(CoverThemeInterceptor())
+                add(CoverThemeInterceptor(uiPreferences, coverCache))
                 // NetworkFetcher.Factory
                 add(OkHttpNetworkFetcherFactory(exemptCallFactoryLazy::value))
                 // Decoder.Factory
@@ -260,12 +289,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 add(coil3.svg.SvgDecoder.Factory())
                 // Fetcher.Factory
                 add(BufferedSourceFetcher.Factory())
-                add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy))
-                add(MangaCoverFetcher.MangaFactory(callFactoryLazy))
-                add(MangaCoverFetcher.ChapterThumbnailFactory(callFactoryLazy))
+                add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy, coverCache, sourceManager))
+                add(MangaCoverFetcher.MangaFactory(callFactoryLazy, coverCache, sourceManager))
+                add(MangaCoverFetcher.ChapterThumbnailFactory(callFactoryLazy, sourceManager))
                 // Keyer
-                add(MangaCoverKeyer())
-                add(MangaKeyer())
+                add(MangaCoverKeyer(coverCache))
+                add(MangaKeyer(coverCache))
                 add(Keyer<ChapterThumbnailImage> { data, _ -> "chapter-thumbnail:${data.sourceId}:${data.url}" })
                 // Interceptor
                 add(CoverRequestInterceptor())
@@ -289,17 +318,16 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     override fun onStart(owner: LifecycleOwner) {
-        SecureActivityDelegate.onApplicationStart()
+        SecureActivityDelegate.onApplicationStart(this)
 
-        val syncPreferences: eu.kanade.domain.sync.SyncPreferences = Injekt.get()
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnAppResume) {
-            eu.kanade.tachiyomi.data.sync.SyncDataJob.startNow(this@App)
+            SyncDataJob.startNow(this@App)
         }
     }
 
     override fun onStop(owner: LifecycleOwner) {
-        SecureActivityDelegate.onApplicationStopped()
+        SecureActivityDelegate.onApplicationStopped(this)
     }
 
     override fun getPackageName(): String {

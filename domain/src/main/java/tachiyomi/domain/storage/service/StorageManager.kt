@@ -7,6 +7,9 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +25,8 @@ import tachiyomi.core.common.storage.displayablePath
 import tachiyomi.domain.storage.model.StorageStats
 import java.util.concurrent.ConcurrentHashMap
 
+@Inject
+@SingleIn(AppScope::class)
 class StorageManager(
     private val context: Context,
     storagePreferences: StoragePreferences,

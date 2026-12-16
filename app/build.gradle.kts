@@ -160,6 +160,7 @@ plugins {
 
     alias(libs.plugins.aboutLibraries)
     alias(libs.plugins.androidx.baselineProfile)
+    alias(libs.plugins.metro)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.apollo)
 
@@ -438,7 +439,7 @@ dependencies {
     implementation(projects.i18nNovel)
     implementation(projects.core.archive)
     implementation(projects.core.common)
-    implementation(projects.core.viewmodel)
+    implementation(projects.core.metro)
     implementation(projects.coreMetadata)
     implementation(projects.sourceApi)
     implementation(projects.sourceLocal)
@@ -511,7 +512,9 @@ dependencies {
     implementation(libs.unifile)
 
     // Dependency injection
-    implementation(libs.injekt)
+    implementation(libs.metro.runtime)
+    implementation(libs.metrox.viewmodel)
+    implementation(libs.metrox.viewmodel.compose)
 
     // Image loading
     implementation(libs.bundles.coil)

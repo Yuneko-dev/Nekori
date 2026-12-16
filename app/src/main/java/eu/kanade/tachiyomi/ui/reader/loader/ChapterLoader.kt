@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -22,8 +23,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Loader used to retrieve the [PageLoader] for a given chapter.
@@ -34,8 +33,8 @@ class ChapterLoader(
     private val downloadProvider: DownloadProvider,
     private val manga: Manga,
     private val source: Source,
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val sourceManager: tachiyomi.domain.source.service.SourceManager = Injekt.get(),
+    private val jsPluginManager: JsPluginManager,
+    private val sourceManager: tachiyomi.domain.source.service.SourceManager,
     private val bindPlugin: suspend (JsSource) -> JsSource = { error("Missing reader plugin workflow") },
 ) {
 
@@ -102,7 +101,7 @@ class ChapterLoader(
         )
         if (isDownloaded) {
             val local = if (source is StubSource) sourceManager.get(source.id) ?: source else source
-            return DownloadPageLoader(chapter, manga, local, downloadManager, downloadProvider)
+            return DownloadPageLoader(chapter, manga, local, downloadManager, downloadProvider, context)
         }
 
         // Both direct and late-resolved JS sources need the same workflow, including forced reloads.
@@ -111,7 +110,7 @@ class ChapterLoader(
         if (live !is LocalNovelSource && !live.isNovelSource) {
             error(context.stringResource(MR.strings.loader_not_implemented_error))
         }
-        return LocalNovelPageLoader(chapter, live, forceFromSource, manga.url)
+        return LocalNovelPageLoader(chapter, live, forceFromSource, manga.url, context.appGraph.getManga)
     }
 
     private suspend fun resolveStub(stub: StubSource): Source {
@@ -123,6 +122,11 @@ class ChapterLoader(
                 jsPluginManager.jsSources.first { sources -> sources.any { it.id == stub.id } }
                     .first { it.id == stub.id }
             }
-            ?: error(context.stringResource(MR.strings.source_not_installed, stub.getNameForMangaInfo()))
+            ?: error(
+                context.stringResource(
+                    MR.strings.source_not_installed,
+                    stub.getNameForMangaInfo(context.appGraph.sourcePreferences),
+                ),
+            )
     }
 }

@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.track.myanimelist
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALListItemStatus
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
@@ -13,7 +14,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class MyAnimeListListStatusTest {
-    private val api = MyAnimeListApi(8, OkHttpClient(), mockk())
+    private val api = MyAnimeListApi(8, OkHttpClient(), mockk(), Json { ignoreUnknownKeys = true })
     private val item = MALListItemStatus(
         isRereading = false,
         status = "completed",

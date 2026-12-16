@@ -28,6 +28,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -43,10 +45,6 @@ import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 
@@ -54,22 +52,23 @@ class LibraryClearJobCleanupTest {
     @TempDir
     lateinit var cacheDir: File
 
-    private lateinit var previousInjekt: InjektScope
-    private val context = mockk<Context>()
     private val coverCache = mockk<CoverCache>()
     private val removeChapters = mockk<RemoveChapters>()
     private val repository = mockk<MangaRepository>()
     private val library = mockk<GetLibraryManga>()
+    private val graph = mockk<AppGraph>(relaxed = true) {
+        every { coverCache } returns this@LibraryClearJobCleanupTest.coverCache
+        every { removeChapters } returns this@LibraryClearJobCleanupTest.removeChapters
+        every { mangaRepository } returns this@LibraryClearJobCleanupTest.repository
+        every { getLibraryManga } returns this@LibraryClearJobCleanupTest.library
+    }
+    private val context = mockk<Context>(moreInterfaces = arrayOf(GraphProvider::class)) {
+        every { applicationContext } returns this@mockk
+        every { (this@mockk as GraphProvider<*>).graph } returns graph
+    }
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton<CoverCache>(coverCache)
-            it.addSingleton<RemoveChapters>(removeChapters)
-            it.addSingleton<MangaRepository>(repository)
-            it.addSingleton<GetLibraryManga>(library)
-        }
         // Only Android presentation is stubbed. The real worker dispatch, chunks, checked helper
         // calls, exception handling and Result production run without Robolectric or a scheduler.
         mockkStatic(
@@ -98,7 +97,6 @@ class LibraryClearJobCleanupTest {
             "eu.kanade.tachiyomi.util.system.NotificationExtensionsKt",
             "tachiyomi.core.common.i18n.LocalizeKt",
         )
-        Injekt = previousInjekt
     }
 
     @Test

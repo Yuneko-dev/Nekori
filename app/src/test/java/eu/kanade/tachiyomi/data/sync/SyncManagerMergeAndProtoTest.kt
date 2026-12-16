@@ -10,6 +10,10 @@ import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.data.backup.create.BackupCreator
+import eu.kanade.tachiyomi.data.backup.create.creators.CategoriesBackupCreator
+import eu.kanade.tachiyomi.data.backup.create.creators.MangaBackupCreator
+import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
@@ -18,6 +22,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupNovelStructure
 import eu.kanade.tachiyomi.data.backup.models.BackupReadingSession
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
+import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
@@ -34,6 +39,7 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -77,22 +83,14 @@ import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.nio.file.Path
 import kotlin.time.Instant
 import tachiyomi.domain.manga.model.Manga as DomainManga
 
 class SyncManagerMergeAndProtoTest {
 
-    private var previousInjekt: InjektScope? = null
-
     @AfterEach
     fun tearDown() {
-        previousInjekt?.let { Injekt = it }
-        previousInjekt = null
         unmockkAll()
     }
 
@@ -196,7 +194,7 @@ class SyncManagerMergeAndProtoTest {
     fun `SyncManager merges remote favorites and unfavorites using favoriteAt, favoriteModifiedAt, and version`(
         @TempDir tempDir: Path,
     ) = runTest {
-        Fixture.create(tempDir) { previousInjekt = it }.use { fixture ->
+        Fixture.create(tempDir).use { fixture ->
             // Seed:
             // id=1: local favorite novel with leftover is_syncing=1 and favorite_modified_at stamped
             // id=2: local favorite novel that remote will unfavorite (version=5)
@@ -369,7 +367,6 @@ class SyncManagerMergeAndProtoTest {
         companion object {
             suspend fun create(
                 tempDir: Path,
-                savePreviousInjekt: (InjektScope) -> Unit,
             ): Fixture {
                 val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
                 Database.Schema.create(driver).await()
@@ -442,41 +439,55 @@ class SyncManagerMergeAndProtoTest {
                 every { anyConstructed<SyncNotifier>().showSyncSuccess(any()) } just runs
                 every { anyConstructed<SyncNotifier>().showSyncError(any()) } just runs
 
-                savePreviousInjekt(Injekt)
-                Injekt = InjektScope(DefaultRegistrar()).apply {
-                    addSingleton<Application>(context)
-                    addSingleton<Context>(context)
-                    addSingleton(database)
-                    addSingleton<ProtoBuf>(ProtoBuf)
-                    addSingleton<PreferenceStore>(prefStore)
-                    addSingleton(mockk<JsPluginManager>(relaxed = true))
-                    addSingleton(mockk<BackupPreferences>(relaxed = true))
-                    addSingleton(
-                        mockk<SecurityPreferences>(relaxed = true) {
-                            every { hideNotificationContent } returns prefStore.getBoolean("hide_notif", false)
-                        },
+                val securityPreferences = mockk<SecurityPreferences>(relaxed = true) {
+                    every { hideNotificationContent } returns prefStore.getBoolean("hide_notif", false)
+                }
+                val mangaRestorer = MangaRestorer(
+                    database = database,
+                    getCategories = getCategories,
+                    getMangaByUrlAndSourceId = GetMangaByUrlAndSourceId(mangaRepo),
+                    getChaptersByMangaId = getChaptersByMangaId,
+                    updateManga = UpdateManga(mangaRepo, fetchInterval, getLibraryManga),
+                    getTracks = GetTracks(trackRepo),
+                    insertTrack = InsertTrack(trackRepo),
+                    novelStructureRepository = mockk(relaxed = true),
+                    fetchInterval = fetchInterval,
+                )
+                val backupCreatorFactory = object : BackupCreator.Factory {
+                    override fun create(isAutoBackup: Boolean): BackupCreator = BackupCreator(
+                        context = context,
+                        isAutoBackup = isAutoBackup,
+                        parser = ProtoBuf,
+                        backupPreferences = mockk(relaxed = true),
+                        mangaRepository = mangaRepo,
+                        sourceManager = mockk(relaxed = true),
+                        backupFileValidator = mockk(relaxed = true),
+                        categoriesBackupCreator = CategoriesBackupCreator(categoryRepo.let { GetCategories(it) }),
+                        mangaBackupCreator = MangaBackupCreator(
+                            database = database,
+                            getCategories = getCategories,
+                            getHistory = GetHistory(HistoryRepositoryImpl(database)),
+                            novelStructureRepository = mockk(relaxed = true),
+                        ),
+                        preferenceBackupCreator = PreferenceBackupCreator(mockk(relaxed = true), prefStore),
+                        jsPluginRepositoriesBackupCreator = mockk(relaxed = true),
+                        sourcesBackupCreator = mockk(relaxed = true),
                     )
-                    addSingleton<MangaRepository>(mangaRepo)
-                    addSingleton(mockk<SourceManager>(relaxed = true))
-                    addSingleton(StubSourceRepositoryImpl(database))
-                    addSingleton(getCategories)
-                    addSingleton(getChaptersByMangaId)
-                    addSingleton(GetHistory(HistoryRepositoryImpl(database)))
-                    addSingleton(GetMangaByUrlAndSourceId(mangaRepo))
-                    addSingleton(UpdateManga(mangaRepo, fetchInterval, getLibraryManga))
-                    addSingleton(GetTracks(trackRepo))
-                    addSingleton(InsertTrack(trackRepo))
-                    addSingleton(mockk<NovelStructureRepository>(relaxed = true))
-                    addSingleton(fetchInterval)
-                    addSingleton(incognito)
                 }
 
                 val syncManager = SyncManager(
                     context = context,
                     database = database,
                     syncPreferences = syncPrefs,
+                    json = Json,
                     getCategories = getCategories,
                     getChaptersByMangaId = getChaptersByMangaId,
+                    notifier = SyncNotifier(context, securityPreferences),
+                    mangaRestorer = mangaRestorer,
+                    backupCreatorFactory = backupCreatorFactory,
+                    incognito = incognito,
+                    googleDriveService = mockk(relaxed = true),
+                    protoBuf = ProtoBuf,
                 )
                 return Fixture(driver, database, cacheDir, syncManager)
             }

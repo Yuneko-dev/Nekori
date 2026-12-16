@@ -61,10 +61,6 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.storage.service.StoragePreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -75,10 +71,10 @@ class JsPluginInstalledScanTest {
     @TempDir
     lateinit var root: File
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var context: Context
     private lateinit var runtime: JsRuntime
     private lateinit var storage: StorageManager
+    private lateinit var sourcePreferences: SourcePreferences
     private lateinit var network: NetworkHelper
     private lateinit var pluginsDirectory: File
     private val scopes = mutableListOf<CoroutineScope>()
@@ -91,8 +87,6 @@ class JsPluginInstalledScanTest {
 
     @BeforeEach
     fun setup() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar())
         pluginsDirectory = File(root, "plugins").apply { mkdirs() }
         context = mockk {
             every { filesDir } returns File(root, "files").apply { mkdirs() }
@@ -127,7 +121,7 @@ class JsPluginInstalledScanTest {
             every { getLNReaderPluginsDirectory() } answers { UniFile.fromFile(pluginsDirectory) }
             every { changes } returns storageChanges
         }
-        val preferences = mockk<SourcePreferences> {
+        sourcePreferences = mockk {
             every { enabledLanguages } returns mockk {
                 every { get() } answers { setOf(loadedMetadata.toPlugin().langCode()) }
             }
@@ -139,17 +133,12 @@ class JsPluginInstalledScanTest {
         network = mockk {
             every { domainForwarding } returns mockk()
         }
-        Injekt.addSingleton(runtime)
-        Injekt.addSingleton(storage)
-        Injekt.addSingleton(preferences)
-        Injekt.addSingleton(network)
     }
 
     @AfterEach
     fun teardown() {
         scopes.forEach { it.cancel() }
         unmockkStatic(Uri::class, TextUtils::class)
-        Injekt = previousInjekt
     }
 
     @Test
@@ -351,7 +340,6 @@ class JsPluginInstalledScanTest {
         File(pluginsDirectory, "other.js").writeText("another installed plugin")
         File(pluginsDirectory, "other.json").writeText(Json.encodeToString(cache(other)))
         val manager = createManager()
-        Injekt.addSingleton(manager)
         advanceUntilIdle()
         val source = manager.getSource(
             loadedMetadata.toPlugin().sourceId(),
@@ -452,9 +440,8 @@ class JsPluginInstalledScanTest {
         val preferences = mockk<StoragePreferences> {
             every { baseStorageDirectory } returns mockk { every { get() } returns "content://provider/tree/selected" }
         }
-        Injekt.addSingleton(preferences)
         writePlugin(Json.encodeToString(cache(metadata())))
-        val manager = createManager()
+        val manager = createManager(preferences)
         advanceUntilIdle()
         val source = manager.getSources().single()
         assertTrue(manager.isInitialized.value)
@@ -474,9 +461,8 @@ class JsPluginInstalledScanTest {
         val preferences = mockk<StoragePreferences> {
             every { baseStorageDirectory } returns mockk { every { get() } returns "file:///default" }
         }
-        Injekt.addSingleton(preferences)
         every { storage.getLNReaderPluginsDirectory() } returns null
-        val manager = createManager()
+        val manager = createManager(preferences)
         advanceUntilIdle()
 
         assertTrue(manager.isInitialized.value)
@@ -877,10 +863,20 @@ class JsPluginInstalledScanTest {
         coVerify(exactly = 0) { runtime.call(any(), any()) }
     }
 
-    private fun TestScope.createManager(): JsPluginManager {
+    private fun TestScope.createManager(
+        storagePreferences: StoragePreferences = mockk(relaxed = true),
+    ): JsPluginManager {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also(scopes::add)
-        Injekt.addSingleton<CoroutineScope>(scope)
-        return JsPluginManager(context, scope)
+        return JsPluginManager(
+            context = context,
+            networkHelper = network,
+            sourcePreferences = sourcePreferences,
+            storageManager = storage,
+            storagePreferences = storagePreferences,
+            hermesRuntime = runtime,
+            appScope = scope,
+            scope = scope,
+        )
     }
 
     @Test

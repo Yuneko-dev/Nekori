@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
@@ -27,15 +30,15 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.IOException
 
 /**
@@ -43,21 +46,22 @@ import java.io.IOException
  * and retrieved through dependency injection. You can use this class to queue new chapters or query
  * downloaded chapters.
  */
+@Inject
+@SingleIn(AppScope::class)
 @OptIn(DelicateCoroutinesApi::class)
 class DownloadManager(
     private val context: Context,
-    private val provider: DownloadProvider = Injekt.get(),
-    private val cache: DownloadCache = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadPreferences: NovelDownloadPreferences = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
+    private val provider: DownloadProvider,
+    private val cache: DownloadCache,
+    private val getCategories: GetCategories,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val sourceManager: SourceManager,
+    private val downloadPreferences: NovelDownloadPreferences,
+    private val getLibraryManga: GetLibraryManga,
+    private val downloader: Downloader,
+    private val pendingDeleter: DownloadPendingDeleter,
 ) {
-
-    /**
-     * Downloader whose only task is to download chapters.
-     */
-    private val downloader = Downloader(context, provider, cache)
 
     init {
         // Keep in-memory library download badges in sync when downloads complete or are deleted
@@ -74,11 +78,6 @@ class DownloadManager(
 
     val isRunning: Boolean
         get() = downloader.isRunning
-
-    /**
-     * Queue to delay the deletion of a list of chapters until triggered.
-     */
-    private val pendingDeleter = DownloadPendingDeleter(context)
 
     val queueState
         get() = downloader.queueState
@@ -152,7 +151,9 @@ class DownloadManager(
 
     suspend fun startDownloadNow(chapterId: Long) {
         // If not in queue try to start a new download
-        val toAdd = getQueuedDownloadOrNull(chapterId) ?: Download.fromChapterId(chapterId) ?: return
+        val toAdd = getQueuedDownloadOrNull(chapterId)
+            ?: Download.fromChapterId(chapterId, getChapter, getManga, sourceManager)
+            ?: return
         downloader.updateQueue { queue ->
             val (existing, others) = queue.partition { it.chapterId == chapterId }
             listOf(existing.firstOrNull() ?: toAdd) + others

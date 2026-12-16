@@ -10,18 +10,16 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -66,7 +64,7 @@ class ReaderActivityPreviewSmokeTest {
 
     @Test
     fun infiniteScrollToggleReloadsRealReader() {
-        val preference = Injekt.get<ReaderPreferences>().novelInfiniteScroll
+        val preference = context.appGraph.readerPreferences.novelInfiniteScroll
         val original = preference.get()
         var activity: Activity? = null
         try {

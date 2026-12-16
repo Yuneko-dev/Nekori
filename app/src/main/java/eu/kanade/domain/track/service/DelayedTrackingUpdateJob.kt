@@ -8,16 +8,11 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
-import eu.kanade.domain.track.interactor.TrackChapter
-import eu.kanade.domain.track.store.DelayedTrackingStore
-import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.util.system.workManager
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.track.interactor.GetTracks
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
 class DelayedTrackingUpdateJob(private val context: Context, workerParams: WorkerParameters) :
@@ -28,11 +23,11 @@ class DelayedTrackingUpdateJob(private val context: Context, workerParams: Worke
             return Result.failure()
         }
 
-        val getTracks = Injekt.get<GetTracks>()
-        val trackChapter = Injekt.get<TrackChapter>()
-        val trackerManager = Injekt.get<TrackerManager>()
-
-        val delayedTrackingStore = Injekt.get<DelayedTrackingStore>()
+        val graph = applicationContext.appGraph
+        val getTracks = graph.getTracks
+        val trackChapter = graph.trackChapter
+        val trackerManager = graph.trackerManager
+        val delayedTrackingStore = graph.delayedTrackingStore
 
         val unavailableTrackIds = mutableSetOf<Long>()
         withIOContext {

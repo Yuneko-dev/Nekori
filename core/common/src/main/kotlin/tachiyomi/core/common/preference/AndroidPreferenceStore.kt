@@ -2,6 +2,10 @@ package tachiyomi.core.common.preference
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import tachiyomi.core.common.preference.AndroidPreference.BooleanPrimitive
@@ -14,14 +18,28 @@ import tachiyomi.core.common.preference.AndroidPreference.ObjectSetAsStringSet
 import tachiyomi.core.common.preference.AndroidPreference.StringPrimitive
 import tachiyomi.core.common.preference.AndroidPreference.StringSetPrimitive
 
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class AndroidPreferenceStore(
-    context: Context,
-    // Use the same file as AndroidX PreferenceManager so installed users keep their settings.
-    private val sharedPreferences: SharedPreferences = context.getSharedPreferences(
-        "${context.packageName}_preferences",
-        Context.MODE_PRIVATE,
-    ),
+    private val sharedPreferences: SharedPreferences,
 ) : PreferenceStore {
+
+    @Inject
+    constructor(context: Context) : this(
+        // Use the same file as AndroidX PreferenceManager so installed users keep their settings.
+        sharedPreferences = context.getSharedPreferences(
+            "${context.packageName}_preferences",
+            Context.MODE_PRIVATE,
+        ),
+    )
+
+    constructor(
+        context: Context,
+        sharedPreferences: SharedPreferences = context.getSharedPreferences(
+            "${context.packageName}_preferences",
+            Context.MODE_PRIVATE,
+        ),
+    ) : this(sharedPreferences = sharedPreferences)
 
     private val keyFlow = sharedPreferences.keyFlow
 

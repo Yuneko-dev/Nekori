@@ -1,8 +1,12 @@
 package eu.kanade.domain.manga.interactor
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.Dispatchers
@@ -12,8 +16,6 @@ import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -22,14 +24,32 @@ import java.util.concurrent.ConcurrentHashMap
  * resolution. The actual batched import is executed by
  * [eu.kanade.tachiyomi.data.massimport.MassImportJob].
  */
+@SingleIn(AppScope::class)
 class MassImport(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
+    private val sourceManager: SourceManager,
+    private val networkToLocalManga: NetworkToLocalManga,
+    private val mangaRepository: MangaRepository,
+    private val sourcePreferences: SourcePreferences,
+    private val domainForwardingOverride: DomainForwarding? = null,
 ) {
+    @Inject
+    constructor(
+        sourceManager: SourceManager,
+        networkToLocalManga: NetworkToLocalManga,
+        mangaRepository: MangaRepository,
+        sourcePreferences: SourcePreferences,
+        networkHelper: NetworkHelper,
+    ) : this(
+        sourceManager = sourceManager,
+        networkToLocalManga = networkToLocalManga,
+        mangaRepository = mangaRepository,
+        sourcePreferences = sourcePreferences,
+        domainForwardingOverride = networkHelper.domainForwarding,
+    )
+
     private val missingSourceHostLogCache = ConcurrentHashMap<String, Boolean>()
-    private val domainForwarding by lazy { Injekt.get<NetworkHelper>().domainForwarding }
+    private val domainForwarding: DomainForwarding?
+        get() = domainForwardingOverride
 
     companion object {
         private val GLUE_REGEX = Regex("(?<=[^\\s])(?=https?://)")
@@ -400,7 +420,7 @@ class MassImport(
         val absolute = if (raw.startsWith("http")) raw else "https://$raw"
         // Mass import resolves through JsSource, whose traffic is tagged JsPluginOrigin, so
         // plugin-scoped mappings apply here as well as global ones.
-        val forwarded = domainForwarding.rewrite(absolute, fromJsPlugin = true)
+        val forwarded = domainForwarding?.rewrite(absolute, fromJsPlugin = true) ?: absolute
         return if (forwarded == absolute) listOf(absolute) else listOf(absolute, forwarded)
     }
 

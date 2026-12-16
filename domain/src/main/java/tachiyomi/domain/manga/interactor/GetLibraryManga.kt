@@ -2,6 +2,9 @@
 
 package tachiyomi.domain.manga.interactor
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,8 @@ import kotlin.time.Instant
  * This class uses a manual StateFlow that is ONLY refreshed when explicitly requested,
  * preventing the query from running hundreds of times during normal app usage.
  */
+@Inject
+@SingleIn(AppScope::class)
 class GetLibraryManga(
     private val mangaRepository: MangaRepository,
     private val libraryPreferences: LibraryPreferences,

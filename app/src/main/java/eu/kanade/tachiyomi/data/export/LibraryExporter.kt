@@ -12,8 +12,6 @@ import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object LibraryExporter {
 
@@ -45,11 +43,25 @@ object LibraryExporter {
         options: ExportOptions,
         onProgress: (ExportProgress) -> Unit = {},
         onExportComplete: () -> Unit,
+        getCategories: GetCategories? = null,
+        categoryRepository: CategoryRepository? = null,
+        mangaRepository: MangaRepository? = null,
+        sourceManager: SourceManager? = null,
     ) {
         withContext(Dispatchers.IO) {
             context.contentResolver.openOutputStream(uri)?.use { outputStream ->
                 outputStream.bufferedWriter().use { writer ->
-                    writeCsvData(writer, total, loadPage, options, onProgress)
+                    writeCsvData(
+                        writer = writer,
+                        total = total,
+                        loadPage = loadPage,
+                        options = options,
+                        onProgress = onProgress,
+                        getCategories = getCategories,
+                        categoryRepository = categoryRepository,
+                        mangaRepository = mangaRepository,
+                        sourceManager = sourceManager,
+                    )
                 }
             }
             onExportComplete()
@@ -63,13 +75,17 @@ object LibraryExporter {
         total: Int,
         loadPage: suspend (limit: Long, offset: Long) -> List<Manga>,
         options: ExportOptions,
+        getCategories: GetCategories? = null,
+        categoryRepository: CategoryRepository? = null,
+        mangaRepository: MangaRepository? = null,
+        sourceManager: SourceManager? = null,
         onProgress: (ExportProgress) -> Unit = {},
     ) {
         val sourceById = mutableMapOf<Long, Source?>()
 
-        val categoryIdToName: Map<Long, String> = if (options.includeCategory) {
+        val categoryIdToName: Map<Long, String> = if (options.includeCategory && getCategories != null) {
             try {
-                Injekt.get<GetCategories>().await().associate { it.id to it.name }
+                getCategories.await().associate { it.id to it.name }
             } catch (_: Exception) {
                 emptyMap()
             }
@@ -77,10 +93,9 @@ object LibraryExporter {
             emptyMap()
         }
 
-        val mangaCategoryMap: Map<Long, List<Long>> = if (options.includeCategory) {
+        val mangaCategoryMap: Map<Long, List<Long>> = if (options.includeCategory && categoryRepository != null) {
             try {
-                val categoryRepo = Injekt.get<CategoryRepository>()
-                categoryRepo.getAllMangaCategoryPairs()
+                categoryRepository.getAllMangaCategoryPairs()
                     .groupBy({ it.first }, { it.second })
             } catch (_: Exception) {
                 emptyMap()
@@ -89,10 +104,9 @@ object LibraryExporter {
             emptyMap()
         }
 
-        val chapterCountMap: Map<Long, Long> = if (options.includeChapterCount) {
+        val chapterCountMap: Map<Long, Long> = if (options.includeChapterCount && mangaRepository != null) {
             try {
-                val mangaRepo = Injekt.get<MangaRepository>()
-                mangaRepo.getFavoriteIdAndTotalCount().toMap()
+                mangaRepository.getFavoriteIdAndTotalCount().toMap()
             } catch (_: Exception) {
                 emptyMap()
             }
@@ -149,7 +163,7 @@ object LibraryExporter {
                 }
 
                 if (options.includeUrl) {
-                    val source = sourceById.getOrPut(manga.source) { Injekt.get<SourceManager>().get(manga.source) }
+                    val source = sourceById.getOrPut(manga.source) { sourceManager?.get(manga.source) }
                     val sManga = SManga.create().apply { url = manga.url }
                     row.add(source?.getMangaUrlOrNull(sManga) ?: manga.url)
                 }

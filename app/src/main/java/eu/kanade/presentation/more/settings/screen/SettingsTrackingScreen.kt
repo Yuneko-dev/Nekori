@@ -69,16 +69,14 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.webview.TrackerWebViewLoginActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
-import tachiyomi.domain.history.repository.ReadingSessionRepository
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
 object SettingsTrackingScreen : SearchableSettings {
@@ -101,9 +99,9 @@ object SettingsTrackingScreen : SearchableSettings {
     @Composable
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
-        val trackPreferences = remember { Injekt.get<TrackPreferences>() }
-        val readerPreferences = remember { Injekt.get<ReaderPreferences>() }
-        val trackerManager = remember { Injekt.get<TrackerManager>() }
+        val trackPreferences = remember(context) { context.appGraph.trackPreferences }
+        val readerPreferences = remember(context) { context.appGraph.readerPreferences }
+        val trackerManager = remember(context) { context.appGraph.trackerManager }
 
         var dialog by remember { mutableStateOf<Any?>(null) }
         dialog?.run {
@@ -307,7 +305,7 @@ object SettingsTrackingScreen : SearchableSettings {
     private fun getReadingStatisticsGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
-        val repository = remember { Injekt.get<ReadingSessionRepository>() }
+        val repository = remember(context) { context.appGraph.readingSessionRepository }
         val trackingEnabled by readerPreferences.novelReadTracking.collectAsState()
         val minDuration by readerPreferences.novelReadTrackingMinDuration.collectAsState()
         var showDisableDialog by remember { mutableStateOf(false) }

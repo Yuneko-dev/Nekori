@@ -19,7 +19,7 @@ class OfflineChapterScopeTest {
     @BeforeEach
     fun setUp() {
         mockkStatic("eu.kanade.domain.manga.model.MangaKt")
-        every { any<Manga>().downloadedFilter } returns TriState.DISABLED
+        every { any<Manga>().downloadedFilter() } returns TriState.DISABLED
     }
 
     @AfterEach

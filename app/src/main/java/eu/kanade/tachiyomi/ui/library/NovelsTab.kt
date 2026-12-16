@@ -19,13 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.util.fastAll
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
@@ -93,18 +92,12 @@ data object NovelsTab : Tab {
         val scope = rememberCoroutineScope()
 
         val libraryType = LibraryViewModel.LibraryType.Novel
-        val viewModel = viewModel<LibraryViewModel>(
-            factory = LibraryViewModel.Factory,
-            extras = CreationExtras {
-                set(LibraryViewModel.TYPE_KEY, libraryType)
-            },
-        )
-        val settingsViewModel = viewModel<LibrarySettingsViewModel>(
-            factory = LibrarySettingsViewModel.Factory,
-            extras = CreationExtras {
-                set(LibrarySettingsViewModel.TYPE_KEY, libraryType)
-            },
-        )
+        val viewModel = assistedMetroViewModel<LibraryViewModel, LibraryViewModel.Factory> {
+            create(libraryType)
+        }
+        val settingsViewModel = assistedMetroViewModel<LibrarySettingsViewModel, LibrarySettingsViewModel.Factory> {
+            create(libraryType)
+        }
         val state by viewModel.state.collectAsState()
         val titleMaxLines by settingsViewModel.libraryPreferences.titleMaxLines.changes().collectAsState(
             settingsViewModel.libraryPreferences.titleMaxLines.get(),

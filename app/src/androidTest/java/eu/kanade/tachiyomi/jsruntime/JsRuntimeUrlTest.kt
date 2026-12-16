@@ -2,24 +2,22 @@ package eu.kanade.tachiyomi.jsruntime
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /** Exercises the packaged Metro bundle on Hermes, rather than Node's native URL. */
 @RunWith(AndroidJUnit4::class)
 class JsRuntimeUrlTest {
     private fun runtime(): JsRuntime {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val network = Injekt.get<NetworkHelper>()
+        val network = context.appGraph.networkHelper
         return JsRuntime(context, network.jsPluginClient, network::defaultUserAgentProvider)
     }
 

@@ -3,6 +3,11 @@ package eu.kanade.tachiyomi.ui.download
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -24,8 +29,6 @@ import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.milliseconds
 
 internal fun Context.downloadQueueChapterLabel(name: String, chapterNumber: Double): String =
@@ -79,10 +82,13 @@ class NovelDownloadItem(
     }
 }
 
+@Inject
+@ViewModelKey(DownloadQueueViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 @OptIn(ExperimentalCoroutinesApi::class)
 class DownloadQueueViewModel(
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
+    private val downloadManager: DownloadManager,
+    private val libraryPreferences: LibraryPreferences,
 ) : ViewModel() {
 
     private val _novelState = MutableStateFlow(emptyList<NovelDownloadItem>())

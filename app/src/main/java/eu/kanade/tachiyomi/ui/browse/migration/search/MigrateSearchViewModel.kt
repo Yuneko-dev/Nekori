@@ -1,37 +1,45 @@
 package eu.kanade.tachiyomi.ui.browse.migration.search
 
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchItemResult
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchViewModel
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class MigrateSearchViewModel(
-    val mangaId: Long,
-    getManga: GetManga = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : SearchViewModel(filterNsfwSources = false) {
+    @Assisted val mangaId: Long,
+    getManga: GetManga,
+    private val sourceManager: SourceManager,
+    private val sourcePreferences: SourcePreferences,
+    networkToLocalManga: NetworkToLocalManga,
+    jsPluginManager: JsPluginManager,
+) : SearchViewModel(
+    preferences = sourcePreferences,
+    sourceManager = sourceManager,
+    networkToLocalManga = networkToLocalManga,
+    getManga = getManga,
+    jsPluginManager = jsPluginManager,
+    filterNsfwSources = false,
+) {
 
-    companion object {
-        val MANGA_ID_KEY = CreationExtras.Key<Long>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                MigrateSearchViewModel(
-                    mangaId = get(MANGA_ID_KEY)!!,
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(mangaId: Long): MigrateSearchViewModel
     }
 
     private val migrationSources by lazy { sourcePreferences.migrationSources.get() }
@@ -46,7 +54,7 @@ class MigrateSearchViewModel(
     init {
         viewModelScope.launch {
             val manga = getManga.await(mangaId)!!
-            mutableState.update {
+            updateState {
                 it.copy(
                     from = manga,
                     searchQuery = manga.title,

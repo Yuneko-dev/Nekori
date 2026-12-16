@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data.track
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.bangumi.Bangumi
 import eu.kanade.tachiyomi.data.track.hikka.Hikka
@@ -13,7 +16,15 @@ import eu.kanade.tachiyomi.data.track.ranobedb.RanobeDb
 import eu.kanade.tachiyomi.data.track.shikimori.Shikimori
 import kotlinx.coroutines.flow.combine
 
-class TrackerManager {
+@SingleIn(AppScope::class)
+class TrackerManager private constructor(
+    dependencies: TrackerDependencies?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
+) {
+    @Inject
+    constructor(dependencies: TrackerDependencies) : this(dependencies, Unit)
+
+    constructor() : this(null, Unit)
 
     companion object {
         const val ANILIST = 2L
@@ -73,6 +84,14 @@ class TrackerManager {
      * These should be hidden when tracking manga.
      */
     val novelOnlyTrackers = listOf(novelUpdates, novelList, ranobeDb)
+
+    init {
+        dependencies?.let { deps ->
+            trackers.forEach { tracker ->
+                (tracker as? BaseTracker)?.attachDependencies(deps)
+            }
+        }
+    }
 
     fun loggedInTrackers() = trackers.filter { it.isLoggedIn }
 

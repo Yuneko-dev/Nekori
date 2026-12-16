@@ -40,7 +40,7 @@ import tachiyomi.domain.track.model.Track as DomainTrack
  */
 class RanobeDb(id: Long) : BaseTracker(id, "RanobeDB"), DeletableTracker {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val ranobeJson = Json { ignoreUnknownKeys = true }
     private val baseUrl = "https://ranobedb.org"
     private val apiUrl = "$baseUrl/api/v0"
 
@@ -102,7 +102,7 @@ class RanobeDb(id: Long) : BaseTracker(id, "RanobeDB"), DeletableTracker {
             logcat(LogPriority.DEBUG) { "RanobeDB search GET $url" }
             val response = client.newCall(GET(url, apiHeaders())).awaitSuccess()
             val body = response.body.string()
-            val root = (json.parseToJsonElement(body) as? JsonObject) ?: return emptyList()
+            val root = (ranobeJson.parseToJsonElement(body) as? JsonObject) ?: return emptyList()
             val books = (root["books"] as? JsonArray) ?: return emptyList()
             books.mapNotNull { (it as? JsonObject)?.let(::parseBookSummary) }
         } catch (e: Exception) {
@@ -183,7 +183,7 @@ class RanobeDb(id: Long) : BaseTracker(id, "RanobeDB"), DeletableTracker {
         try {
             val response = client.newCall(GET("$apiUrl/book/$bookId", apiHeaders())).awaitSuccess()
             val body = response.body.string()
-            val obj = (json.parseToJsonElement(body) as? JsonObject) ?: return track
+            val obj = (ranobeJson.parseToJsonElement(body) as? JsonObject) ?: return track
             obj.prim("title")?.contentOrNull?.let { track.title = it }
             (obj["series"] as? JsonObject)?.let { series ->
                 (series["books"] as? JsonArray)?.size?.toLong()?.let { track.total_chapters = it }
@@ -210,7 +210,7 @@ class RanobeDb(id: Long) : BaseTracker(id, "RanobeDB"), DeletableTracker {
     private suspend fun fetchSeriesId(bookId: Long): Long? {
         return try {
             val response = client.newCall(GET("$apiUrl/book/$bookId", apiHeaders())).awaitSuccess()
-            val obj = (json.parseToJsonElement(response.body.string()) as? JsonObject) ?: return null
+            val obj = (ranobeJson.parseToJsonElement(response.body.string()) as? JsonObject) ?: return null
             (obj["series"] as? JsonObject)?.prim("id")?.intOrNull?.toLong()
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "RanobeDB series id lookup failed for book=$bookId" }

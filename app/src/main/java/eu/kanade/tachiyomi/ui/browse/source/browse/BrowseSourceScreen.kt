@@ -55,12 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.core.util.ifSourcesLoaded
-import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.BrowseSourceContent
 import eu.kanade.presentation.browse.MissingSourceScreen
 import eu.kanade.presentation.browse.components.BrowseSourceSelectionBar
@@ -88,6 +86,7 @@ import eu.kanade.tachiyomi.util.source.resolveRelativeUrl
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import mihon.app.di.appGraph
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import mihon.presentation.source.PluginHomepageActions
@@ -97,7 +96,6 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.source.model.StubSource
-import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -107,8 +105,6 @@ import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data class BrowseSourceScreen(
     val sourceId: Long,
@@ -123,14 +119,9 @@ data class BrowseSourceScreen(
             return
         }
 
-        val viewModel = viewModel<BrowseSourceViewModel>(
-            factory = BrowseSourceViewModel.Factory,
-            extras = CreationExtras {
-                set(BrowseSourceViewModel.SOURCE_ID_KEY, sourceId)
-                set(BrowseSourceViewModel.LISTING_QUERY_KEY, listingQuery)
-                set(BrowseSourceViewModel.SESSION_ID_KEY, sessionId)
-            },
-        )
+        val viewModel = assistedMetroViewModel<BrowseSourceViewModel, BrowseSourceViewModel.Factory> {
+            create(sourceId, listingQuery, sessionId)
+        }
         val state by viewModel.state.collectAsState()
         val filterPresets by viewModel.filterPresets.collectAsState()
         val source = viewModel.foregroundSource
@@ -145,8 +136,9 @@ data class BrowseSourceScreen(
         LaunchedEffect(viewModel) {
             if (source is JsSource && viewModel.state.value.filtersInitialized) viewModel.reloadPluginInputs()
         }
-        val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
-        val jsPluginManager = remember { Injekt.get<eu.kanade.tachiyomi.jsplugin.JsPluginManager>() }
+        val appGraph = LocalContext.current.appGraph
+        val discordRpc = remember { appGraph.discordRpcManager }
+        val jsPluginManager = remember { appGraph.jsPluginManager }
         LaunchedEffect(source.id, source.name, viewModel.sessionId) {
             val sourceUrl = (source as? JsSource)?.baseUrl
             discordRpc.showSource(
@@ -160,8 +152,8 @@ data class BrowseSourceScreen(
         val navigator = LocalNavigator.currentOrThrow
 
         // Back confirmation state
-        val sourcePreferences = remember { Injekt.get<SourcePreferences>() }
-        val translationPreferences = remember { Injekt.get<TranslationPreferences>() }
+        val sourcePreferences = remember { appGraph.sourcePreferences }
+        val translationPreferences = remember { appGraph.translationPreferences }
         val translationEnabled by translationPreferences.translationEnabled().changes()
             .collectAsState(translationPreferences.translationEnabled().get())
         val confirmBackAfterPages by sourcePreferences.confirmBackAfterPages.changes().collectAsState(initial = 0)

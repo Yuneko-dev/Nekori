@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import java.net.URI
@@ -17,7 +18,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 internal class NovelWebViewBackground(private val context: Context, private val preferences: ReaderPreferences) {
-    private val manager = ReaderBackgroundManager(context)
+    private val manager get() = context.appGraph.readerBackgroundManager
 
     fun configJson(): String {
         val settings = preferences.backgroundSettings()

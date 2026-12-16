@@ -20,12 +20,13 @@ import kotlinx.coroutines.launch
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
 
 /** Warm the seed while Library/Browse loads the cover, before the details screen is opened. */
-class CoverThemeInterceptor : Interceptor {
+class CoverThemeInterceptor(
+    private val uiPreferences: UiPreferences,
+    private val coverCache: CoverCache,
+) : Interceptor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(2))
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -36,11 +37,11 @@ class CoverThemeInterceptor : Interceptor {
         }
         val hasMissingRemoteCover = cover.url.isNullOrEmpty() || isUnavailableCover(cover.url)
         if (
-            !Injekt.get<UiPreferences>().themeCoverBased.get() ||
+            !uiPreferences.themeCoverBased.get() ||
             CoverThemeCache.contains(cover) ||
             (
                 hasMissingRemoteCover && !(
-                    cover.isMangaFavorite && Injekt.get<CoverCache>().hasCustomCover(
+                    cover.isMangaFavorite && coverCache.hasCustomCover(
                         cover.mangaId,
                     )
                     )

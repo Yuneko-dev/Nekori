@@ -19,18 +19,17 @@ import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class LibraryExportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val mangaRepository: MangaRepository = Injekt.get()
+    private val mangaRepository: MangaRepository get() = context.appGraph.mangaRepository
 
     private val notificationBuilder = context.notificationBuilder(Notifications.CHANNEL_LIBRARY_EXPORT) {
         setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -58,6 +57,7 @@ class LibraryExportJob(private val context: Context, workerParams: WorkerParamet
         return try {
             val total = mangaRepository.getFavoritesCount().toInt()
             var lastNotifyAt = 0L
+            val appGraph = context.appGraph
             LibraryExporter.exportToCsv(
                 context = context,
                 uri = uriString.toUri(),
@@ -81,6 +81,10 @@ class LibraryExportJob(private val context: Context, workerParams: WorkerParamet
                         .setContentText(context.stringResource(TDMR.strings.notification_library_export_complete))
                     context.notify(Notifications.ID_LIBRARY_EXPORT_COMPLETE, notificationBuilder.build())
                 },
+                getCategories = appGraph.getCategories,
+                categoryRepository = appGraph.categoryRepository,
+                mangaRepository = mangaRepository,
+                sourceManager = appGraph.sourceManager,
             )
             Result.success()
         } catch (e: Exception) {

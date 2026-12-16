@@ -1,5 +1,6 @@
 package eu.kanade.domain.source.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.domain.source.model.FilterPresetList
 import eu.kanade.domain.source.service.SourcePreferences
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import logcat.LogPriority
 import logcat.logcat
 
+@Inject
 class ManageFilterPresets(
     private val preferences: SourcePreferences,
 ) {

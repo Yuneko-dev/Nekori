@@ -37,6 +37,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,10 +57,6 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.chapter.interactor.RemoveChapters
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.repository.MangaRepository
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -305,9 +303,19 @@ class LibraryClearJobStartAndAwaitTest {
         request: OneTimeWorkRequest,
         consumedChunks: MutableList<List<Long>>,
     ): ListenableWorker.Result {
-        val previousInjekt = Injekt
         val removeChapters = mockk<RemoveChapters>()
         val library = mockk<GetLibraryManga>()
+        val graph = mockk<AppGraph>(relaxed = true) {
+            every { coverCache } returns mockk()
+            every { this@mockk.removeChapters } returns removeChapters
+            every { mangaRepository } returns mockk()
+            every { getLibraryManga } returns library
+        }
+        val graphContext = mockk<Context>(moreInterfaces = arrayOf(GraphProvider::class)) {
+            every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
+            every { cacheDir } returns context.cacheDir
+        }
         val parameters = mockk<WorkerParameters>(relaxed = true) {
             every { inputData } returns request.workSpec.input
         }
@@ -317,34 +325,27 @@ class LibraryClearJobStartAndAwaitTest {
             "tachiyomi.core.common.i18n.LocalizeKt",
         )
         try {
-            Injekt = InjektScope(DefaultRegistrar()).also {
-                it.addSingleton<CoverCache>(mockk())
-                it.addSingleton<RemoveChapters>(removeChapters)
-                it.addSingleton<MangaRepository>(mockk())
-                it.addSingleton<GetLibraryManga>(library)
-            }
             // Match LibraryClearJobCleanupTest: keep real file loading, worker dispatch and chunks.
             mockkStatic(*presentationStatics)
             coEvery { any<CoroutineWorker>().setForegroundSafely() } just Runs
-            every { context.stringResource(any<StringResource>()) } returns "Cleanup"
-            every { context.stringResource(any<StringResource>(), *anyVararg()) } returns "Complete"
-            every { context.cancelNotification(any()) } just Runs
-            every { context.notify(any(), any<Notification>()) } just Runs
+            every { graphContext.stringResource(any<StringResource>()) } returns "Cleanup"
+            every { graphContext.stringResource(any<StringResource>(), *anyVararg()) } returns "Complete"
+            every { graphContext.cancelNotification(any()) } just Runs
+            every { graphContext.notify(any(), any<Notification>()) } just Runs
             every { library.notifyChanged() } just Runs
             val builder = mockk<NotificationCompat.Builder>()
             every { builder.setContentTitle(any()) } returns builder
             every { builder.setContentText(any()) } returns builder
             every { builder.setProgress(any(), any(), any()) } returns builder
             every { builder.build() } returns mockk()
-            every { context.notificationBuilder(any(), any()) } returns builder
+            every { graphContext.notificationBuilder(any(), any()) } returns builder
             coEvery { removeChapters.awaitByMangaIds(any()) } coAnswers {
                 consumedChunks += firstArg<List<Long>>().toList()
             }
 
-            return LibraryClearJob(context, parameters).doWork()
+            return LibraryClearJob(graphContext, parameters).doWork()
         } finally {
             unmockkStatic(*presentationStatics)
-            Injekt = previousInjekt
         }
     }
 

@@ -34,14 +34,13 @@ import eu.kanade.tachiyomi.data.sync.service.GoogleDriveService
 import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.TextButton
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 internal fun SettingsDataScreen.getSyncPreferences(
@@ -130,7 +129,7 @@ private fun SettingsDataScreen.getAdditionalSyncPreferences(syncPreferences: Syn
 @Composable
 private fun SettingsDataScreen.getGoogleDrivePreferences(): List<Preference> {
     val context = LocalContext.current
-    val googleDriveSync = Injekt.get<GoogleDriveService>()
+    val googleDriveSync = remember(context) { context.appGraph.googleDriveService }
     return listOf(
         Preference.PreferenceItem.TextPreference(
             title = stringResource(MR.strings.login),
@@ -147,7 +146,16 @@ private fun SettingsDataScreen.getGoogleDrivePreferences(): List<Preference> {
 private fun SettingsDataScreen.getGoogleDrivePurge(): Preference.PreferenceItem.TextPreference {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val googleDriveSync = remember { GoogleDriveSyncService(context) }
+    val googleDriveSync = remember(context) {
+        val graph = context.appGraph
+        GoogleDriveSyncService(
+            context = context,
+            json = graph.json,
+            syncPreferences = graph.syncPreferences,
+            googleDriveService = graph.googleDriveService,
+            protoBuf = graph.protoBuf,
+        )
+    }
     var showPurgeDialog by remember { mutableStateOf(false) }
 
     if (showPurgeDialog) {

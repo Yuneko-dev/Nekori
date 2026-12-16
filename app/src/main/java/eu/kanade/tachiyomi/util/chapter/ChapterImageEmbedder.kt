@@ -1,9 +1,13 @@
 package eu.kanade.tachiyomi.util.chapter
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import coil3.imageLoader
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.jsplugin.source.JsImageRequestInit
 import eu.kanade.tachiyomi.jsplugin.source.applyJsImageRequestInit
 import eu.kanade.tachiyomi.network.CrossSiteRedirectInterceptor
@@ -22,18 +26,28 @@ import okhttp3.Request
 import org.jsoup.parser.Parser
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.download.service.NovelDownloadPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import java.net.URL
 
 /**
  * Extracts HTML images into chapter-local files.
  */
+@SingleIn(AppScope::class)
 class ChapterImageEmbedder(
-    private val networkHelper: NetworkHelper = Injekt.get(),
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
+    private val networkHelper: NetworkHelper,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+    private val context: Context? = null,
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        networkHelper: NetworkHelper,
+        novelDownloadPreferences: NovelDownloadPreferences,
+    ) : this(
+        networkHelper = networkHelper,
+        novelDownloadPreferences = novelDownloadPreferences,
+        context = context as Context?,
+    )
     private val client: OkHttpClient get() = networkHelper.client
 
     /**
@@ -175,8 +189,7 @@ class ChapterImageEmbedder(
             var mimeType = "image/jpeg"
 
             try {
-                val context = Injekt.get<android.app.Application>() as android.content.Context
-                val diskCache = context.imageLoader.diskCache
+                val diskCache = context?.imageLoader?.diskCache
                 val snapshot = diskCache?.openSnapshot(url)
                 if (snapshot != null) {
                     snapshot.use { snap ->

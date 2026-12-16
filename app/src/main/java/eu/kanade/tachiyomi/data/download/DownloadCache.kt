@@ -1,9 +1,11 @@
 package eu.kanade.tachiyomi.data.download
 
-import android.app.Application
 import android.content.Context
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitInitialized
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromByteArray
@@ -40,9 +43,11 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.protobuf.ProtoNumber
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.system.logcat
@@ -50,8 +55,6 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -67,14 +70,37 @@ import kotlin.time.Duration.Companion.seconds
  * defined in [renewInterval] as we don't have any control over the filesystem and the user can
  * delete the folders at any time without the app noticing.
  */
+@SingleIn(AppScope::class)
 class DownloadCache(
     private val context: Context,
-    private val provider: DownloadProvider = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val storageManager: StorageManager = Injekt.get(),
+    private val provider: DownloadProvider,
+    private val sourceManager: SourceManager,
+    private val storageManager: StorageManager,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val monotonicTimeMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        provider: DownloadProvider,
+        sourceManager: SourceManager,
+        storageManager: StorageManager,
+        @AppCoroutineScope scope: CoroutineScope,
+    ) : this(
+        context = context,
+        provider = provider,
+        sourceManager = sourceManager,
+        storageManager = storageManager,
+        scope = scope,
+        monotonicTimeMillis = { System.nanoTime() / 1_000_000L },
+    )
+
+    private val protoBuf = ProtoBuf {
+        serializersModule = SerializersModule {
+            @Suppress("UNCHECKED_CAST")
+            contextual(UniFile::class, UniFileAsStringSerializer(context) as KSerializer<UniFile>)
+        }
+    }
 
     private val _changes: Channel<Unit> = Channel(Channel.UNLIMITED)
     val changes = _changes.receiveAsFlow()
@@ -153,7 +179,7 @@ class DownloadCache(
                 try {
                     if (diskCacheFile.exists()) {
                         val stored = diskCacheFile.inputStream().use {
-                            ProtoBuf.decodeFromByteArray<RootDirectory>(it.readBytes())
+                            protoBuf.decodeFromByteArray<RootDirectory>(it.readBytes())
                         }
                         synchronized(this@DownloadCache) {
                             val currentGeneration = generation
@@ -782,7 +808,7 @@ class DownloadCache(
             ensureActive()
             val snapshot = rootDownloadsDirMutex.withLock {
                 DiskCacheSnapshot(
-                    bytes = ProtoBuf.encodeToByteArray(rootDownloadsDir),
+                    bytes = protoBuf.encodeToByteArray(rootDownloadsDir),
                     generation = rootGeneration,
                     revision = rootRevision,
                     complete = rootDownloadsDir.scanComplete == true,
@@ -871,7 +897,7 @@ internal fun isDownloadCacheReady(
 @Serializable
 internal class RootDirectory(
     @ProtoNumber(1)
-    @Serializable(with = UniFileAsStringSerializer::class)
+    @Contextual
     val dir: UniFile?,
     @Volatile
     @ProtoNumber(2)
@@ -887,7 +913,7 @@ internal class RootDirectory(
  */
 @Serializable
 internal class SourceDirectory(
-    @Serializable(with = UniFileAsStringSerializer::class)
+    @Contextual
     val dir: UniFile?,
     @Volatile
     var mangaDirs: Map<String, MangaDirectory> = mapOf(),
@@ -898,14 +924,16 @@ internal class SourceDirectory(
  */
 @Serializable
 internal class MangaDirectory(
-    @Serializable(with = UniFileAsStringSerializer::class)
+    @Contextual
     val dir: UniFile?,
     // Replaced rather than changed in place, so the lock-free lookups always read a consistent set
     @Volatile
     var chapterDirs: Set<String> = emptySet(),
 )
 
-internal object UniFileAsStringSerializer : KSerializer<UniFile?> {
+internal class UniFileAsStringSerializer(
+    private val context: Context,
+) : KSerializer<UniFile?> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("UniFile", PrimitiveKind.STRING)
 
     override fun serialize(encoder: Encoder, value: UniFile?) {
@@ -918,7 +946,7 @@ internal object UniFileAsStringSerializer : KSerializer<UniFile?> {
 
     override fun deserialize(decoder: Decoder): UniFile? {
         return if (decoder.decodeNotNullMark()) {
-            UniFile.fromUri(Injekt.get<Application>(), decoder.decodeString().toUri())
+            UniFile.fromUri(context, decoder.decodeString().toUri())
         } else {
             decoder.decodeNull()
         }

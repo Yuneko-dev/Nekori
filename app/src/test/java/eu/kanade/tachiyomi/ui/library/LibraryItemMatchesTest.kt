@@ -44,7 +44,7 @@ class LibraryItemMatchesTest {
     private fun spec(query: String, useRegex: Boolean = false, searchByUrl: Boolean = false) =
         LibrarySearchSpec.parse(query, useRegex, searchByUrl)
 
-    // Supply the displayed source name without initializing LibraryItem's process-wide Injekt lookup.
+    // Supply the displayed source name without needing SourceManager/SourcePreferences on LibraryItem.
     private fun searchableItem(genre: List<String>? = null): LibraryItem {
         val row = spyk(item(title = "Winter Moon", url = "/works/712", genre = genre), recordPrivateCalls = true)
         every { row getProperty "sourceName" } returns "River Press"

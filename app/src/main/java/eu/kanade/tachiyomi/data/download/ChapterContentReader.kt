@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
@@ -29,6 +30,7 @@ import java.io.Closeable
  * - Fallback CBZ lookup in the manga directory when the chapter directory
  *   itself is not found
  */
+@Inject
 class ChapterContentReader(
     private val context: Context,
     private val downloadProvider: DownloadProvider,

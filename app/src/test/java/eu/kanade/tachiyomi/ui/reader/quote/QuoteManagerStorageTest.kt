@@ -14,10 +14,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 
 class QuoteManagerStorageTest {
@@ -25,23 +21,22 @@ class QuoteManagerStorageTest {
     @TempDir
     lateinit var root: File
 
-    private lateinit var previous: InjektScope
-    private val manager = QuoteManager(mockk())
+    private val storageManager: StorageManager by lazy {
+        mockk {
+            every { getQuotesDirectory() } returns UniFile.fromFile(root)
+        }
+    }
+    private val manager by lazy { QuoteManager(mockk(), storageManager) }
     private val quote = Quote("q1", "Chapter", "Remember this", 123L, 0)
 
     @BeforeEach
     fun setUp() {
-        previous = Injekt
         mockkStatic(TextUtils::class)
         every { TextUtils.isEmpty(any()) } answers { firstArg<CharSequence?>().isNullOrEmpty() }
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton<StorageManager>(mockk { every { getQuotesDirectory() } returns UniFile.fromFile(root) })
-        }
     }
 
     @AfterEach
     fun tearDown() {
-        Injekt = previous
         unmockkStatic(TextUtils::class)
     }
 

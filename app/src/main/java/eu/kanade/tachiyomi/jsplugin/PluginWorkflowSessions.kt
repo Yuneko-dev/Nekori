@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.jsplugin
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,11 +13,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.system.logcat
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Navigation leases only. The shared API is the sole owner of all setting values. */
-class PluginWorkflowSessions(private val scope: CoroutineScope) {
+@Inject
+@SingleIn(AppScope::class)
+class PluginWorkflowSessions(@AppCoroutineScope private val scope: CoroutineScope) {
     private class Entry(val source: JsSource, val token: String, var leases: Int = 1)
 
     private val lock = Any()

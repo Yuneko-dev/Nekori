@@ -5,11 +5,8 @@ import tachiyomi.domain.source.model.JS_SOURCE_MARKER
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
-fun Source.getNameForMangaInfo(): String {
-    val preferences = Injekt.get<SourcePreferences>()
+fun Source.getNameForMangaInfo(preferences: SourcePreferences): String {
     val enabledLanguages = preferences.enabledLanguages.get()
         .filterNot { it in listOf("all", "other") }
     val hasOneActiveLanguages = enabledLanguages.size == 1
@@ -27,12 +24,12 @@ fun Source.isLocalOrStub(): Boolean = isLocal() || id == LocalNovelSource.ID || 
 
 // Local sources have no language toggle of their own (local reports "other"), so they are never
 // filtered out.
-fun <T : Source> List<T>.filterEnabledLanguages(preferences: SourcePreferences = Injekt.get()): List<T> {
+fun <T : Source> List<T>.filterEnabledLanguages(preferences: SourcePreferences): List<T> {
     val enabledLanguages = preferences.enabledLanguages.get()
     return filter { it.isLocal() || it.lang in enabledLanguages }
 }
 
-fun <T : Source> List<T>.filterUserEnabled(preferences: SourcePreferences = Injekt.get()): List<T> {
+fun <T : Source> List<T>.filterUserEnabled(preferences: SourcePreferences): List<T> {
     val disabledSources = preferences.disabledSources.get()
     return filterEnabledLanguages(preferences).filter { it.isLocal() || "${it.id}" !in disabledSources }
 }

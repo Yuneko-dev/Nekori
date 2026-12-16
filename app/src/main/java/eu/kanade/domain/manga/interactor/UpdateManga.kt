@@ -1,5 +1,6 @@
 package eu.kanade.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -17,16 +18,49 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-class UpdateManga(
+class UpdateManga private constructor(
     private val mangaRepository: MangaRepository,
     private val fetchInterval: FetchInterval,
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
+    private val getLibraryManga: GetLibraryManga,
+    private val defaultCoverCache: CoverCache?,
+    private val defaultLibraryPreferences: LibraryPreferences?,
+    private val defaultDownloadManager: DownloadManager?,
+    @Suppress("UNUSED_PARAMETER") unused: Boolean,
 ) {
+    @Inject
+    constructor(
+        mangaRepository: MangaRepository,
+        fetchInterval: FetchInterval,
+        getLibraryManga: GetLibraryManga,
+        coverCache: CoverCache,
+        libraryPreferences: LibraryPreferences,
+        downloadManager: DownloadManager,
+    ) : this(
+        mangaRepository = mangaRepository,
+        fetchInterval = fetchInterval,
+        getLibraryManga = getLibraryManga,
+        defaultCoverCache = coverCache,
+        defaultLibraryPreferences = libraryPreferences,
+        defaultDownloadManager = downloadManager,
+        unused = true,
+    )
+
+    constructor(
+        mangaRepository: MangaRepository,
+        fetchInterval: FetchInterval,
+        getLibraryManga: GetLibraryManga,
+    ) : this(
+        mangaRepository = mangaRepository,
+        fetchInterval = fetchInterval,
+        getLibraryManga = getLibraryManga,
+        defaultCoverCache = null,
+        defaultLibraryPreferences = null,
+        defaultDownloadManager = null,
+        unused = false,
+    )
 
     suspend fun await(mangaUpdate: MangaUpdate): Boolean {
         return mangaRepository.update(mangaUpdate)
@@ -52,9 +86,9 @@ class UpdateManga(
         localManga: Manga,
         remoteManga: SManga,
         manualFetch: Boolean,
-        coverCache: CoverCache = Injekt.get(),
-        libraryPreferences: LibraryPreferences = Injekt.get(),
-        downloadManager: DownloadManager = Injekt.get(),
+        coverCache: CoverCache = checkNotNull(defaultCoverCache),
+        libraryPreferences: LibraryPreferences = checkNotNull(defaultLibraryPreferences),
+        downloadManager: DownloadManager = checkNotNull(defaultDownloadManager),
         onLibraryCacheUpdate: ((Long, (Manga) -> Manga) -> Unit)? = null,
     ): Boolean {
         val remoteTitle = try {

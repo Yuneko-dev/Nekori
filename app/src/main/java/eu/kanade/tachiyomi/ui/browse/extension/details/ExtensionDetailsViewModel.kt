@@ -1,12 +1,16 @@
 package eu.kanade.tachiyomi.ui.browse.extension.details
 
-import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.extension.interactor.ExtensionSourceItem
 import eu.kanade.domain.extension.interactor.GetExtensionSources
 import eu.kanade.domain.source.interactor.ToggleIncognito
@@ -21,6 +25,8 @@ import eu.kanade.tachiyomi.ui.browse.extension.toExtension
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -30,34 +36,29 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.core.common.util.system.logcat
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class ExtensionDetailsViewModel(
-    pkgName: String,
+    @Assisted pkgName: String,
     context: Context,
-    private val network: NetworkHelper = Injekt.get(),
-    private val getExtensionSources: GetExtensionSources = Injekt.get(),
-    private val toggleSource: ToggleSource = Injekt.get(),
-    private val toggleIncognito: ToggleIncognito = Injekt.get(),
-    private val preferences: SourcePreferences = Injekt.get(),
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-) : StateViewModel<ExtensionDetailsViewModel.State>(State()) {
+    private val network: NetworkHelper,
+    private val getExtensionSources: GetExtensionSources,
+    private val toggleSource: ToggleSource,
+    private val toggleIncognito: ToggleIncognito,
+    private val preferences: SourcePreferences,
+    private val jsPluginManager: JsPluginManager,
+) : ViewModel() {
 
-    companion object {
-        val PKG_NAME_KEY = CreationExtras.Key<String>()
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
-        val Factory = viewModelFactory {
-            initializer {
-                ExtensionDetailsViewModel(
-                    pkgName = get(PKG_NAME_KEY)!!,
-                    context = Injekt.get<Application>(),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(pkgName: String): ExtensionDetailsViewModel
     }
 
     private val _events = Channel<ExtensionDetailsEvent>(Channel.BUFFERED)
@@ -87,7 +88,7 @@ class ExtensionDetailsViewModel(
                         installed = installed,
                         iconUrl = jsPluginManager.getIconUrl(installed.plugin),
                     )
-                    mutableState.update { it.copy(extension = extension) }
+                    state.update { it.copy(extension = extension) }
                 }
             }
             launch {
@@ -113,10 +114,10 @@ class ExtensionDetailsViewModel(
                             }
                             .catch { throwable ->
                                 logcat(LogPriority.ERROR, throwable)
-                                mutableState.update { it.copy(_sources = listOf()) }
+                                state.update { it.copy(_sources = listOf()) }
                             }
                             .collectLatest { sources ->
-                                mutableState.update { it.copy(_sources = sources) }
+                                state.update { it.copy(_sources = sources) }
                             }
                     }
             }
@@ -126,7 +127,7 @@ class ExtensionDetailsViewModel(
                     .map { pkgName in it }
                     .distinctUntilChanged()
                     .collectLatest { isIncognito ->
-                        mutableState.update { it.copy(isIncognito = isIncognito) }
+                        state.update { it.copy(isIncognito = isIncognito) }
                     }
             }
         }

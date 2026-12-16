@@ -21,20 +21,20 @@ import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
 class SyncDataJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val notifier = SyncNotifier(context)
+    private val notifier by lazy { context.appGraph.syncNotifier }
 
     override suspend fun doWork(): Result {
-        if (!Injekt.get<SyncPreferences>().isSyncEnabled()) return Result.success()
-        if (Injekt.get<eu.kanade.domain.source.interactor.GetIncognitoState>().await(null)) return Result.success()
-        if (!Injekt.get<tachiyomi.domain.source.service.SourceManager>().awaitInitialized()) return Result.retry()
+        val appGraph = context.appGraph
+        if (!appGraph.syncPreferences.isSyncEnabled()) return Result.success()
+        if (appGraph.getIncognitoState.await(null)) return Result.success()
+        if (!appGraph.sourceManager.awaitInitialized()) return Result.retry()
         if (tags.contains(TAG_AUTO)) {
             if (!context.isOnline()) {
                 return Result.retry()
@@ -48,7 +48,7 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         setForegroundSafely()
 
         return try {
-            SyncManager(context).syncData()
+            appGraph.syncManager.syncData()
             Result.success()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
@@ -83,7 +83,7 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         }
 
         fun setupTask(context: Context, prefInterval: Int? = null) {
-            val syncPreferences = Injekt.get<SyncPreferences>()
+            val syncPreferences = context.appGraph.syncPreferences
             val interval = prefInterval ?: syncPreferences.syncInterval().get()
 
             if (interval > 0) {
@@ -118,7 +118,7 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         }
 
         fun stop(context: Context) {
-            val syncPreferences = Injekt.get<SyncPreferences>()
+            val syncPreferences = context.appGraph.syncPreferences
             val syncEnabled = syncPreferences.isSyncEnabled()
             val wm = context.workManager
             val workQuery = WorkQuery.Builder.fromTags(listOf(TAG_JOB, TAG_AUTO, TAG_MANUAL))

@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 
 import android.content.Context
 import android.util.Log
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -31,18 +32,29 @@ import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
-class PreferenceRestorer(
+class PreferenceRestorer internal constructor(
     private val context: Context,
-    private val getCategories: GetCategories = Injekt.get(),
-    private val preferenceStore: PreferenceStore = Injekt.get(),
-    private val sourceManager: () -> SourceManager = { Injekt.get() },
-    private val sourcePreferenceStore: (String) -> PreferenceStore = {
-        AndroidPreferenceStore(context, sourcePreferences(it))
+    private val getCategories: GetCategories,
+    private val preferenceStore: PreferenceStore,
+    private val sourceManager: () -> SourceManager = { error("SourceManager not provided") },
+    private val sourcePreferenceStore: (String) -> PreferenceStore = { key: String ->
+        AndroidPreferenceStore(context, sourcePreferences(context, key))
     },
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        getCategories: GetCategories,
+        preferenceStore: PreferenceStore,
+        sourceManager: Lazy<SourceManager>,
+    ) : this(
+        context = context,
+        getCategories = getCategories,
+        preferenceStore = preferenceStore,
+        sourceManager = sourceManager::value,
+        sourcePreferenceStore = { key: String -> AndroidPreferenceStore(context, sourcePreferences(context, key)) },
+    )
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,

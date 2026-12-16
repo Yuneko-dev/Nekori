@@ -7,6 +7,9 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Xml
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,16 +17,16 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import tachiyomi.core.common.storage.createFileWithExactName
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.InputStream
 
 data class ReaderBackgroundImage(val id: String, val name: String, val uri: Uri, val custom: Boolean)
 
+@Inject
+@SingleIn(AppScope::class)
 class ReaderBackgroundManager(
     private val context: Context,
-    private val storage: StorageManager = Injekt.get(),
+    private val storage: StorageManager,
 ) {
     suspend fun images(): List<ReaderBackgroundImage> = withContext(Dispatchers.IO) {
         context.assets.list(BUNDLED_DIRECTORY).orEmpty().filter(::validFileName).sorted().map { name ->

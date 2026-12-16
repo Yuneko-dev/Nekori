@@ -74,17 +74,12 @@ import tachiyomi.source.local.LocalNovelListedManga
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Instant
 
 /** Real local listing, exact filesystem delete, paging conversion/callback and Browse confirmation flow. */
 class BrowseSourceLocalDeletionTest {
-    private lateinit var previousInjekt: InjektScope
     private lateinit var source: LocalNovelSource
     private lateinit var model: BrowseSourceViewModel
     private val entries = linkedMapOf<String, UniFile>()
@@ -98,7 +93,6 @@ class BrowseSourceLocalDeletionTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        previousInjekt = Injekt
         val context = mockk<Context>()
         mockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
         mockkStatic(Log::class)
@@ -110,13 +104,13 @@ class BrowseSourceLocalDeletionTest {
         val fileSystem = LocalNovelSourceFileSystem(
             mockk<StorageManager> { every { getLocalNovelSourceDirectory() } returns base },
         )
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton(context)
-            it.addSingleton(fileSystem)
-            it.addSingleton<LocalNovelCoverManager>(mockk { every { find(any()) } returns null })
-            it.addSingleton(networkToLocal)
-        }
-        source = LocalNovelSource()
+        source = LocalNovelSource(
+            context = context,
+            fileSystem = fileSystem,
+            coverManager = mockk { every { find(any()) } returns null },
+            json = mockk(relaxed = true),
+            xml = mockk(relaxed = true),
+        )
         coEvery { repository.insertNetworkManga(any()) } coAnswers {
             firstArg<List<Manga>>().map { manga ->
                 manga.copy(id = manga.url.hashCode().toLong(), favoriteAt = Instant.fromEpochMilliseconds(1L))
@@ -132,7 +126,6 @@ class BrowseSourceLocalDeletionTest {
         try {
             if (::model.isInitialized) runBlocking { model.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
         } finally {
-            Injekt = previousInjekt
             unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
             unmockkStatic(Log::class)
             Dispatchers.resetMain()
@@ -521,7 +514,7 @@ class BrowseSourceLocalDeletionTest {
             sourcePreferences = sourcePreferences,
             libraryPreferences = LibraryPreferences(preferences),
             coverCache = covers,
-            getRemoteManga = GetRemoteManga(SourceRepositoryImpl(sourceManager, mockk())),
+            getRemoteManga = GetRemoteManga(SourceRepositoryImpl(sourceManager, mockk(), networkToLocal)),
             getDuplicateLibraryManga = mockk(),
             getCategories = mockk<GetCategories> { every { subscribe() } returns flowOf(emptyList()) },
             setMangaCategories = mockk(),
@@ -534,6 +527,10 @@ class BrowseSourceLocalDeletionTest {
             manageFilterPresets = ManageFilterPresets(sourcePreferences),
             translationEngineManager = mockk(),
             translationPreferences = TranslationPreferences(preferences),
+            inheritedSessionId = null,
+            workflowSessions = mockk(relaxed = true),
+            mangaRepository = repository,
+            networkToLocalManga = networkToLocal,
         )
         withTimeout(5_000) { model.state.first { it.filtersInitialized } }
     }

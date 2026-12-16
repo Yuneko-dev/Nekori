@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
@@ -67,13 +68,12 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 private enum class DownloadQueueFilter {
     All,
@@ -86,12 +86,13 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<DownloadQueueViewModel>()
+        val context = LocalContext.current
+        val screenModel = metroViewModel<DownloadQueueViewModel>()
         val novelList by screenModel.novelState.collectAsState()
         val pausedGroups by screenModel.pausedNovelMangaIds.collectAsState()
         val titleMaxLines by screenModel.titleMaxLines.collectAsState()
 
-        val translationService = remember { Injekt.get<TranslationService>() }
+        val translationService = remember { context.appGraph.translationService }
         val translationProgress by translationService.progressState.collectAsState()
         val translationPaused by translationService.isPaused.collectAsState()
         val translationQueue by translationService.queueState.collectAsState()

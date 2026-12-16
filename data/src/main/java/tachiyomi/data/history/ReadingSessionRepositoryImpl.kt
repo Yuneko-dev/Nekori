@@ -2,6 +2,10 @@ package tachiyomi.data.history
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Database
@@ -9,6 +13,9 @@ import tachiyomi.domain.history.model.ReadingSessionWithRelations
 import tachiyomi.domain.history.repository.ReadingSessionRepository
 import tachiyomi.domain.manga.model.MangaCover
 
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class ReadingSessionRepositoryImpl(
     private val database: Database,
 ) : ReadingSessionRepository {

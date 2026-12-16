@@ -44,6 +44,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
 import tachiyomi.core.common.i18n.stringResource
@@ -65,8 +66,6 @@ import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
@@ -79,15 +78,16 @@ import java.util.zip.ZipOutputStream
 class EpubExportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val sourceManager: SourceManager = Injekt.get()
-    private val mangaRepository: MangaRepository = Injekt.get()
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get()
-    private val downloadProvider: DownloadProvider = Injekt.get()
-    private val networkHelper: NetworkHelper = Injekt.get()
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get()
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get()
-    private val localNovelFileSystem: LocalNovelSourceFileSystem = Injekt.get()
-    private val readerPreferences: ReaderPreferences = Injekt.get()
+    private val sourceManager: SourceManager get() = context.appGraph.sourceManager
+    private val mangaRepository: MangaRepository get() = context.appGraph.mangaRepository
+    private val getChaptersByMangaId: GetChaptersByMangaId get() = context.appGraph.getChaptersByMangaId
+    private val downloadProvider: DownloadProvider get() = context.appGraph.downloadProvider
+    private val networkHelper: NetworkHelper get() = context.appGraph.networkHelper
+    private val translatedChapterRepository: TranslatedChapterRepository
+        get() = context.appGraph.translatedChapterRepository
+    private val novelDownloadPreferences: NovelDownloadPreferences get() = context.appGraph.novelDownloadPreferences
+    private val localNovelFileSystem: LocalNovelSourceFileSystem get() = context.appGraph.localNovelSourceFileSystem
+    private val readerPreferences: ReaderPreferences get() = context.appGraph.readerPreferences
 
     private val notificationBuilder = progressNotificationBuilder(context, id)
     private var lastProgressNotificationAt = 0L

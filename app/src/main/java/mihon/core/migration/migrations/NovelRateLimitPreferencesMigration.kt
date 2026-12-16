@@ -1,5 +1,8 @@
 package mihon.core.migration.migrations
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoSet
+import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -12,28 +15,15 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.SourceOverride
 
-/**
- * The per-request rate-limiting rework (RateLimiting branch) renamed/consolidated several
- * [NovelDownloadPreferences] keys:
- * - novel_download_throttling_enabled -> novel_request_throttling_enabled
- * - novel_download_delay_ms -> novel_request_delay_ms
- * - novel_download_random_delay_ms -> novel_request_jitter_ms (novel_download_random_delay_min_ms
- *   has no equivalent in the new model and is dropped, matching how per-source overrides already
- *   only ever carried a single random-delay-range field, never a floor)
- * - novel_source_overrides -> novel_source_overrides_v2 (shape changed too)
- *
- * Without this migration those old values are silently abandoned and every upgrading user's
- * customized throttling settings and per-source overrides quietly reset to defaults. Carries the
- * old values forward on a best-effort basis: the per-job update/mass-import delay fields have no
- * direct equivalent in the new unified per-request model and are intentionally not migrated.
- */
-class NovelRateLimitPreferencesMigration : Migration {
+@Inject
+@ContributesIntoSet(AppScope::class)
+class NovelRateLimitPreferencesMigration(
+    private val preferenceStore: PreferenceStore,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+) : Migration {
     override val version: Float = 22f
 
     override suspend fun invoke(migrationContext: MigrationContext): Boolean {
-        val preferenceStore = migrationContext.get<PreferenceStore>() ?: return false
-        val novelDownloadPreferences = migrationContext.get<NovelDownloadPreferences>() ?: return false
-
         val oldEnabled = preferenceStore.getBoolean("novel_download_throttling_enabled", true)
         if (oldEnabled.isSet()) {
             novelDownloadPreferences.enableRequestThrottling().set(oldEnabled.get())
@@ -60,9 +50,6 @@ class NovelRateLimitPreferencesMigration : Migration {
                         "skipping override migration entirely"
                 }
             } else {
-                // Decode entry-by-entry rather than the whole map at once: one malformed entry
-                // (e.g. written by a build with a slightly different shape) shouldn't cost the
-                // user every other correctly-formed override in a one-time, unrepeatable migration.
                 rootObject.forEach { (sourceIdKey, element) ->
                     val legacy = runCatching { Json.decodeFromJsonElement<LegacySourceOverride>(element) }
                         .onFailure {

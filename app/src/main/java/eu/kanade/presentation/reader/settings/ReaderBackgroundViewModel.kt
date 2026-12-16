@@ -1,9 +1,13 @@
 package eu.kanade.presentation.reader.settings
 
-import android.app.Application
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.tachiyomi.data.background.ReaderBackgroundImage
 import eu.kanade.tachiyomi.data.background.ReaderBackgroundManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -13,12 +17,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
-class ReaderBackgroundViewModel(application: Application) : AndroidViewModel(application) {
-    private val manager = ReaderBackgroundManager(application)
-    private val preferences = Injekt.get<ReaderPreferences>()
+@Inject
+@ViewModelKey(ReaderBackgroundViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
+class ReaderBackgroundViewModel(
+    private val manager: ReaderBackgroundManager,
+    private val preferences: ReaderPreferences,
+) : ViewModel() {
     private val _images = MutableStateFlow<List<ReaderBackgroundImage>>(emptyList())
     val images = _images.asStateFlow()
     private val _busy = MutableStateFlow(false)

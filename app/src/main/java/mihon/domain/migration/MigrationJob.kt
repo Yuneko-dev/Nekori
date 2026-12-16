@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -33,8 +34,6 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -49,9 +48,9 @@ import java.util.concurrent.atomic.AtomicInteger
 class MigrationJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val getManga: GetManga by lazy { Injekt.get() }
-    private val migrateManga: MigrateMangaUseCase by lazy { Injekt.get() }
-    private val sourceManager: SourceManager by lazy { Injekt.get() }
+    private val getManga: GetManga by lazy { applicationContext.appGraph.getManga }
+    private val migrateManga: MigrateMangaUseCase by lazy { applicationContext.appGraph.migrateMangaUseCase }
+    private val sourceManager: SourceManager by lazy { applicationContext.appGraph.sourceManager }
 
     private val notificationBuilder = context.notificationBuilder(Notifications.CHANNEL_MIGRATION) {
         setSmallIcon(android.R.drawable.stat_notify_sync)

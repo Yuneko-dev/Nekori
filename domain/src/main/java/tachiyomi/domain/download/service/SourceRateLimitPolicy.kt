@@ -1,5 +1,9 @@
 package tachiyomi.domain.download.service
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
 import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.network.interceptor.normalizedRateLimitHost
@@ -14,6 +18,9 @@ import tachiyomi.domain.source.service.SourceManager
  * request's target host back to the source that owns it, then asks [RateLimitResolver] for the
  * configured spec.
  */
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class SourceRateLimitPolicy(
     private val sourceManager: SourceManager,
     private val resolver: RateLimitResolver,

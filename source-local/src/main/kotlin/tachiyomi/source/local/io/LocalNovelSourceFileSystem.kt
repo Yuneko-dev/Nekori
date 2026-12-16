@@ -1,12 +1,17 @@
 package tachiyomi.source.local.io
 
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.source.local.LocalNovelEntryRef
 import tachiyomi.source.local.findLocalNovelEntryToDelete
 import tachiyomi.source.local.isLocalNovelChildName
 
+@Inject
+@SingleIn(AppScope::class)
 class LocalNovelSourceFileSystem(
     private val storageManager: StorageManager,
 ) {

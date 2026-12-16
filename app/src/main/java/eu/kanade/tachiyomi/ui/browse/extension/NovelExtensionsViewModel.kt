@@ -1,7 +1,13 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
-import android.app.Application
+import android.content.Context
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
 import eu.kanade.tachiyomi.extension.model.Extension
@@ -14,25 +20,29 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey(NovelExtensionsViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelExtensionsViewModel(
-    private val preferences: SourcePreferences = Injekt.get(),
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val context: Application = Injekt.get(),
-) : StateViewModel<ExtensionScreenState>(ExtensionScreenState()) {
+    private val preferences: SourcePreferences,
+    private val jsPluginManager: JsPluginManager,
+    private val context: Context,
+) : ViewModel() {
+
+    val state: StateFlow<ExtensionScreenState>
+        field = MutableStateFlow(ExtensionScreenState())
 
     private val installSteps = MutableStateFlow<Map<String, InstallStep>>(emptyMap())
 
@@ -106,7 +116,7 @@ class NovelExtensionsViewModel(
                     putAll(availableItems)
                 } to Pair(updates.size, loading)
             }.collectLatest { (items, status) ->
-                mutableState.update {
+                state.update {
                     it.copy(
                         isLoading = status.second && items.isEmpty(),
                         items = items,
@@ -120,7 +130,7 @@ class NovelExtensionsViewModel(
     }
 
     fun search(query: String?) {
-        mutableState.update { it.copy(searchQuery = query) }
+        state.update { it.copy(searchQuery = query) }
     }
 
     fun updateAllExtensions() {
@@ -163,9 +173,9 @@ class NovelExtensionsViewModel(
 
     fun findAvailableExtensions() {
         viewModelScope.launchIO {
-            mutableState.update { it.copy(isRefreshing = true) }
+            state.update { it.copy(isRefreshing = true) }
             jsPluginManager.refreshAvailablePlugins(forceRefresh = true)
-            mutableState.update { it.copy(isRefreshing = false) }
+            state.update { it.copy(isRefreshing = false) }
         }
     }
 }

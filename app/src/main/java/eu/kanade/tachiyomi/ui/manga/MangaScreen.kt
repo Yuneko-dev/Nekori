@@ -21,11 +21,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
@@ -69,6 +68,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.feature.migration.config.MigrationConfigScreen
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import tachiyomi.core.common.util.lang.withIOContext
@@ -84,8 +84,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
+import java.text.DateFormat
 
 class MangaScreen(
     private val mangaId: Long,
@@ -108,14 +107,9 @@ class MangaScreen(
         val context = LocalContext.current
         val haptic = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()
-        val viewModel = viewModel<MangaViewModel>(
-            factory = MangaViewModel.Factory,
-            extras = CreationExtras {
-                set(MangaViewModel.MANGA_ID_KEY, mangaId)
-                set(MangaViewModel.IS_FROM_SOURCE_KEY, fromSource)
-                pluginSessionId?.let { set(MangaViewModel.PLUGIN_SESSION_KEY, it) }
-            },
-        )
+        val viewModel = assistedMetroViewModel<MangaViewModel, MangaViewModel.Factory> {
+            create(mangaId, fromSource, pluginSessionId)
+        }
 
         val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -126,7 +120,7 @@ class MangaScreen(
 
         val successState = state as MangaViewModel.State.Success
         val hasWebViewSupport = successState.source is JsSource
-        val discordRpc = remember { Injekt.get<DiscordRpcManager>() }
+        val discordRpc = remember(context) { context.appGraph.discordRpcManager }
 
         LaunchedEffect(successState.manga, viewModel.source) {
             var novelUrl: String? = null
@@ -212,7 +206,11 @@ class MangaScreen(
                     scope.launch {
                         val source = viewModel.source
                         // If clicking the source name, navigate directly to BrowseSourceScreen
-                        if (!global && source != null && query == source.getNameForMangaInfo()) {
+                        if (
+                            !global &&
+                            source != null &&
+                            query == source.getNameForMangaInfo(context.appGraph.sourcePreferences)
+                        ) {
                             navigator.push(BrowseSourceScreen(source.id, null))
                         } else {
                             performSearch(navigator, query, global)
@@ -421,12 +419,9 @@ class MangaScreen(
                     )
                 }
                 MangaViewModel.Dialog.FullCover -> {
-                    val sm = viewModel<MangaCoverViewModel>(
-                        factory = MangaCoverViewModel.Factory,
-                        extras = CreationExtras {
-                            set(MangaCoverViewModel.MANGA_ID_KEY, successState.manga.id)
-                        },
-                    )
+                    val sm = assistedMetroViewModel<MangaCoverViewModel, MangaCoverViewModel.Factory> {
+                        create(successState.manga.id)
+                    }
                     val manga by sm.state.collectAsStateWithLifecycle()
                     if (manga != null) {
                         val getContent = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
@@ -436,7 +431,7 @@ class MangaScreen(
                         MangaCoverDialog(
                             manga = manga!!,
                             snackbarHostState = sm.snackbarHostState,
-                            isCustomCover = remember(manga) { manga!!.hasCustomCover() },
+                            isCustomCover = remember(manga) { manga!!.hasCustomCover(context.appGraph.coverCache) },
                             onShareClick = { sm.shareCover(context) },
                             onSaveClick = { sm.saveCover(context) },
                             onEditClick = {

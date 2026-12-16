@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,13 +38,12 @@ import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
+import mihon.app.di.appGraph
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import tachiyomi.domain.category.model.Category as CategoryModel
 
 /**
@@ -159,10 +159,11 @@ private fun DuplicateItem(
     onToggleSelection: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val sourceManager: SourceManager = remember { Injekt.get() }
-    val downloadManager: DownloadManager = remember { Injekt.get() }
+    val appGraph = LocalContext.current.appGraph
+    val sourceManager: SourceManager = remember { appGraph.sourceManager }
+    val downloadManager: DownloadManager = remember { appGraph.downloadManager }
     val source = remember(manga.manga.source) { sourceManager.getOrStub(manga.manga.source) }
-    val sourceName = remember(source) { source.getNameForMangaInfo() }
+    val sourceName = remember(source) { source.getNameForMangaInfo(appGraph.sourcePreferences) }
     val downloadedCount = remember(manga.manga.id) { downloadManager.getDownloadCount(manga.manga) }
     val defaultCategoryLabel = stringResource(MR.strings.label_default)
 

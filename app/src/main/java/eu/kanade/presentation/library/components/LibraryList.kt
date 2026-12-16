@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import mihon.app.di.appGraph
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
@@ -26,6 +28,7 @@ internal fun LibraryList(
     onLoadMore: (() -> Unit)? = null,
     loadMoreKey: Long = 0,
 ) {
+    val sourceManager = LocalContext.current.appGraph.sourceManager
     FastScrollLazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = contentPadding + PaddingValues(vertical = 8.dp),
@@ -72,7 +75,7 @@ internal fun LibraryList(
                 } else {
                     null
                 },
-                url = libraryItem.fullUrl,
+                url = libraryItem.fullUrl(sourceManager),
                 showUrl = showUrl,
             )
         }

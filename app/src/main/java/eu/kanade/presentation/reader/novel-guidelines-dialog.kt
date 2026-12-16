@@ -18,27 +18,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
-import eu.kanade.tachiyomi.data.translation.AiSettingsStore
+import mihon.app.di.appGraph
 import tachiyomi.core.common.preference.ContentPreferencesLock
 import tachiyomi.domain.translation.model.NovelAiTask
 import tachiyomi.domain.translation.model.NovelGuidelinesChoice
 import tachiyomi.domain.translation.model.NovelTarget
 import tachiyomi.domain.translation.model.resolve
-import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 internal fun NovelGuidelinesSelect(task: NovelAiTask, target: NovelTarget?) {
-    val store = remember { Injekt.get<AiSettingsStore>() }
-    val prefs = remember { Injekt.get<TranslationPreferences>() }
+    val context = LocalContext.current
+    val store = remember(context) { context.appGraph.aiSettingsStore }
+    val prefs = remember(context) { context.appGraph.translationPreferences }
     val globalPreference = remember(task) {
         if (task == NovelAiTask.TRANSLATION) prefs.translationGuidelinesId() else prefs.chapterSummaryGuidelinesId()
     }

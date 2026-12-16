@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.discord
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
@@ -10,6 +13,8 @@ enum class DiscordStatus(val wireName: String) {
     DND("dnd"),
 }
 
+@Inject
+@SingleIn(AppScope::class)
 class DiscordPreferences(
     preferenceStore: PreferenceStore,
 ) {

@@ -12,15 +12,17 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.browse.extension.details.PluginSettingsViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import mihon.app.di.appGraph
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.system.measureTimeMillis
 
 @RunWith(AndroidJUnit4::class)
@@ -46,9 +48,12 @@ class JsSourceMainThreadTest {
         val source = createSource()
         var elapsedMillis = 0L
 
+        val appGraph = InstrumentationRegistry.getInstrumentation().targetContext.appGraph
         instrumentation.runOnMainSync {
             val store = ViewModelStore()
-            val factory = viewModelFactory { initializer { PluginSettingsViewModel(source, null) } }
+            val factory = viewModelFactory {
+                initializer { PluginSettingsViewModel(source, null, appGraph.pluginWorkflowSessions) }
+            }
             try {
                 elapsedMillis = measureTimeMillis {
                     ViewModelProvider.create(store, factory)[PluginSettingsViewModel::class]
@@ -63,6 +68,8 @@ class JsSourceMainThreadTest {
 
     @Test
     fun runtimeGetterSiteReplacesMissingRepositoryMetadata() = runBlocking {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val appGraph = targetContext.appGraph
         val source = JsSource(
             InstalledJsPlugin(
                 plugin = JsPlugin(
@@ -91,13 +98,17 @@ class JsSourceMainThreadTest {
                 installedVersion = "1",
                 repositoryUrl = "https://example.com/plugins.json",
             ),
+            hermesRuntime = appGraph.jsRuntime,
+            applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            domainForwarding = appGraph.networkHelper.domainForwarding,
+            context = targetContext,
         )
 
         source.getMangaDetails(SManga.create().apply { url = "/book" })
 
         assertEquals("https://selected.invalid/", source.baseUrl)
         assertEquals("https://selected.invalid/novel/book", source.resolveUrl("/book", isNovel = true))
-        val forwarding = Injekt.get<NetworkHelper>().domainForwarding
+        val forwarding = appGraph.networkHelper.domainForwarding
         forwarding.put("https://selected.invalid", "https://forwarded.invalid", global = false)
         try {
             assertEquals("https://forwarded.invalid/novel/book", source.resolveUrl("/book", isNovel = true))
@@ -108,6 +119,8 @@ class JsSourceMainThreadTest {
 
     @Test
     fun parseNovelReceivesThePluginPathUnchanged() = runBlocking {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val appGraph = targetContext.appGraph
         val source = JsSource(
             InstalledJsPlugin(
                 plugin = JsPlugin(
@@ -134,6 +147,10 @@ class JsSourceMainThreadTest {
                 installedVersion = "1",
                 repositoryUrl = "https://example.com/plugins.json",
             ),
+            hermesRuntime = appGraph.jsRuntime,
+            applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            domainForwarding = appGraph.networkHelper.domainForwarding,
+            context = targetContext,
         )
 
         val details = source.getMangaDetails(SManga.create().apply { url = "/works/123" })
@@ -143,6 +160,8 @@ class JsSourceMainThreadTest {
 
     @Test
     fun emptyPageRemainsRetryable() = runBlocking {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val appGraph = targetContext.appGraph
         val source = JsSource(
             InstalledJsPlugin(
                 plugin = JsPlugin(
@@ -176,6 +195,10 @@ class JsSourceMainThreadTest {
                 installedVersion = "1",
                 repositoryUrl = "https://example.com/plugins.json",
             ),
+            hermesRuntime = appGraph.jsRuntime,
+            applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            domainForwarding = appGraph.networkHelper.domainForwarding,
+            context = targetContext,
         )
 
         val error = runCatching { source.getPage("/book", "2", forceRefresh = false) }.exceptionOrNull()
@@ -220,8 +243,10 @@ class JsSourceMainThreadTest {
         assertEquals(listOf("action"), (values["genres"] as PluginInputValue.StringList).value)
     }
 
-    private fun createSource() =
-        JsSource(
+    private fun createSource(): JsSource {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val appGraph = targetContext.appGraph
+        return JsSource(
             InstalledJsPlugin(
                 plugin = JsPlugin(
                     id = "main-thread.test",
@@ -292,5 +317,10 @@ class JsSourceMainThreadTest {
                 installedVersion = "1",
                 repositoryUrl = "https://example.com/plugins.json",
             ),
+            hermesRuntime = appGraph.jsRuntime,
+            applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            domainForwarding = appGraph.networkHelper.domainForwarding,
+            context = targetContext,
         )
+    }
 }

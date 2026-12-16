@@ -26,17 +26,16 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
 class BackupCreateJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val notifier = BackupNotifier(context)
+    private val notifier by lazy { context.appGraph.backupNotifier }
 
     override suspend fun doWork(): Result {
         val isAutoBackup = inputData.getBoolean(IS_AUTO_BACKUP_KEY, true)
@@ -54,7 +53,7 @@ class BackupCreateJob(private val context: Context, workerParams: WorkerParamete
 
         return try {
             val location = withContext(Dispatchers.IO) {
-                BackupCreator(context, isAutoBackup).backup(uri, options)
+                context.appGraph.backupCreatorFactory.create(isAutoBackup).backup(uri, options)
             }
             if (!isAutoBackup) {
                 notifier.showBackupComplete(UniFile.fromUri(context, location.toUri())!!)
@@ -82,7 +81,7 @@ class BackupCreateJob(private val context: Context, workerParams: WorkerParamete
     }
 
     private fun getAutomaticBackupLocation(): Uri? {
-        val storageManager = Injekt.get<StorageManager>()
+        val storageManager = context.appGraph.storageManager
         return storageManager.getAutomaticBackupsDirectory()?.uri
     }
 
@@ -92,7 +91,7 @@ class BackupCreateJob(private val context: Context, workerParams: WorkerParamete
         }
 
         fun setupTask(context: Context, prefInterval: Int? = null) {
-            val backupPreferences = Injekt.get<BackupPreferences>()
+            val backupPreferences = context.appGraph.backupPreferences
             val interval = prefInterval ?: backupPreferences.backupInterval.get()
             if (interval > 0) {
                 val constraints = Constraints(

@@ -147,6 +147,10 @@ class BrowseSourceInitializationTest {
             manageFilterPresets = ManageFilterPresets(preferences),
             translationEngineManager = mockk(),
             translationPreferences = TranslationPreferences(store),
+            inheritedSessionId = null,
+            workflowSessions = mockk(relaxed = true),
+            mangaRepository = mockk(),
+            networkToLocalManga = mockk(),
         ).also { model = it }
         withTimeout(5_000) { entered.await() }
         assertFalse(vm.state.value.filtersInitialized)

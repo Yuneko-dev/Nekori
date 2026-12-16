@@ -35,7 +35,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mihon.core.viewmodel.StateViewModel
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -316,11 +315,17 @@ class MangaTranslationDeletionTest {
                 syncChaptersWithSource = mockk(),
                 novelStructureRepository = structure,
                 snackbarHostState = snackbar,
+                refreshTracks = mockk(),
+                downloadProvider = mockk(),
+                coverCache = mockk(),
+                pluginWorkflowSessions = mockk(),
+                quoteManager = mockk(),
+                appScope = mockk(relaxed = true),
             )
             store.put("manga", model)
             parent = checkNotNull(model.viewModelScope.coroutineContext[Job])
             @Suppress("UNCHECKED_CAST")
-            val state = StateViewModel::class.java.getDeclaredField("mutableState").apply { isAccessible = true }
+            val state = MangaViewModel::class.java.getDeclaredField("state").apply { isAccessible = true }
                 .get(model) as MutableStateFlow<MangaViewModel.State>
             state.value = MangaViewModel.State.Success(
                 manga = manga,

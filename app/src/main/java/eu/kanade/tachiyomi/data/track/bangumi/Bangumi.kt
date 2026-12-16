@@ -6,18 +6,14 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
-import kotlinx.serialization.json.Json
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
 
-    private val json: Json by injectLazy()
+    private val interceptor by lazy { BangumiInterceptor(this, json) }
 
-    private val interceptor by lazy { BangumiInterceptor(this) }
-
-    private val api by lazy { BangumiApi(id, client, interceptor) }
+    private val api by lazy { BangumiApi(id, client, interceptor, json) }
 
     override val supportsPrivateTracking: Boolean = true
 

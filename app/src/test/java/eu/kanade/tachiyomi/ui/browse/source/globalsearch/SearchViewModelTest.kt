@@ -36,10 +36,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -55,7 +51,6 @@ class SearchViewModelTest {
     private lateinit var networkToLocalManga: NetworkToLocalManga
     private lateinit var getManga: GetManga
     private lateinit var jsPluginManager: JsPluginManager
-    private lateinit var previousInjekt: InjektScope
     private var model: SearchViewModel? = null
 
     private fun fakeCatalogueSource(
@@ -93,7 +88,6 @@ class SearchViewModelTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        previousInjekt = Injekt
 
         preferences.enabledLanguages.set(setOf("en"))
         localSource = fakeCatalogueSource(LocalNovelSource.ID, "Local Novel", lang = "other")
@@ -129,7 +123,6 @@ class SearchViewModelTest {
             try {
                 model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
             } finally {
-                Injekt = previousInjekt
                 Dispatchers.resetMain()
             }
         }
@@ -189,15 +182,14 @@ class SearchViewModelTest {
             preferences.showNsfwSource.set(true)
             preferences.pinnedSources.set(setOf("1", "50", "100", "101", "102", "103"))
 
-            Injekt = InjektScope(DefaultRegistrar()).apply {
-                addSingleton(preferences)
-                addSingleton(sourceManager)
-                addSingleton(networkToLocalManga)
-                addSingleton(getManga)
-                addSingleton(jsPluginManager)
-            }
-
-            val viewModel = NovelGlobalSearchViewModel(initialQuery = "hero").also { model = it }
+            val viewModel = NovelGlobalSearchViewModel(
+                initialQuery = "hero",
+                preferences = preferences,
+                sourceManager = sourceManager,
+                networkToLocalManga = networkToLocalManga,
+                getManga = getManga,
+                jsPluginManager = jsPluginManager,
+            ).also { model = it }
 
             val initialItems = awaitIo {
                 viewModel.state.first { state ->
@@ -246,15 +238,14 @@ class SearchViewModelTest {
             preferences.migrationSources.set(listOf(100L, 102L, 103L))
             coEvery { getManga.await(1L) } returns Manga.create().copy(id = 1L, source = 100L, title = "hero")
 
-            Injekt = InjektScope(DefaultRegistrar()).apply {
-                addSingleton(preferences)
-                addSingleton(sourceManager)
-                addSingleton(networkToLocalManga)
-                addSingleton(getManga)
-                addSingleton(jsPluginManager)
-            }
-
-            val migrateModel = MigrateSearchViewModel(mangaId = 1L)
+            val migrateModel = MigrateSearchViewModel(
+                mangaId = 1L,
+                sourcePreferences = preferences,
+                sourceManager = sourceManager,
+                networkToLocalManga = networkToLocalManga,
+                getManga = getManga,
+                jsPluginManager = jsPluginManager,
+            )
             try {
                 val migrateState = awaitIo {
                     migrateModel.state.first { state ->
@@ -279,7 +270,14 @@ class SearchViewModelTest {
                 migrateModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
             }
 
-            val globalModel = NovelGlobalSearchViewModel(initialQuery = "hero").also { model = it }
+            val globalModel = NovelGlobalSearchViewModel(
+                initialQuery = "hero",
+                preferences = preferences,
+                sourceManager = sourceManager,
+                networkToLocalManga = networkToLocalManga,
+                getManga = getManga,
+                jsPluginManager = jsPluginManager,
+            ).also { model = it }
             val globalState = awaitIo {
                 globalModel.state.first { state ->
                     state.items.size == 4 && state.items.values.all { it is SearchItemResult.Success }

@@ -15,7 +15,6 @@ import okhttp3.FormBody
 import okhttp3.Headers
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 /**
@@ -35,7 +34,6 @@ import tachiyomi.domain.track.model.Track as DomainTrack
  */
 class NovelUpdates(id: Long) : BaseTracker(id, "NovelUpdates") {
 
-    private val json: Json by injectLazy()
     private val baseUrl = "https://www.novelupdates.com"
 
     override fun getLogo() = R.drawable.ic_tracker_novelupdates

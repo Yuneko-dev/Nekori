@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import android.content.Context
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
@@ -14,6 +15,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
@@ -30,8 +33,13 @@ class ChapterLoaderSourceRoutingTest {
     private val chapter = ReaderChapter(Chapter.create().copy(name = "One", url = path))
     private val source = mockk<CatalogueSource> { every { isNovelSource } returns true }
     private val downloads = mockk<DownloadManager>()
+    private val context = mockk<Context>(moreInterfaces = arrayOf(GraphProvider::class), relaxed = true) {
+        val graph = mockk<AppGraph>(relaxed = true)
+        every { applicationContext } returns this@mockk
+        every { (this@mockk as GraphProvider<*>).graph } returns graph
+    }
     private val loader = ChapterLoader(
-        mockk(),
+        context,
         downloads,
         mockk(),
         Manga.create().copy(title = "Book", source = 42L),
@@ -56,7 +64,7 @@ class ChapterLoaderSourceRoutingTest {
             listOf(Page(0, path).apply { chapterContent = online })
         var binds = 0
         val reader = ChapterLoader(
-            mockk(),
+            context,
             downloads,
             provider,
             Manga.create().copy(title = "Book", source = 42L),
@@ -89,7 +97,7 @@ class ChapterLoaderSourceRoutingTest {
             listOf(Page(0, path).apply { text = "Retry" })
         var unavailable = true
         val reader = ChapterLoader(
-            mockk(),
+            context,
             downloads,
             mockk(),
             Manga.create().copy(title = "Book", source = 42L),

@@ -74,7 +74,7 @@ class DuplicateDetectionScreen : Screen {
         val clipboard: Clipboard = LocalClipboard.current
         val snackbarHostState = remember { SnackbarHostState() }
 
-        val screenModel = viewModel<DuplicateDetectionViewModel>()
+        val screenModel = dev.zacsweers.metrox.viewmodel.metroViewModel<DuplicateDetectionViewModel>()
         val state by screenModel.state.collectAsState()
 
         LaunchedEffect(state.categoryLookupFailed) {

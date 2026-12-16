@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data.translation
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
@@ -31,8 +34,6 @@ import tachiyomi.domain.translation.model.LlmGenerationRequest
 import tachiyomi.domain.translation.model.LlmResult
 import tachiyomi.domain.translation.model.mergeHeaders
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.IOException
 import java.io.InterruptedIOException
 
@@ -42,10 +43,12 @@ import java.io.InterruptedIOException
  * Everything provider-shaped lives here - endpoints, auth, custom headers, response extraction and
  * failure classification - so a new AI task only has to write a prompt and read [LlmResult].
  */
+@Inject
+@SingleIn(AppScope::class)
 class LlmGenerator(
-    private val networkHelper: NetworkHelper = Injekt.get(),
-    private val json: Json = Injekt.get(),
-    private val preferences: TranslationPreferences = Injekt.get(),
+    private val networkHelper: NetworkHelper,
+    private val json: Json,
+    private val preferences: TranslationPreferences,
 ) {
     /** Requests-per-minute pacing, applied before a call is issued rather than inside it. */
     private val pacer = RequestPacer()

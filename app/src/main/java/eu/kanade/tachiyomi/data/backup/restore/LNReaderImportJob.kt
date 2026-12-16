@@ -23,18 +23,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class LNReaderImportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val notifier = BackupNotifier(context)
-    private val backupRestoreStatus: BackupRestoreStatus = Injekt.get()
+    private val notifier by lazy { context.appGraph.backupNotifier }
+    private val backupRestoreStatus: BackupRestoreStatus get() = context.appGraph.backupRestoreStatus
 
     override suspend fun doWork(): Result {
         val uri = inputData.getString(LOCATION_URI_KEY)?.toUri() ?: return Result.failure()
@@ -44,11 +42,11 @@ class LNReaderImportJob(private val context: Context, workerParams: WorkerParame
         return try {
             setForegroundSafely()
             logcat(LogPriority.INFO) { "LNReaderImport: Worker started" }
-            if (!Injekt.get<SourceManager>().awaitInitialized()) {
+            if (!context.appGraph.sourceManager.awaitInitialized()) {
                 logcat(LogPriority.WARN) { "LNReaderImport: Sources are not ready; retrying before restore" }
                 return Result.retry()
             }
-            val importer = LNReaderBackupImporter(context, notifier)
+            val importer = context.appGraph.lnReaderBackupImporterFactory.create(notifier)
             val options = LNReaderBackupImporter.ImportOptions(
                 restoreNovels = inputData.getBoolean(KEY_RESTORE_NOVELS, true),
                 restoreChapters = inputData.getBoolean(KEY_RESTORE_CHAPTERS, true),

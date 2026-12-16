@@ -3,9 +3,16 @@ package mihon.feature.upcoming
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.util.fastMap
 import androidx.compose.ui.util.fastMapIndexedNotNull
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.insertSeparatorsReversed
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -16,7 +23,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.YearMonth
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.yearMonth
-import mihon.core.viewmodel.StateViewModel
 import mihon.domain.upcoming.interactor.GetUpcomingManga
 import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.launchIO
@@ -24,15 +30,19 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.upcoming.service.UpcomingPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 
+@Inject
+@ViewModelKey(UpcomingViewModel::class)
+@ContributesIntoMap(AppScope::class)
 class UpcomingViewModel(
-    private val getUpcomingManga: GetUpcomingManga = Injekt.get(),
-    val getCategories: GetCategories = Injekt.get(),
-    val upcomingPreferences: UpcomingPreferences = Injekt.get(),
-) : StateViewModel<UpcomingViewModel.State>(State()) {
+    private val getUpcomingManga: GetUpcomingManga,
+    val getCategories: GetCategories,
+    val upcomingPreferences: UpcomingPreferences,
+) : ViewModel() {
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
     val excludedCategories = upcomingPreferences.filterExcludedCategories
     val includedCategories = upcomingPreferences.filterIncludedCategories
@@ -49,7 +59,7 @@ class UpcomingViewModel(
                         .distinctUntilChanged()
                 }
                 .collectLatest {
-                    mutableState.update { state ->
+                    state.update { state ->
                         val upcomingItems = it.toUpcomingUIModels()
                         state.copy(
                             items = upcomingItems,
@@ -101,7 +111,7 @@ class UpcomingViewModel(
     }
 
     fun setSelectedYearMonth(yearMonth: YearMonth) {
-        mutableState.update { it.copy(selectedYearMonth = yearMonth) }
+        state.update { it.copy(selectedYearMonth = yearMonth) }
     }
 
     private fun getUpcomingItemPreferenceFlow(): Flow<ItemPreferences> {
@@ -117,11 +127,11 @@ class UpcomingViewModel(
     }
 
     fun resetDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     fun showFilterDialog() {
-        mutableState.update { it.copy(dialog = Dialog.FilterSheet) }
+        state.update { it.copy(dialog = Dialog.FilterSheet) }
     }
 
     fun cycleCategory(category: Category) {

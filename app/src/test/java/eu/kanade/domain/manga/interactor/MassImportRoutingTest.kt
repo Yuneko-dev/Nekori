@@ -2,7 +2,6 @@ package eu.kanade.domain.manga.interactor
 
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
@@ -11,7 +10,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.BeforeEach
@@ -21,14 +19,9 @@ import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 class MassImportRoutingTest {
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var forwarding: DomainForwarding
     private lateinit var sourceManager: SourceManager
     private lateinit var repository: MangaRepository
@@ -36,25 +29,15 @@ class MassImportRoutingTest {
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         val preferences = InMemoryPreferenceStore()
         forwarding = DomainForwarding(preferences.getString("forwarding", "[]"))
-        val network = mockk<NetworkHelper> {
-            every { domainForwarding } returns forwarding
-        }
-        Injekt = InjektScope(DefaultRegistrar()).also { it.addSingleton(network) }
         sourceManager = mockk()
         repository = mockk()
         val sourcePreferences = mockk<SourcePreferences> {
             every { enabledLanguages } returns preferences.getStringSet("languages", setOf("en"))
             every { disabledSources } returns preferences.getStringSet("disabled", emptySet())
         }
-        importer = MassImport(sourceManager, NetworkToLocalManga(repository), repository, sourcePreferences)
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Injekt = previousInjekt
+        importer = MassImport(sourceManager, NetworkToLocalManga(repository), repository, sourcePreferences, forwarding)
     }
 
     @Test

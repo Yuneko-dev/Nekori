@@ -9,10 +9,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Per batch: `mi_<batchId>.txt` (URL list) + `mi_<batchId>.json` (metadata)
@@ -55,8 +53,8 @@ object MassImportStore {
         val interrupted: Boolean = false,
     )
 
-    private fun dir(): UniFile? = runCatching {
-        Injekt.get<StorageManager>().getMassImportDirectory()
+    private fun dir(context: Context): UniFile? = runCatching {
+        context.appGraph.storageManager.getMassImportDirectory()
     }.getOrNull()
 
     private fun urlsName(batchId: String) = "$URLS_PREFIX$batchId$URLS_SUFFIX"
@@ -83,9 +81,9 @@ object MassImportStore {
         lines.map { it.trim() }.filter { it.isNotEmpty() }
 
     /** Write the URL list once, when the batch is created. */
-    fun saveUrls(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String, urls: List<String>) {
+    fun saveUrls(context: Context, batchId: String, urls: List<String>) {
         if (batchId.isEmpty()) return
-        val dir = dir() ?: run {
+        val dir = dir(context) ?: run {
             @Suppress("ktlint:standard:max-line-length")
             logcat(LogPriority.WARN) {
                 "MassImportStore: no mass_import directory (base storage not configured?); skipped saving urls for $batchId"
@@ -118,12 +116,12 @@ object MassImportStore {
      */
     @Suppress("ktlint:standard:max-line-length")
     fun saveUrlsStreaming(
-        @Suppress("UNUSED_PARAMETER") context: Context,
+        context: Context,
         batchId: String,
         urls: Sequence<String>,
     ): Int {
         if (batchId.isEmpty()) return 0
-        val dir = dir() ?: run {
+        val dir = dir(context) ?: run {
             logcat(LogPriority.WARN) {
                 "MassImportStore: no mass_import directory; skipped streaming urls for $batchId"
             }
@@ -153,17 +151,17 @@ object MassImportStore {
         return count
     }
 
-    fun saveMeta(@Suppress("UNUSED_PARAMETER") context: Context, meta: PersistedMeta) {
+    fun saveMeta(context: Context, meta: PersistedMeta) {
         if (meta.id.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         synchronized(ioLock) {
             runCatching { overwrite(dir, metaName(meta.id), json.encodeToString(PersistedMeta.serializer(), meta)) }
                 .onFailure { logcat(LogPriority.WARN, it) { "MassImportStore: failed to save meta for ${meta.id}" } }
         }
     }
 
-    fun loadUrls(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String): List<String> {
-        val dir = dir() ?: return emptyList()
+    fun loadUrls(context: Context, batchId: String): List<String> {
+        val dir = dir(context) ?: return emptyList()
         return runCatching {
             dir.findFile(urlsName(batchId))?.openInputStream()?.bufferedReader()?.use { reader ->
                 records(reader.lineSequence()).toList()
@@ -172,9 +170,9 @@ object MassImportStore {
     }
 
     /** First [limit] URLs only — for queue previews */
-    fun loadUrlsPreview(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String, limit: Int): List<String> {
+    fun loadUrlsPreview(context: Context, batchId: String, limit: Int): List<String> {
         if (batchId.isEmpty()) return emptyList()
-        val dir = dir() ?: return emptyList()
+        val dir = dir(context) ?: return emptyList()
         return runCatching {
             dir.findFile(urlsName(batchId))?.openInputStream()?.bufferedReader()?.use { reader ->
                 records(reader.lineSequence()).take(limit).toList()
@@ -182,8 +180,8 @@ object MassImportStore {
         }.getOrDefault(emptyList())
     }
 
-    fun loadAll(@Suppress("UNUSED_PARAMETER") context: Context): List<PersistedMeta> {
-        val dir = dir() ?: return emptyList()
+    fun loadAll(context: Context): List<PersistedMeta> {
+        val dir = dir(context) ?: return emptyList()
         return runCatching {
             dir.listFiles().orEmpty()
                 .filter { it.name?.startsWith(URLS_PREFIX) == true && it.name?.endsWith(META_SUFFIX) == true }
@@ -197,9 +195,9 @@ object MassImportStore {
         }.getOrDefault(emptyList())
     }
 
-    fun loadMeta(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String): PersistedMeta? {
+    fun loadMeta(context: Context, batchId: String): PersistedMeta? {
         if (batchId.isEmpty()) return null
-        val dir = dir() ?: return null
+        val dir = dir(context) ?: return null
         return runCatching {
             dir.findFile(metaName(batchId))?.openInputStream()?.bufferedReader()?.use { reader ->
                 json.decodeFromString(PersistedMeta.serializer(), reader.readText())
@@ -211,9 +209,9 @@ object MassImportStore {
      * Streaming access to the persisted URL list. Returns null when the batch has no list on
      * disk. The caller owns the reader.
      */
-    fun openUrlsReader(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String): java.io.BufferedReader? {
+    fun openUrlsReader(context: Context, batchId: String): java.io.BufferedReader? {
         if (batchId.isEmpty()) return null
-        val dir = dir() ?: return null
+        val dir = dir(context) ?: return null
         return runCatching {
             dir.findFile(urlsName(batchId))?.openInputStream()?.bufferedReader()
         }.getOrNull()
@@ -226,27 +224,27 @@ object MassImportStore {
         }
 
     /** Truncate a log; each worker run re-evaluates every URL, so old entries are stale. */
-    fun clearErrors(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
-        clearLog(batchId, ::errorsName, ::legacyErrorsName)
-    fun clearSkipped(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
-        clearLog(batchId, ::skippedName, ::legacySkippedName)
+    fun clearErrors(context: Context, batchId: String) =
+        clearLog(context, batchId, ::errorsName, ::legacyErrorsName)
+    fun clearSkipped(context: Context, batchId: String) =
+        clearLog(context, batchId, ::skippedName, ::legacySkippedName)
 
     /** Append CSV lines: `url,message` for errors, bare url for skipped. Messages flattened to one line. */
     @Suppress("ktlint:standard:max-line-length")
     fun appendErrors(
-        @Suppress("UNUSED_PARAMETER") context: Context,
+        context: Context,
         batchId: String,
         entries: List<Pair<String, String>>,
     ) =
-        appendLog(batchId, ::errorsName, entries, withMessage = true)
+        appendLog(context, batchId, ::errorsName, entries, withMessage = true)
 
     /**
      * Append urls no installed source can handle. Cross-batch on purpose: the list answers "which
      * sources am I missing", and the per-batch skipped log keeps no reason.
      */
-    fun appendNoSource(urls: List<String>) {
+    fun appendNoSource(context: Context, urls: List<String>) {
         if (urls.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         synchronized(ioLock) {
             runCatching {
                 val file = dir.findFile(NO_SOURCE_NAME) ?: dir.createFile(NO_SOURCE_NAME) ?: return@runCatching
@@ -262,21 +260,21 @@ object MassImportStore {
 
     @Suppress("ktlint:standard:max-line-length")
     fun appendSkipped(
-        @Suppress("UNUSED_PARAMETER") context: Context,
+        context: Context,
         batchId: String,
         entries: List<Pair<String, String>>,
     ) =
-        appendLog(batchId, ::skippedName, entries, withMessage = false)
+        appendLog(context, batchId, ::skippedName, entries, withMessage = false)
 
     /** Load a full log as (url, message) pairs, deduped by url keeping first message. */
-    fun loadErrors(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
-        loadLog(batchId, ::errorsName, ::legacyErrorsName)
-    fun loadSkipped(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) =
-        loadLog(batchId, ::skippedName, ::legacySkippedName, plainUrls = true)
+    fun loadErrors(context: Context, batchId: String) =
+        loadLog(context, batchId, ::errorsName, ::legacyErrorsName)
+    fun loadSkipped(context: Context, batchId: String) =
+        loadLog(context, batchId, ::skippedName, ::legacySkippedName, plainUrls = true)
 
-    private fun clearLog(batchId: String, vararg names: (String) -> String) {
+    private fun clearLog(context: Context, batchId: String, vararg names: (String) -> String) {
         if (batchId.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         synchronized(ioLock) {
             runCatching { names.forEach { dir.findFile(it(batchId))?.delete() } }
         }
@@ -286,13 +284,14 @@ object MassImportStore {
         if (value.contains(',') || value.contains('"')) "\"" + value.replace("\"", "\"\"") + "\"" else value
 
     private fun appendLog(
+        context: Context,
         batchId: String,
         nameFor: (String) -> String,
         entries: List<Pair<String, String>>,
         withMessage: Boolean,
     ) {
         if (batchId.isEmpty() || entries.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         synchronized(ioLock) {
             runCatching {
                 val name = nameFor(batchId)
@@ -357,13 +356,14 @@ object MassImportStore {
 
     @Suppress("ktlint:standard:max-line-length")
     private fun loadLog(
+        context: Context,
         batchId: String,
         nameFor: (String) -> String,
         legacyNameFor: (String) -> String,
         plainUrls: Boolean = false,
     ): List<Pair<String, String>> {
         if (batchId.isEmpty()) return emptyList()
-        val dir = dir() ?: return emptyList()
+        val dir = dir(context) ?: return emptyList()
         return runCatching {
             val current = dir.findFile(nameFor(batchId))
             val file = current ?: dir.findFile(legacyNameFor(batchId))
@@ -391,12 +391,12 @@ object MassImportStore {
      * full [loadErrors] materialization would OOM.
      */
     fun forEachError(
-        @Suppress("UNUSED_PARAMETER") context: Context,
+        context: Context,
         batchId: String,
         action: (String, String) -> Unit,
     ) {
         if (batchId.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         var actionFailure: Exception? = null
         runCatching {
             val file = dir.findFile(errorsName(batchId)) ?: dir.findFile(legacyErrorsName(batchId)) ?: return
@@ -421,9 +421,9 @@ object MassImportStore {
         }
     }
 
-    fun delete(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) {
+    fun delete(context: Context, batchId: String) {
         if (batchId.isEmpty()) return
-        val dir = dir() ?: return
+        val dir = dir(context) ?: return
         synchronized(ioLock) {
             runCatching {
                 dir.findFile(urlsName(batchId))?.delete()

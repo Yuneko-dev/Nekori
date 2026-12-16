@@ -6,11 +6,9 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.InputStream
 
-fun Manga.removeCovers(coverCache: CoverCache = Injekt.get()) {
+fun Manga.removeCovers(coverCache: CoverCache) {
     if (isLocal()) return
     coverCache.deleteFromCache(this, true)
 }
@@ -18,8 +16,8 @@ fun Manga.removeCovers(coverCache: CoverCache = Injekt.get()) {
 suspend fun Manga.editCover(
     coverManager: LocalNovelCoverManager,
     stream: InputStream,
-    updateManga: UpdateManga = Injekt.get(),
-    coverCache: CoverCache = Injekt.get(),
+    updateManga: UpdateManga,
+    coverCache: CoverCache,
 ) {
     if (isLocal()) {
         coverManager.update(toSManga(), stream)

@@ -24,30 +24,27 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.LocalBackPress
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.data.translation.AiSettingsStore
 import eu.kanade.tachiyomi.util.system.toast
+import mihon.app.di.appGraph
 import tachiyomi.domain.translation.model.UserGuidelines
-import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.UUID
 
 object UserGuidelinesManagerScreen : Screen() {
     @Composable
     override fun Content() {
+        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val back = LocalBackPress.currentOrThrow
-        val store = remember { Injekt.get<AiSettingsStore>() }
-        val preferences = remember { Injekt.get<TranslationPreferences>() }
+        val store = remember(context) { context.appGraph.aiSettingsStore }
+        val preferences = remember(context) { context.appGraph.translationPreferences }
         val guidelinesJson by preferences.userGuidelinesJson().collectAsState()
         val entriesResult = remember(guidelinesJson) { runCatching { store.guidelines() } }
         val entries = entriesResult.getOrDefault(emptyList())
-        val context = LocalContext.current
         val loadError = stringResource(TDMR.strings.ai_guidelines_load_error)
         val conflictError = stringResource(TDMR.strings.ai_guidelines_save_conflict)
         val emptyHint = stringResource(TDMR.strings.pref_ai_guidelines_hint)
@@ -90,10 +87,11 @@ object UserGuidelinesManagerScreen : Screen() {
 data class UserGuidelinesEditorScreen(private val guidelinesId: String? = null) : Screen() {
     @Composable
     override fun Content() {
+        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val back = LocalBackPress.currentOrThrow
-        val store = remember { Injekt.get<AiSettingsStore>() }
-        val preferences = remember { Injekt.get<TranslationPreferences>() }
+        val store = remember(context) { context.appGraph.aiSettingsStore }
+        val preferences = remember(context) { context.appGraph.translationPreferences }
         val originalJson = remember { preferences.userGuidelinesJson().get() }
         val entriesResult = remember(originalJson) { runCatching { UserGuidelines.decode(originalJson) } }
         val original = entriesResult.getOrNull()?.firstOrNull { it.id == guidelinesId }
@@ -101,7 +99,6 @@ data class UserGuidelinesEditorScreen(private val guidelinesId: String? = null) 
         var name by remember { mutableStateOf(original?.name.orEmpty()) }
         var text by remember { mutableStateOf(original?.guidelines.orEmpty()) }
         var saveFailed by remember { mutableStateOf(false) }
-        val context = LocalContext.current
         val loadError = stringResource(TDMR.strings.ai_guidelines_load_error)
         val conflictError = stringResource(TDMR.strings.ai_guidelines_save_conflict)
 

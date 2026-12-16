@@ -2,12 +2,21 @@
 
 package eu.kanade.tachiyomi.ui.reader
 
-import android.app.Application
+import android.content.Context
 import androidx.annotation.IntRange
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
 import eu.kanade.domain.manga.interactor.SetMangaViewerFlags
@@ -20,6 +29,7 @@ import eu.kanade.presentation.reader.appbars.BottomBarItemState
 import eu.kanade.presentation.reader.appbars.deserializeBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
+import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.download.model.Download
@@ -27,9 +37,11 @@ import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.translation.TranslationRequestTracker
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.jsplugin.ScreenPluginWorkflow
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -55,6 +67,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ReaderChapterPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
+import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
@@ -89,6 +102,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import mihon.core.common.extensions.toEpochMillisOrZero
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
@@ -117,8 +131,6 @@ import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocalNovel
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.getValue
@@ -137,51 +149,68 @@ enum class TranslationUiStatus {
     CANCELLED,
 }
 
-class ReaderViewModel @JvmOverloads constructor(
-    private val savedState: SavedStateHandle,
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadProvider: DownloadProvider = Injekt.get(),
-    val readerPreferences: ReaderPreferences = Injekt.get(),
-    private val basePreferences: BasePreferences = Injekt.get(),
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
-    private val trackPreferences: TrackPreferences = Injekt.get(),
-    private val trackChapter: TrackChapter = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getNextChapters: GetNextChapters = Injekt.get(),
-    private val upsertHistory: UpsertHistory = Injekt.get(),
-    private val readingSessionRepository: ReadingSessionRepository = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val setMangaViewerFlags: SetMangaViewerFlags = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val translationService: TranslationService = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val novelStructureRepository: NovelStructureRepository = Injekt.get(),
-    private val syncChaptersWithSource: SyncChaptersWithSource = Injekt.get(),
-    private val sensitiveContentPolicy: SensitiveContentPolicy = Injekt.get(),
-    private val appScope: CoroutineScope = Injekt.get(),
+@AssistedInject
+class ReaderViewModel(
+    @Assisted private val savedState: SavedStateHandle,
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadProvider: DownloadProvider,
+    val readerPreferences: ReaderPreferences,
+    private val basePreferences: BasePreferences,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+    private val trackPreferences: TrackPreferences,
+    private val trackChapter: TrackChapter,
+    private val getManga: GetManga,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getNextChapters: GetNextChapters,
+    private val upsertHistory: UpsertHistory,
+    private val readingSessionRepository: ReadingSessionRepository,
+    private val updateChapter: UpdateChapter,
+    private val setMangaViewerFlags: SetMangaViewerFlags,
+    private val libraryPreferences: LibraryPreferences,
+    private val translationPreferences: TranslationPreferences,
+    private val translationService: TranslationService,
+    private val getLibraryManga: GetLibraryManga,
+    private val novelStructureRepository: NovelStructureRepository,
+    private val syncChaptersWithSource: SyncChaptersWithSource,
+    private val sensitiveContentPolicy: SensitiveContentPolicy,
+    @AppCoroutineScope private val appScope: CoroutineScope,
+    private val jsPluginManager: JsPluginManager,
+    private val pluginWorkflowSessions: PluginWorkflowSessions,
+    private val syncPreferences: SyncPreferences,
+    private val networkHelper: NetworkHelper,
+    private val downloadCache: DownloadCache,
+    private val chapterImageEmbedder: ChapterImageEmbedder,
+    private val quoteManager: QuoteManager,
 ) : ViewModel() {
+
+    @AssistedFactory
+    @ViewModelAssistedFactoryKey(ReaderViewModel::class)
+    @ContributesIntoMap(AppScope::class)
+    fun interface Factory : ViewModelAssistedFactory {
+        override fun create(extras: CreationExtras): ReaderViewModel {
+            return create(extras.createSavedStateHandle())
+        }
+
+        fun create(@Assisted savedState: SavedStateHandle): ReaderViewModel
+    }
+
     val isPreview = savedState.get<Boolean>(NovelReaderPreview.EXTRA) == true
     private val preview by lazy {
         if (isPreview) {
             NovelReaderPreview {
-                Injekt.get<Application>().assets.open(NovelReaderPreview.ASSET).bufferedReader().use { it.readText() }
+                context.assets.open(NovelReaderPreview.ASSET).bufferedReader().use { it.readText() }
             }
         } else {
             null
         }
     }
 
-    private val quoteManager: QuoteManager by lazy {
-        QuoteManager(Injekt.get<Application>())
-    }
-
     /** Background translation of the chapter after the current one. Dies with [viewModelScope]. */
     private val nextChapterPrefetch = ChapterPrefetch(viewModelScope)
     private val pluginWorkflow = ScreenPluginWorkflow { plugin ->
-        Injekt.get<PluginWorkflowSessions>().acquire(plugin, savedState.get<String>(ReaderActivity.PLUGIN_SESSION_ID))
+        pluginWorkflowSessions.acquire(plugin, savedState.get<String>(ReaderActivity.PLUGIN_SESSION_ID))
     }
     val pluginSessionId: String? get() = pluginWorkflow.sessionId
     private var capturedSource: Source? = null
@@ -360,7 +389,7 @@ class ReaderViewModel @JvmOverloads constructor(
             }
             .run {
                 if (basePreferences.downloadedOnly.get()) {
-                    filterDownloaded(manga)
+                    filterDownloaded(manga, downloadCache)
                 } else {
                     this
                 }
@@ -530,16 +559,17 @@ class ReaderViewModel @JvmOverloads constructor(
                 mutableState.update { it.copy(manga = manga) }
                 if (chapterId == -1L) chapterId = initialChapterId
 
-                val context = Injekt.get<Application>()
                 val source = sourceManager.getOrStub(manga.source)
                 capturedSource = source
                 loader =
                     ChapterLoader(
-                        context,
-                        downloadManager,
-                        downloadProvider,
-                        manga,
-                        source,
+                        context = context,
+                        downloadManager = downloadManager,
+                        downloadProvider = downloadProvider,
+                        manga = manga,
+                        source = source,
+                        jsPluginManager = jsPluginManager,
+                        sourceManager = sourceManager,
                         bindPlugin = pluginWorkflow::bind,
                     )
 
@@ -1472,18 +1502,16 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     private fun maybeTriggerSyncOnChapterRead() {
-        val syncPreferences: SyncPreferences = Injekt.get()
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnChapterRead) {
-            SyncDataJob.startNow(Injekt.get<Application>())
+            SyncDataJob.startNow(context)
         }
     }
 
     private fun maybeTriggerSyncOnChapterOpen() {
-        val syncPreferences: SyncPreferences = Injekt.get()
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnChapterOpen) {
-            SyncDataJob.startNow(Injekt.get<Application>())
+            SyncDataJob.startNow(context)
         }
     }
 
@@ -2023,7 +2051,6 @@ class ReaderViewModel @JvmOverloads constructor(
         if (sensitiveContentPolicy.isBlocked(SensitiveContentPolicy.Action.READING_PROGRESS, manga?.source)) return
 
         val manga = manga ?: return
-        val context = Injekt.get<Application>()
 
         viewModelScope.launchNonCancellable {
             if (trackPreferences.autoUpdateTrack.get()) {
@@ -2172,7 +2199,6 @@ class ReaderViewModel @JvmOverloads constructor(
         ) {
             "Plugin document context expired"
         }
-        val context: Application = Injekt.get()
         // The editor submits the whole document but renders only the first page of each chapter.
         val originals = edits.map { (chapter, _) ->
             downloadProvider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, m.title, s)?.also {
@@ -2202,8 +2228,6 @@ class ReaderViewModel @JvmOverloads constructor(
         val stage = "edit-${java.util.UUID.randomUUID()}"
         val tmpDir = checkNotNull(mangaDir.createDirectory("${stage}_tmp"))
         try {
-            val context: android.app.Application = uy.kohesive.injekt.Injekt.get()
-
             if (existingDir != null) {
                 if (existingDir.isFile) {
                     existingDir.archiveReader(context).use { archiveReader ->
@@ -2228,10 +2252,8 @@ class ReaderViewModel @JvmOverloads constructor(
             }
 
             // Process HTML to include images
-            val embedder = eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder()
-            val network: eu.kanade.tachiyomi.network.NetworkHelper = Injekt.get()
             val requestPolicy = documentContext?.let {
-                eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(it, network)
+                eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy(it, networkHelper)
             }
             val resolvedBase = documentContext?.let {
                 eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase(it, chapter.url, m.url)
@@ -2246,7 +2268,13 @@ class ReaderViewModel @JvmOverloads constructor(
             ).baseUrl
             val requestScope = requestPolicy?.newRequestScope()
             val processedHtml = try {
-                embedder.processHtml(htmlContent, baseUrl, tmpDir, documentContext?.imageRequestInit, requestScope)
+                chapterImageEmbedder.processHtml(
+                    htmlContent,
+                    baseUrl,
+                    tmpDir,
+                    documentContext?.imageRequestInit,
+                    requestScope,
+                )
             } finally {
                 requestScope?.close()
             }
@@ -2269,8 +2297,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
             publishEditedChapter(mangaDir, existingDir, zip, "$validName.zip", "$stage.bak")
             if (existingDir == null) {
-                val dlCache: eu.kanade.tachiyomi.data.download.DownloadCache = uy.kohesive.injekt.Injekt.get()
-                dlCache.addChapter(validName, mangaDir, m)
+                downloadCache.addChapter(validName, mangaDir, m)
             }
         } finally {
             tmpDir.delete()

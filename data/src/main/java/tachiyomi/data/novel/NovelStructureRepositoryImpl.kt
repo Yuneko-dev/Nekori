@@ -3,6 +3,10 @@ package tachiyomi.data.novel
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.Database
 import tachiyomi.domain.chapter.model.Chapter
@@ -15,6 +19,9 @@ import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.source.model.SourceMetadata
 import kotlin.time.Instant
 
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class NovelStructureRepositoryImpl(
     private val database: Database,
 ) : NovelStructureRepository {

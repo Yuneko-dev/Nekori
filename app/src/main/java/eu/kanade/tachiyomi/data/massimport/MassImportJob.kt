@@ -48,6 +48,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
@@ -62,8 +63,6 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
@@ -117,15 +116,15 @@ private const val MAX_DOMAIN_FILES = 300
 class MassImportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val massImportInteractor: eu.kanade.domain.manga.interactor.MassImport by lazy { Injekt.get() }
-    private val sourceManager: SourceManager by lazy { Injekt.get() }
-    private val networkToLocalManga: NetworkToLocalManga by lazy { Injekt.get() }
-    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId by lazy { Injekt.get() }
-    private val novelDownloadPreferences: NovelDownloadPreferences by lazy { Injekt.get() }
-    private val mangaRepository: MangaRepository by lazy { Injekt.get() }
-    private val setMangaCategories: SetMangaCategories by lazy { Injekt.get() }
-    private val syncChaptersWithSource: SyncChaptersWithSource by lazy { Injekt.get() }
-    private val getLibraryManga: tachiyomi.domain.manga.interactor.GetLibraryManga by lazy { Injekt.get() }
+    private val massImportInteractor: eu.kanade.domain.manga.interactor.MassImport get() = context.appGraph.massImport
+    private val sourceManager: SourceManager get() = context.appGraph.sourceManager
+    private val networkToLocalManga: NetworkToLocalManga get() = context.appGraph.networkToLocalManga
+    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId get() = context.appGraph.getMangaByUrlAndSourceId
+    private val novelDownloadPreferences: NovelDownloadPreferences get() = context.appGraph.novelDownloadPreferences
+    private val mangaRepository: MangaRepository get() = context.appGraph.mangaRepository
+    private val setMangaCategories: SetMangaCategories get() = context.appGraph.setMangaCategories
+    private val syncChaptersWithSource: SyncChaptersWithSource get() = context.appGraph.syncChaptersWithSource
+    private val getLibraryManga: tachiyomi.domain.manga.interactor.GetLibraryManga get() = context.appGraph.getLibraryManga
     private var lastNotificationTime = 0L
     private var lastNotifiedProgress = -1
     private var lastNotificationStatus: String? = null
@@ -549,7 +548,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     null
                 }
             }
-            if (toFlush != null) MassImportStore.appendNoSource(toFlush)
+            if (toFlush != null) MassImportStore.appendNoSource(context, toFlush)
         }
         fun flushNoSourceLog() {
             val toFlush = synchronized(noSourceBuffer) {
@@ -558,7 +557,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 noSourceBuffer.clear()
                 copy
             }
-            MassImportStore.appendNoSource(toFlush)
+            MassImportStore.appendNoSource(context, toFlush)
         }
 
         updateNotification(0, totalCount, context.stringResource(TDMR.strings.mass_import_status_starting_import))

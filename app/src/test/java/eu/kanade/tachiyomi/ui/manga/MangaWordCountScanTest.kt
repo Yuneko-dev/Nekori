@@ -65,7 +65,7 @@ class MangaWordCountScanTest {
             errorToasts.incrementAndGet()
             mockk<Toast>()
         }
-        every { any<Manga>().downloadedFilter } returns TriState.DISABLED
+        every { any<Manga>().downloadedFilter() } returns TriState.DISABLED
         every { source.id } returns 30L
         every { contentReader.openChapterTextReader(any(), any(), source) } returns reader
         every { reader.close() } just Runs

@@ -69,6 +69,7 @@ import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.toast
+import mihon.app.di.appGraph
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
@@ -83,8 +84,6 @@ import tachiyomi.presentation.core.util.shouldExpandFAB
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Instant
 
 @Composable
@@ -157,7 +156,12 @@ fun MangaScreen(
     onInvertSelection: () -> Unit,
 ) {
     val context = LocalContext.current
-    val sourceName = if (showSourceName) remember(state.source) { state.source.getNameForMangaInfo() } else ""
+    val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
+    val sourceName = if (showSourceName) {
+        remember(state.source, sourcePreferences) { state.source.getNameForMangaInfo(sourcePreferences) }
+    } else {
+        ""
+    }
     val onCopyTagToClipboard: (tag: String) -> Unit = {
         if (it.isNotEmpty()) {
             context.copyToClipboard(it, it)
@@ -521,7 +525,8 @@ private fun MangaScreenSmallImpl(
                         key = MangaScreenItem.DESCRIPTION_WITH_TAG,
                         contentType = MangaScreenItem.DESCRIPTION_WITH_TAG,
                     ) {
-                        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+                        val context = LocalContext.current
+                        val libraryPreferences = remember(context) { context.appGraph.libraryPreferences }
                         val sortMangaTags by libraryPreferences.sortMangaTags.changes().collectAsState(
                             initial = false,
                         )
@@ -814,7 +819,8 @@ fun MangaScreenLargeImpl(
                             onEditIntervalClicked = onEditIntervalClicked,
                             onEditCategory = onEditCategoryClicked,
                         )
-                        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+                        val context = LocalContext.current
+                        val libraryPreferences = remember(context) { context.appGraph.libraryPreferences }
                         val sortMangaTags by libraryPreferences.sortMangaTags.changes().collectAsState(
                             initial = false,
                         )

@@ -13,14 +13,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.appGraph
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Covers the bridge semantics that a sequential ping could never catch.
@@ -34,7 +33,7 @@ import uy.kohesive.injekt.api.get
 class JsRuntimeBridgeTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val networkHelper by lazy { Injekt.get<NetworkHelper>() }
+    private val networkHelper by lazy { context.appGraph.networkHelper }
     private val networkClient by lazy { networkHelper.jsPluginClient }
 
     private fun createRuntime() =

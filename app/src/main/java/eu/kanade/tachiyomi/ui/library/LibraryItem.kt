@@ -1,12 +1,11 @@
 package eu.kanade.tachiyomi.ui.library
 
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data class LibraryItem(
     val libraryManga: LibraryManga,
@@ -14,6 +13,8 @@ data class LibraryItem(
     val unreadCount: Long = -1,
     val isLocal: Boolean = false,
     val sourceLanguage: String = "",
+    private val sourceManager: SourceManager? = null,
+    private val sourcePreferences: SourcePreferences? = null,
 ) {
     val id: Long = libraryManga.id
 
@@ -26,16 +27,12 @@ data class LibraryItem(
             sourceLanguage = sourceLanguage,
         )
 
-    companion object {
-        private val sourceManager: SourceManager by lazy { Injekt.get() }
-    }
-
     /**
      * Gets the full URL by combining the source base URL with the manga URL path
      */
-    val fullUrl: String by lazy {
+    fun fullUrl(sourceManager: SourceManager): String {
         val source = sourceManager.getOrStub(libraryManga.manga.source)
-        source.getMangaUrlOrNull(libraryManga.manga.toSManga()) ?: libraryManga.manga.url
+        return source.getMangaUrlOrNull(libraryManga.manga.toSManga()) ?: libraryManga.manga.url
     }
 
     /**
@@ -70,7 +67,9 @@ data class LibraryItem(
     // Memoized: source resolution + name build is otherwise repeated per sub-term per item,
     // which is wasteful when filtering a 200k library.
     private val sourceName: String by lazy {
-        sourceManager.getOrStub(libraryManga.manga.source).getNameForMangaInfo()
+        val manager = sourceManager ?: return@lazy ""
+        val prefs = sourcePreferences ?: return@lazy ""
+        manager.getOrStub(libraryManga.manga.source).getNameForMangaInfo(prefs)
     }
 
     private fun matchesDefault(

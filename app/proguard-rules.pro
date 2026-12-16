@@ -1,8 +1,6 @@
-# Injekt captures the type argument through getGenericSuperclass(). Keep the signature
-# endpoints in R8 full mode without pinning the names of services or their members.
+# Keep metadata attributes for serialization and reflection endpoints in R8 full mode
+# without pinning the names of services or their members.
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
--keep,allowshrinking,allowobfuscation class uy.kohesive.injekt.api.FullTypeReference
--keep,allowshrinking,allowobfuscation class * extends uy.kohesive.injekt.api.FullTypeReference
 
 # Voyager saves screens and Manga arguments through Java serialization. Retain only
 # the serialization hooks on surviving classes and the Manga proxy's payload.

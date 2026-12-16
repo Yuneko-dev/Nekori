@@ -54,8 +54,8 @@ data object UpdatesTab : Tab {
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<UpdatesViewModel>()
-        val settingsScreenModel = viewModel<UpdatesSettingsViewModel>()
+        val screenModel = dev.zacsweers.metrox.viewmodel.metroViewModel<UpdatesViewModel>()
+        val settingsScreenModel = dev.zacsweers.metrox.viewmodel.metroViewModel<UpdatesSettingsViewModel>()
         val state by screenModel.state.collectAsState()
 
         UpdateScreen(

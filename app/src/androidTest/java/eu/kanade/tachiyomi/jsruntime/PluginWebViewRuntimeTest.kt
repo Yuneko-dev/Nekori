@@ -2,17 +2,15 @@ package eu.kanade.tachiyomi.jsruntime
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /** Device acceptance for the packaged Hermes -> Kotlin -> WebView round trip. */
 @RunWith(AndroidJUnit4::class)
@@ -20,7 +18,7 @@ class PluginWebViewRuntimeTest {
     @Test
     fun packagedPluginCanInjectAwaitWaitAndRunWasm(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val network = Injekt.get<NetworkHelper>()
+        val network = context.appGraph.networkHelper
         val runtime = JsRuntime(context, network.jsPluginClient, network::defaultUserAgentProvider)
         val id = "webview-runtime.test"
         val code = """

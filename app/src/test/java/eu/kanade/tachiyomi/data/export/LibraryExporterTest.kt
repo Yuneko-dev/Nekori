@@ -16,10 +16,6 @@ import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.StringWriter
 
 class LibraryExporterTest {
@@ -45,49 +41,42 @@ class LibraryExporterTest {
         val sources = mockk<SourceManager>()
         every { sources.get(7L) } returns source
         every { sources.get(8L) } returns null
-        val previous = Injekt
-        try {
-            Injekt = InjektScope(DefaultRegistrar()).also {
-                it.addSingleton(categories)
-                it.addSingleton(GetCategories(categories))
-                it.addSingleton(counts)
-                it.addSingleton(sources)
-            }
-            val first = Manga.create().copy(
-                id = 1,
-                source = 7,
-                url = "/book",
-                artist = "Artist",
-                isNovel = false,
-                description = null,
-                genre = null,
+        val first = Manga.create().copy(
+            id = 1,
+            source = 7,
+            url = "/book",
+            artist = "Artist",
+            isNovel = false,
+            description = null,
+            genre = null,
+        )
+        val rows =
+            listOf(
+                first,
+                first.copy(id = 2, source = 8, url = "raw//two"),
+                first.copy(id = 3, source = 8, url = "#3", artist = " "),
             )
-            val rows =
-                listOf(
-                    first,
-                    first.copy(id = 2, source = 8, url = "raw//two"),
-                    first.copy(id = 3, source = 8, url = "#3", artist = " "),
-                )
-            val writer = StringWriter()
-            LibraryExporter.writeCsvData(
-                writer,
-                rows.size,
-                { _, _ -> rows },
-                ExportOptions(
-                    false, false, true, includeUrl = true, includeChapterCount = true,
-                    includeCategory = true, includeIsNovel = true, includeDescription = true, includeTags = true,
-                ),
-            )
-            assertEquals(
-                "Artist,Categories,Is Novel,Description,Tags,URL,Chapter Count\n" +
-                    "Artist,Shelf|Read,No,,,https://example.org/book,0\n" +
-                    "Artist,,No,,,raw//two,\n,,No,,,#3,\n",
-                writer.toString(),
-            )
-            verify(exactly = 1) { sources.get(7L) }
-        } finally {
-            Injekt = previous
-        }
+        val writer = StringWriter()
+        LibraryExporter.writeCsvData(
+            writer,
+            rows.size,
+            { _, _ -> rows },
+            ExportOptions(
+                false, false, true, includeUrl = true, includeChapterCount = true,
+                includeCategory = true, includeIsNovel = true, includeDescription = true, includeTags = true,
+            ),
+            getCategories = GetCategories(categories),
+            categoryRepository = categories,
+            mangaRepository = counts,
+            sourceManager = sources,
+        )
+        assertEquals(
+            "Artist,Categories,Is Novel,Description,Tags,URL,Chapter Count\n" +
+                "Artist,Shelf|Read,No,,,https://example.org/book,0\n" +
+                "Artist,,No,,,raw//two,\n,,No,,,#3,\n",
+            writer.toString(),
+        )
+        verify(exactly = 1) { sources.get(7L) }
     }
 
     @Test
@@ -104,11 +93,18 @@ class LibraryExporterTest {
         val writer = StringWriter()
         val progress = mutableListOf<ExportProgress>()
         LibraryExporter.writeCsvData(
-            writer,
-            1,
-            { _, _ -> listOf(novel) },
-            ExportOptions(true, true, false, includeIsNovel = true, includeDescription = true, includeTags = true),
-            { progress.add(it) },
+            writer = writer,
+            total = 1,
+            loadPage = { _, _ -> listOf(novel) },
+            options = ExportOptions(
+                true,
+                true,
+                false,
+                includeIsNovel = true,
+                includeDescription = true,
+                includeTags = true,
+            ),
+            onProgress = { progress.add(it) },
         )
         assertEquals(
             "Title,Author,Is Novel,Description,Tags\n" +

@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.translation
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -54,8 +57,6 @@ import tachiyomi.domain.translation.model.contextualAnchoringParagraphs
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -78,20 +79,77 @@ internal fun estimateChunkProgress(elapsedMs: Double): Float =
  * HTML utilities are delegated to [TranslationHtmlUtils].
  * Chapter content reading is delegated to [ChapterContentReader].
  */
-class TranslationService(
+@SingleIn(AppScope::class)
+class TranslationService private constructor(
     private val context: Context,
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val translationEngineManager: TranslationEngineManager = Injekt.get(),
-    private val downloadProvider: DownloadProvider = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChapter: GetChapter = Injekt.get(),
-    private val updateChapter: tachiyomi.domain.chapter.interactor.UpdateChapter = Injekt.get(),
+    private val sourceManager: SourceManager,
+    private val translationPreferences: TranslationPreferences,
+    private val translationEngineManager: TranslationEngineManager,
+    private val downloadProvider: DownloadProvider,
+    private val downloadCache: DownloadCache,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val updateChapter: tachiyomi.domain.chapter.interactor.UpdateChapter,
+    private val downloadManagerLazy: Lazy<DownloadManager>?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        sourceManager: SourceManager,
+        translationPreferences: TranslationPreferences,
+        translationEngineManager: TranslationEngineManager,
+        downloadProvider: DownloadProvider,
+        downloadCache: DownloadCache,
+        translatedChapterRepository: TranslatedChapterRepository,
+        getManga: GetManga,
+        getChapter: GetChapter,
+        updateChapter: tachiyomi.domain.chapter.interactor.UpdateChapter,
+        downloadManagerLazy: Lazy<DownloadManager>,
+    ) : this(
+        context = context,
+        sourceManager = sourceManager,
+        translationPreferences = translationPreferences,
+        translationEngineManager = translationEngineManager,
+        downloadProvider = downloadProvider,
+        downloadCache = downloadCache,
+        translatedChapterRepository = translatedChapterRepository,
+        getManga = getManga,
+        getChapter = getChapter,
+        updateChapter = updateChapter,
+        downloadManagerLazy = downloadManagerLazy,
+        marker = Unit,
+    )
+
+    constructor(
+        context: Context,
+        sourceManager: SourceManager,
+        translationPreferences: TranslationPreferences,
+        translationEngineManager: TranslationEngineManager,
+        downloadProvider: DownloadProvider,
+        downloadCache: DownloadCache,
+        translatedChapterRepository: TranslatedChapterRepository,
+        getManga: GetManga,
+        getChapter: GetChapter,
+        updateChapter: tachiyomi.domain.chapter.interactor.UpdateChapter,
+    ) : this(
+        context = context,
+        sourceManager = sourceManager,
+        translationPreferences = translationPreferences,
+        translationEngineManager = translationEngineManager,
+        downloadProvider = downloadProvider,
+        downloadCache = downloadCache,
+        translatedChapterRepository = translatedChapterRepository,
+        getManga = getManga,
+        getChapter = getChapter,
+        updateChapter = updateChapter,
+        downloadManagerLazy = null,
+        marker = Unit,
+    )
+
     // Lazy-loaded to avoid circular dependency during initialization
-    private val downloadManager: DownloadManager by lazy { Injekt.get() }
+    private val downloadManager: DownloadManager get() = checkNotNull(downloadManagerLazy).value
     private val chapterContentReader: ChapterContentReader by lazy { ChapterContentReader(context, downloadProvider) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

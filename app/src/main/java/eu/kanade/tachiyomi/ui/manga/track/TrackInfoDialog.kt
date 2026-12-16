@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.manga.track
 
-import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,14 +31,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.icerock.moko.resources.StringResource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.domain.track.interactor.RefreshTracks
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.ui.UiPreferences
@@ -61,6 +64,8 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -70,7 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
@@ -86,8 +91,6 @@ import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.material.AlertDialogContent
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -101,15 +104,11 @@ data class TrackInfoDialogHomeScreen(
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-                set(Model.SOURCE_ID_KEY, sourceId)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(mangaId, sourceId)
+        }
 
-        val dateFormat = remember { UiPreferences.dateFormat(Injekt.get<UiPreferences>().dateFormat.get()) }
+        val dateFormat = remember { UiPreferences.dateFormat(context.appGraph.uiPreferences.dateFormat.get()) }
         val state by viewModel.state.collectAsState()
 
         TrackInfoDialogHome(
@@ -200,24 +199,28 @@ data class TrackInfoDialogHomeScreen(
         }
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        private val sourceId: Long,
-        private val getTracks: GetTracks = Injekt.get(),
-    ) : StateViewModel<Model.State>(State()) {
+        @Assisted private val mangaId: Long,
+        @Assisted private val sourceId: Long,
+        private val context: Context,
+        private val getTracks: GetTracks,
+        private val refreshTracks: RefreshTracks,
+        private val trackerManager: TrackerManager,
+        private val sourceManager: SourceManager,
+    ) : ViewModel() {
 
-        companion object {
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-            val SOURCE_ID_KEY = CreationExtras.Key<Long>()
+        val state: StateFlow<State>
+            field = MutableStateFlow(State())
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        mangaId = get(MANGA_ID_KEY)!!,
-                        sourceId = get(SOURCE_ID_KEY)!!,
-                    )
-                }
-            }
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(
+                mangaId: Long,
+                sourceId: Long,
+            ): Model
         }
 
         init {
@@ -230,14 +233,11 @@ data class TrackInfoDialogHomeScreen(
                     .catch { logcat(LogPriority.ERROR, it) }
                     .distinctUntilChanged()
                     .map { it.mapToTrackItem() }
-                    .collectLatest { trackItems -> mutableState.update { it.copy(trackItems = trackItems) } }
+                    .collectLatest { trackItems -> state.update { it.copy(trackItems = trackItems) } }
             }
         }
 
         private suspend fun refreshTrackers() {
-            val refreshTracks = Injekt.get<RefreshTracks>()
-            val context = Injekt.get<Application>()
-
             refreshTracks.await(mangaId)
                 .filter { it.first != null }
                 .forEach { (track, e) ->
@@ -263,8 +263,7 @@ data class TrackInfoDialogHomeScreen(
         }
 
         private fun List<Track>.mapToTrackItem(): List<TrackItem> {
-            val trackerManager = Injekt.get<TrackerManager>()
-            val source = Injekt.get<SourceManager>().getOrStub(sourceId)
+            val source = sourceManager.getOrStub(sourceId)
             val isNovel = source.isNovelSource()
 
             // Get appropriate trackers based on source type
@@ -284,7 +283,7 @@ data class TrackInfoDialogHomeScreen(
     }
 }
 
-private data class TrackStatusSelectorScreen(
+internal data class TrackStatusSelectorScreen(
     private val track: Track,
     private val serviceId: Long,
 ) : Screen() {
@@ -292,13 +291,9 @@ private data class TrackStatusSelectorScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(track, serviceId)
+        }
         val state by viewModel.state.collectAsState()
         TrackStatusSelector(
             selection = state.selection,
@@ -312,23 +307,23 @@ private data class TrackStatusSelectorScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val track: Track,
-        private val tracker: Tracker,
-    ) : StateViewModel<Model.State>(State(track.status)) {
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        trackerManager: TrackerManager,
+    ) : ViewModel() {
 
-        companion object {
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        track = get(TRACK_KEY)!!,
-                        tracker = get(TRACKER_KEY)!!,
-                    )
-                }
-            }
+        val state: StateFlow<State>
+            field = MutableStateFlow(State(track.status))
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(track: Track, serviceId: Long): Model
         }
 
         fun getSelections(): Map<Long, StringResource?> {
@@ -336,7 +331,7 @@ private data class TrackStatusSelectorScreen(
         }
 
         fun setSelection(selection: Long) {
-            mutableState.update { it.copy(selection = selection) }
+            state.update { it.copy(selection = selection) }
         }
 
         fun setStatus() {
@@ -352,7 +347,7 @@ private data class TrackStatusSelectorScreen(
     }
 }
 
-private data class TrackChapterSelectorScreen(
+internal data class TrackChapterSelectorScreen(
     private val track: Track,
     private val serviceId: Long,
 ) : Screen() {
@@ -360,13 +355,9 @@ private data class TrackChapterSelectorScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(track, serviceId)
+        }
         val state by viewModel.state.collectAsState()
 
         TrackChapterSelector(
@@ -381,23 +372,23 @@ private data class TrackChapterSelectorScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val track: Track,
-        private val tracker: Tracker,
-    ) : StateViewModel<Model.State>(State(track.lastChapterRead.toInt())) {
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        trackerManager: TrackerManager,
+    ) : ViewModel() {
 
-        companion object {
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        track = get(TRACK_KEY)!!,
-                        tracker = get(TRACKER_KEY)!!,
-                    )
-                }
-            }
+        val state: StateFlow<State>
+            field = MutableStateFlow(State(track.lastChapterRead.toInt()))
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(track: Track, serviceId: Long): Model
         }
 
         fun getRange(): Iterable<Int> {
@@ -410,7 +401,7 @@ private data class TrackChapterSelectorScreen(
         }
 
         fun setSelection(selection: Int) {
-            mutableState.update { it.copy(selection = selection) }
+            state.update { it.copy(selection = selection) }
         }
 
         fun setChapter() {
@@ -426,7 +417,7 @@ private data class TrackChapterSelectorScreen(
     }
 }
 
-private data class TrackScoreSelectorScreen(
+internal data class TrackScoreSelectorScreen(
     private val track: Track,
     private val serviceId: Long,
 ) : Screen() {
@@ -434,13 +425,9 @@ private data class TrackScoreSelectorScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(track, serviceId)
+        }
         val state by viewModel.state.collectAsState()
 
         TrackScoreSelector(
@@ -455,23 +442,23 @@ private data class TrackScoreSelectorScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val track: Track,
-        private val tracker: Tracker,
-    ) : StateViewModel<Model.State>(State(tracker.displayScore(track))) {
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        trackerManager: TrackerManager,
+    ) : ViewModel() {
 
-        companion object {
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        track = get(TRACK_KEY)!!,
-                        tracker = get(TRACKER_KEY)!!,
-                    )
-                }
-            }
+        val state: StateFlow<State>
+            field = MutableStateFlow(State(tracker.displayScore(track)))
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(track: Track, serviceId: Long): Model
         }
 
         fun getSelections(): List<String> {
@@ -479,7 +466,7 @@ private data class TrackScoreSelectorScreen(
         }
 
         fun setSelection(selection: String) {
-            mutableState.update { it.copy(selection = selection) }
+            state.update { it.copy(selection = selection) }
         }
 
         fun setScore() {
@@ -495,7 +482,7 @@ private data class TrackScoreSelectorScreen(
     }
 }
 
-private data class TrackDateSelectorScreen(
+internal data class TrackDateSelectorScreen(
     private val track: Track,
     private val serviceId: Long,
     private val start: Boolean,
@@ -551,14 +538,9 @@ private data class TrackDateSelectorScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-                set(Model.START_KEY, start)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(track, serviceId, start)
+        }
 
         val canRemove = if (start) {
             track.startDate != null
@@ -582,26 +564,21 @@ private data class TrackDateSelectorScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val track: Track,
-        private val tracker: Tracker,
-        private val start: Boolean,
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        @Assisted private val start: Boolean,
+        trackerManager: TrackerManager,
     ) : ViewModel() {
 
-        companion object {
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
-            val START_KEY = CreationExtras.Key<Boolean>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        track = get(TRACK_KEY) as Track,
-                        tracker = get(TRACKER_KEY) as Tracker,
-                        start = get(START_KEY) as Boolean,
-                    )
-                }
-            }
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(track: Track, serviceId: Long, start: Boolean): Model
         }
 
         // In UTC
@@ -632,7 +609,7 @@ private data class TrackDateSelectorScreen(
     }
 }
 
-private data class TrackDateRemoverScreen(
+internal data class TrackDateRemoverScreen(
     private val track: Track,
     private val serviceId: Long,
     private val start: Boolean,
@@ -641,14 +618,9 @@ private data class TrackDateRemoverScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-                set(Model.START_KEY, start)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(track, serviceId, start)
+        }
         AlertDialogContent(
             modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
             icon = {
@@ -698,26 +670,21 @@ private data class TrackDateRemoverScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val track: Track,
-        private val tracker: Tracker,
-        private val start: Boolean,
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        @Assisted private val start: Boolean,
+        trackerManager: TrackerManager,
     ) : ViewModel() {
 
-        companion object {
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
-            val START_KEY = CreationExtras.Key<Boolean>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        track = get(TRACK_KEY) as Track,
-                        tracker = get(TRACKER_KEY) as Tracker,
-                        start = get(START_KEY) as Boolean,
-                    )
-                }
-            }
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(track: Track, serviceId: Long, start: Boolean): Model
         }
 
         fun getServiceName() = tracker.name
@@ -745,16 +712,9 @@ data class TrackerSearchScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-                set(Model.CURRENT_URL_KEY, currentUrl)
-                set(Model.INITIAL_QUERY_KEY, initialQuery)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-                set(Model.SOURCE_ID_KEY, sourceId)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(mangaId, currentUrl, initialQuery, serviceId, sourceId)
+        }
 
         val state by viewModel.state.collectAsState()
 
@@ -777,32 +737,34 @@ data class TrackerSearchScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        private val currentUrl: String?,
-        initialQuery: String,
-        private val tracker: Tracker,
-        private val sourceId: Long,
-    ) : StateViewModel<Model.State>(State()) {
+        @Assisted private val mangaId: Long,
+        @Assisted private val currentUrl: String?,
+        @Assisted initialQuery: String,
+        @Assisted serviceId: Long,
+        @Assisted private val sourceId: Long,
+        trackerManager: TrackerManager,
+        private val sourceManager: SourceManager,
+        private val getManga: GetManga,
+    ) : ViewModel() {
 
-        companion object {
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-            val CURRENT_URL_KEY = CreationExtras.Key<String?>()
-            val INITIAL_QUERY_KEY = CreationExtras.Key<String>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
-            val SOURCE_ID_KEY = CreationExtras.Key<Long>()
+        val state: StateFlow<State>
+            field = MutableStateFlow(State())
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        mangaId = get(MANGA_ID_KEY)!!,
-                        currentUrl = get(CURRENT_URL_KEY),
-                        initialQuery = get(INITIAL_QUERY_KEY)!!,
-                        tracker = get(TRACKER_KEY)!!,
-                        sourceId = get(SOURCE_ID_KEY)!!,
-                    )
-                }
-            }
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(
+                mangaId: Long,
+                currentUrl: String?,
+                initialQuery: String,
+                serviceId: Long,
+                sourceId: Long,
+            ): Model
         }
 
         private var searchJob: Job? = null
@@ -810,7 +772,7 @@ data class TrackerSearchScreen(
         val supportsPrivateTracking = tracker.supportsPrivateTracking
 
         private val isNovelSource: Boolean by lazy {
-            Injekt.get<SourceManager>().getOrStub(sourceId).isNovelSource()
+            sourceManager.getOrStub(sourceId).isNovelSource()
         }
 
         init {
@@ -820,13 +782,13 @@ data class TrackerSearchScreen(
             }
             // Load alt titles from local manga record.
             viewModelScope.launchNonCancellable {
-                val manga = Injekt.get<GetManga>().await(mangaId)
+                val manga = getManga.await(mangaId)
                 val titles = manga?.alternativeTitles
                     ?.filter { it.isNotBlank() }
                     ?.distinct()
                     ?.sorted()
                     .orEmpty()
-                mutableState.update { it.copy(altTitles = titles) }
+                state.update { it.copy(altTitles = titles) }
             }
         }
 
@@ -834,7 +796,7 @@ data class TrackerSearchScreen(
             searchJob?.cancel()
             searchJob = viewModelScope.launch {
                 // To show loading state
-                mutableState.update { it.copy(queryResult = null, selected = null) }
+                state.update { it.copy(queryResult = null, selected = null) }
 
                 val result = withIOContext {
                     try {
@@ -850,7 +812,7 @@ data class TrackerSearchScreen(
                         Result.failure(e)
                     }
                 }
-                mutableState.update { oldState ->
+                state.update { oldState ->
                     oldState.copy(
                         queryResult = result,
                         selected = result.getOrNull()?.find { it.tracking_url == currentUrl },
@@ -864,7 +826,7 @@ data class TrackerSearchScreen(
         }
 
         fun updateSelection(selected: TrackSearch) {
-            mutableState.update { it.copy(selected = selected) }
+            state.update { it.copy(selected = selected) }
         }
 
         @Immutable
@@ -876,7 +838,7 @@ data class TrackerSearchScreen(
     }
 }
 
-private data class TrackerRemoveScreen(
+internal data class TrackerRemoveScreen(
     private val mangaId: Long,
     private val track: Track,
     private val serviceId: Long,
@@ -885,14 +847,9 @@ private data class TrackerRemoveScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-                set(Model.TRACK_KEY, track)
-                set(Model.TRACKER_KEY, Injekt.get<TrackerManager>().get(serviceId)!!)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(mangaId, track, serviceId)
+        }
         val serviceName = viewModel.getName()
         var removeRemoteTrack by remember { mutableStateOf(false) }
         AlertDialogContent(
@@ -955,27 +912,26 @@ private data class TrackerRemoveScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        private val track: Track,
-        private val tracker: Tracker,
-        private val deleteTrack: DeleteTrack = Injekt.get(),
+        @Assisted private val mangaId: Long,
+        @Assisted private val track: Track,
+        @Assisted serviceId: Long,
+        trackerManager: TrackerManager,
+        private val deleteTrack: DeleteTrack,
     ) : ViewModel() {
 
-        companion object {
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-            val TRACK_KEY = CreationExtras.Key<Track>()
-            val TRACKER_KEY = CreationExtras.Key<Tracker>()
+        private val tracker: Tracker = trackerManager.get(serviceId)!!
 
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(
-                        mangaId = get(MANGA_ID_KEY) as Long,
-                        track = get(TRACK_KEY) as Track,
-                        tracker = get(TRACKER_KEY) as Tracker,
-                    )
-                }
-            }
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(
+                mangaId: Long,
+                track: Track,
+                serviceId: Long,
+            ): Model
         }
 
         fun getName() = tracker.name

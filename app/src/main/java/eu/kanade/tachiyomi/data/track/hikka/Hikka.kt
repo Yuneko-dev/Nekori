@@ -9,9 +9,7 @@ import eu.kanade.tachiyomi.data.track.hikka.dto.HKOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
-import kotlinx.serialization.json.Json
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 class Hikka(id: Long) : BaseTracker(id, "Hikka"), DeletableTracker {
@@ -31,11 +29,9 @@ class Hikka(id: Long) : BaseTracker(id, "Hikka"), DeletableTracker {
         private const val SEARCH_ID_PREFIX = "id:"
     }
 
-    private val json: Json by injectLazy()
+    private val interceptor by lazy { HikkaInterceptor(this, json) }
 
-    private val interceptor by lazy { HikkaInterceptor(this) }
-
-    private val api by lazy { HikkaApi(id, client, interceptor) }
+    private val api by lazy { HikkaApi(id, client, interceptor, json) }
 
     override val supportsReadingDates: Boolean = true
 

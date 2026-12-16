@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.download.video
 import android.content.Context
 import android.os.SystemClock
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
@@ -26,16 +27,23 @@ import org.jsoup.nodes.Document
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicLong
 
-internal class VideoChapterDownloader(
+internal class VideoChapterDownloader private constructor(
     context: Context,
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
-    private val userAgent: String = Injekt.get<NetworkHelper>().defaultUserAgentProvider(),
+    private val client: OkHttpClient,
+    private val userAgent: String,
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        networkHelper: NetworkHelper,
+    ) : this(
+        context = context,
+        client = networkHelper.client,
+        userAgent = networkHelper.defaultUserAgentProvider(),
+    )
     private val context = context.applicationContext
 
     suspend fun download(

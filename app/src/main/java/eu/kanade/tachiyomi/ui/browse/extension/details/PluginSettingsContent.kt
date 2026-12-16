@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.LocalPreferenceWrapText
@@ -33,6 +34,7 @@ import eu.kanade.presentation.more.settings.widget.PreferenceGroupHeader
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
+import mihon.app.di.appGraph
 import mihon.presentation.source.PluginColorDialog
 import mihon.presentation.source.PluginDateTimeDialog
 import mihon.presentation.source.PluginInputField
@@ -51,8 +53,6 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 internal fun PluginSettingsContent(
@@ -61,8 +61,9 @@ internal fun PluginSettingsContent(
     padding: PaddingValues,
     onForwarding: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val state by model.state.collectAsState()
-    val preferences = remember { Injekt.get<LibraryPreferences>() }
+    val preferences = remember(context) { context.appGraph.libraryPreferences }
     val reversed by preferences.reversedChapterSources.changes().collectAsState(
         preferences.reversedChapterSources.get(),
     )

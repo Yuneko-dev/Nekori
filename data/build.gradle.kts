@@ -4,6 +4,7 @@ plugins {
 
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.sqldelight)
+    alias(libs.plugins.metro)
 }
 
 android {
@@ -31,14 +32,16 @@ dependencies {
     implementation(projects.sourceApi)
     implementation(projects.domain)
     implementation(projects.core.common)
+    implementation(projects.core.metro)
 
     implementation(libs.unifile)
+    implementation(libs.metro.runtime)
+    implementation(libs.androidx.core)
     implementation(libs.kotlinx.serialization.json)
-
-    implementation(libs.injekt)
 
     implementation(libs.kotlinx.datetime)
 
+    implementation(libs.androidx.sqlite.bundled)
     api(libs.bundles.sqldelight)
 
     testImplementation(libs.bundles.test)

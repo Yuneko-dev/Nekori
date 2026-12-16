@@ -9,10 +9,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.TabbedScreen
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.R
@@ -57,9 +57,9 @@ data object BrowseTab : Tab {
     @Composable
     override fun Content() {
         val context = LocalContext.current
-        val sourcesViewModel = viewModel<NovelSourcesViewModel>()
+        val sourcesViewModel = metroViewModel<NovelSourcesViewModel>()
         val sourcesState by sourcesViewModel.state.collectAsState()
-        val extensionsViewModel = viewModel<NovelExtensionsViewModel>()
+        val extensionsViewModel = metroViewModel<NovelExtensionsViewModel>()
         val extensionsState by extensionsViewModel.state.collectAsState()
         val sourcesTabIndex = 0
         val extensionsTabIndex = 1

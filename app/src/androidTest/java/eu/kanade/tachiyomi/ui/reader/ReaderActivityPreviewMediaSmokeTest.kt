@@ -9,19 +9,17 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.domain.source.interactor.GetIncognitoState
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -110,7 +108,7 @@ class ReaderActivityPreviewMediaSmokeTest {
             awaitState(reader) { it["ready"] == "true" && it["chapterIds"] == "-2" }
 
             val readerActivity = activity as ReaderActivity
-            val incognito = Injekt.get<GetIncognitoState>().await(readerActivity.viewModel.getSource()?.id)
+            val incognito = context.appGraph.getIncognitoState.await(readerActivity.viewModel.getSource()?.id)
             loadEditedChapter(readerActivity, "mpd", WIDEVINE_MANIFEST, mode = "manual")
             val videoState = awaitState(reader) {
                 it["ready"] == "true" && it["videoType"] == "mpd" && it["player"] == "true"

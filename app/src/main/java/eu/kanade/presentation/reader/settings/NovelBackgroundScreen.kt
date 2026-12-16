@@ -29,10 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.PreferenceScreen
@@ -42,18 +42,18 @@ import eu.kanade.tachiyomi.ui.reader.setting.NovelBackgroundSettings
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.setBackgroundSettings
 import eu.kanade.tachiyomi.util.system.toast
+import mihon.app.di.appGraph
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class NovelBackgroundManagerScreen : Screen {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val preferences = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val preferences = remember { context.appGraph.readerPreferences }
         NovelBackgroundScreen(preferences) { navigator.pop() }
     }
 }
@@ -61,7 +61,7 @@ class NovelBackgroundManagerScreen : Screen {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NovelBackgroundScreen(preferences: ReaderPreferences, onBack: () -> Unit) {
-    val model = viewModel<ReaderBackgroundViewModel>()
+    val model = metroViewModel<ReaderBackgroundViewModel>()
     val images by model.images.collectAsState()
     val busy by model.busy.collectAsState()
     val failed by model.failed.collectAsState()

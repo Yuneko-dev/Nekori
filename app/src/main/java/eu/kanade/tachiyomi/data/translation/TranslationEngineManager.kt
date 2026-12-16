@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data.translation
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.translation.engine.DeepLTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.GoogleTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.GoogleTranslateScraperEngine
@@ -14,8 +17,6 @@ import tachiyomi.domain.translation.model.TranslationPurpose
 import tachiyomi.domain.translation.model.TranslationRequest
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Resolves each [TranslationPurpose] to its configured engine and executes translations.
@@ -23,23 +24,26 @@ import uy.kohesive.injekt.api.get
  * Resolution lives here rather than in a separate interactor because this class already owns engine
  * selection; a resolver would need the same dependencies and add an indirection for one caller.
  */
+@SingleIn(AppScope::class)
 class TranslationEngineManager(
-    private val preferences: TranslationPreferences = Injekt.get(),
-    private val aiSettings: AiSettingsStore = Injekt.get(),
-    private val providedEngines: List<TranslationEngine>? = null,
+    private val preferences: TranslationPreferences,
+    private val aiSettings: AiSettingsStore,
+    val engines: List<TranslationEngine>,
 ) {
-    /**
-     * List of all available translation engines.
-     */
-    val engines: List<TranslationEngine> by lazy {
-        providedEngines ?: listOf(
-            GoogleTranslateScraperEngine(),
-            LlmTranslationEngine(),
-            LibreTranslateEngine(),
-            DeepLTranslateEngine(),
-            GoogleTranslateEngine(),
-        )
-    }
+    @Inject
+    constructor(
+        preferences: TranslationPreferences,
+        aiSettings: AiSettingsStore,
+        googleFree: GoogleTranslateScraperEngine,
+        llm: LlmTranslationEngine,
+        libre: LibreTranslateEngine,
+        deepL: DeepLTranslateEngine,
+        googleCloud: GoogleTranslateEngine,
+    ) : this(
+        preferences = preferences,
+        aiSettings = aiSettings,
+        engines = listOf(googleFree, llm, libre, deepL, googleCloud),
+    )
 
     /** Engine and execution settings captured for one operation/chapter. */
     data class Resolved(

@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.model.SChapter
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -64,10 +65,6 @@ import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Instant
@@ -77,7 +74,6 @@ import tachiyomi.data.Manga as SqlManga
 /** Real canonical page parsing and native consumption; the isolation case also uses the real SQL repository. */
 class JsSourceChapterPageSyncTest {
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var runtime: JsRuntime
     private lateinit var applicationScope: CoroutineScope
     private lateinit var source: JsSource
@@ -90,22 +86,16 @@ class JsSourceChapterPageSyncTest {
 
     @BeforeEach
     fun setup() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar())
         runtime = mockk()
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val network = mockk<NetworkHelper>()
-        every { network.domainForwarding } returns mockk()
-        Injekt.addSingleton(runtime)
-        Injekt.addSingleton(applicationScope)
-        Injekt.addSingleton(network)
+        val domainForwarding = mockk<DomainForwarding>()
         coEvery { runtime.call(any(), any()) } coAnswers {
             val call = RpcCall(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject)
             calls += call
             if (call.method == "plugin.load") canonicalMetadata() else respond(call)
         }
         source = JsSource(
-            InstalledJsPlugin(
+            installedPlugin = InstalledJsPlugin(
                 plugin = JsPlugin(
                     id = PLUGIN_ID,
                     name = "Chapter page sync test",
@@ -118,6 +108,9 @@ class JsSourceChapterPageSyncTest {
                 installedVersion = "1",
                 repositoryUrl = "https://source.example/plugins.json",
             ),
+            hermesRuntime = runtime,
+            applicationScope = applicationScope,
+            domainForwarding = domainForwarding,
         )
         manga = Manga.create().copy(
             id = 1L,
@@ -135,7 +128,6 @@ class JsSourceChapterPageSyncTest {
     @AfterEach
     fun teardown() {
         applicationScope.cancel()
-        Injekt = previousInjekt
     }
 
     @Test

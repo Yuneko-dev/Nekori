@@ -21,10 +21,6 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.translation.model.TranslatedChapter
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 import java.io.IOException
 
@@ -32,10 +28,10 @@ class TranslationsPortableMigratorTest {
     @TempDir
     lateinit var root: File
 
-    private lateinit var previous: InjektScope
     private val translations = mockk<TranslatedChapterRepository>(relaxUnitFun = true)
     private val chapters = mockk<ChapterRepository>()
     private val locator = TranslationLocator("Source (JS)", "Novel", "Chapter", "//opaque/#part")
+    private lateinit var migrator: TranslationsPortableMigrator
 
     @BeforeEach
     fun setup() {
@@ -47,19 +43,7 @@ class TranslationsPortableMigratorTest {
         every { source.toString() } returns "Source (JS)"
         val sources = mockk<SourceManager> { every { getOrStub(3) } returns source }
         val storage = mockk<StorageManager> { every { getTranslationsDirectory() } returns UniFile.fromFile(root) }
-        previous = Injekt
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton(storage)
-            it.addSingleton(translations)
-            it.addSingleton(chapters)
-            it.addSingleton(mangas)
-            it.addSingleton(sources)
-        }
-    }
-
-    @AfterEach
-    fun reset() {
-        Injekt = previous
+        migrator = TranslationsPortableMigrator(storage, translations, chapters, mangas, sources)
     }
 
     @Test
@@ -71,14 +55,14 @@ class TranslationsPortableMigratorTest {
             writeText("already portable")
         }
 
-        TranslationsPortableMigrator.run() shouldBe 2
+        migrator.run() shouldBe 2
         coVerify(exactly = 1) {
             translations.upsertTranslation(locator, TranslatedChapter(0, 0, "pt-BR", "llm", "<p>ola</p>", -42))
         }
         coVerify(exactly = 1) {
             translations.upsertTmpTranslation(locator, TranslatedChapter(0, 0, "vi", "unknown", "partial text", 0))
         }
-        TranslationsPortableMigrator.run() shouldBe 0
+        migrator.run() shouldBe 0
         portable.readText() shouldBe "already portable"
     }
 
@@ -89,12 +73,12 @@ class TranslationsPortableMigratorTest {
         coEvery { chapters.getChapterById(9) } returns null
         coEvery { translations.upsertTranslation(any(), any()) } throws IOException("write failed")
 
-        TranslationsPortableMigrator.run() shouldBe 0
+        migrator.run() shouldBe 0
         retry.readText() shouldBe "keep this"
         orphan.exists() shouldBe false
 
         coEvery { translations.upsertTranslation(any(), any()) } returns Unit
-        TranslationsPortableMigrator.run() shouldBe 1
+        migrator.run() shouldBe 1
         retry.exists() shouldBe false
     }
 }

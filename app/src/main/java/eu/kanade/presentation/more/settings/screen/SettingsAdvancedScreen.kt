@@ -61,23 +61,18 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import okhttp3.Headers
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.data.DatabaseMaintenance
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
-import tachiyomi.domain.manga.interactor.ResetViewerFlags
-import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
@@ -93,9 +88,9 @@ object SettingsAdvancedScreen : SearchableSettings {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
 
-        val networkPreferences = remember { Injekt.get<NetworkPreferences>() }
-        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
-        val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
+        val networkPreferences = remember(context) { context.appGraph.networkPreferences }
+        val libraryPreferences = remember(context) { context.appGraph.libraryPreferences }
+        val novelDownloadPreferences = remember(context) { context.appGraph.novelDownloadPreferences }
 
         val libraryPageSize by libraryPreferences.experimentalLibraryPageSize.collectAsState()
 
@@ -105,7 +100,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                 subtitle = stringResource(MR.strings.pref_dump_crash_logs_summary),
                 onClick = {
                     scope.launch {
-                        CrashLogUtil(context).dumpLogs()
+                        context.appGraph.crashLogUtil.dumpLogs()
                     }
                 },
             ),
@@ -203,7 +198,8 @@ object SettingsAdvancedScreen : SearchableSettings {
 
     @Composable
     private fun getNovelReaderGroup(): Preference.PreferenceGroup {
-        val readerPreferences = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val readerPreferences = remember(context) { context.appGraph.readerPreferences }
         val devToolsEnabled by readerPreferences.novelWebViewDevTools.collectAsState()
 
         return Preference.PreferenceGroup(
@@ -298,7 +294,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+        val libraryPreferences = remember(context) { context.appGraph.libraryPreferences }
         var showDeleteTranslationsDialog by remember { mutableStateOf(false) }
         var portableMigrationRunning by remember { mutableStateOf(false) }
         var showResetSettingsDialog by remember { mutableStateOf(false) }
@@ -315,7 +311,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                         onClick = {
                             scope.launch {
                                 try {
-                                    Injekt.get<TranslatedChapterRepository>().deleteAll()
+                                    context.appGraph.translatedChapterRepository.deleteAll()
                                     context.toast(TDMR.strings.pref_all_translations_deleted)
                                     showDeleteTranslationsDialog = false
                                 } catch (e: CancellationException) {
@@ -387,7 +383,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_invalidate_download_cache),
                     subtitle = stringResource(MR.strings.pref_invalidate_download_cache_summary),
                     onClick = {
-                        Injekt.get<DownloadCache>().invalidateCache()
+                        context.appGraph.downloadCache.invalidateCache()
                         context.toast(MR.strings.download_cache_invalidated)
                     },
                 ),
@@ -402,7 +398,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     onClick = {
                         scope.launch {
                             try {
-                                val stats = Injekt.get<DatabaseMaintenance>().getDetailedDatabaseStats()
+                                val stats = context.appGraph.databaseMaintenance.getDetailedDatabaseStats()
 
                                 val totalSize = (stats["total_size_bytes"] as? Long) ?: 0L
                                 val freelistSize = (stats["freelist_size_bytes"] as? Long) ?: 0L
@@ -527,7 +523,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                             portableMigrationRunning = true
                             scope.launch {
                                 val count = try {
-                                    QuotesPortableMigrator.run()
+                                    context.appGraph.quotesPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
                                     withUIContext { context.toast(TDMR.strings.pref_portable_migration_error) }
@@ -552,7 +548,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                             portableMigrationRunning = true
                             scope.launch {
                                 val count = try {
-                                    TranslationsPortableMigrator.run()
+                                    context.appGraph.translationsPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
                                     withUIContext { context.toast(TDMR.strings.pref_portable_migration_error) }
@@ -612,7 +608,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 }
 
                                 // Clear translation temp (.tmp) files
-                                val translationRepo = Injekt.get<TranslatedChapterRepository>()
+                                val translationRepo = context.appGraph.translatedChapterRepository
                                 clearedSize += translationRepo.clearTmpFiles()
 
                                 val sizeString = when {
@@ -641,7 +637,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.settings_advanced_normalize_tags_summary),
                     onClick = {
                         scope.launch {
-                            val count = Injekt.get<MangaRepository>().normalizeAllTags()
+                            val count = context.appGraph.mangaRepository.normalizeAllTags()
                             withUIContext {
                                 context.toast(
                                     context.contextStringResource(
@@ -673,7 +669,7 @@ object SettingsAdvancedScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
-        val networkHelper = remember { Injekt.get<NetworkHelper>() }
+        val networkHelper = remember(context) { context.appGraph.networkHelper }
         val navigator = LocalNavigator.currentOrThrow
 
         val userAgentPref = networkPreferences.defaultUserAgent
@@ -814,7 +810,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     subtitle = stringResource(MR.strings.pref_reset_viewer_flags_summary),
                     onClick = {
                         scope.launchNonCancellable {
-                            val success = Injekt.get<ResetViewerFlags>().await()
+                            val success = context.appGraph.resetViewerFlags.await()
                             withUIContext {
                                 val message = if (success) {
                                     MR.strings.pref_reset_viewer_flags_success

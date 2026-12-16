@@ -1,9 +1,14 @@
 package eu.kanade.tachiyomi.discord
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 
+@Inject
+@SingleIn(AppScope::class)
 class SensitiveContentPolicy(
     private val getIncognitoState: GetIncognitoState,
     private val securityPreferences: SecurityPreferences,

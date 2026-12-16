@@ -6,16 +6,21 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
 import androidx.paging.map
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
@@ -54,7 +59,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import logcat.logcat
-import mihon.core.viewmodel.StateViewModel
 import mihon.data.source.PluginSourcePagingSource
 import mihon.domain.source.CanonicalPluginPresets
 import mihon.presentation.source.PluginSuggestions
@@ -82,6 +86,7 @@ import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
@@ -95,53 +100,49 @@ import tachiyomi.domain.translation.model.TranslationRequest
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 
+@AssistedInject
 class BrowseSourceViewModel(
-    private val sourceId: Long,
-    listingQuery: String?,
-    sourceManager: SourceManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val getRemoteManga: GetRemoteManga = Injekt.get(),
-    private val getDuplicateLibraryManga: GetDuplicateLibraryManga = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getFavorites: GetFavorites = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val getIncognitoState: GetIncognitoState = Injekt.get(),
-    private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
-    private val translationEngineManager: TranslationEngineManager = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val inheritedSessionId: String? = null,
-    private val workflowSessions: PluginWorkflowSessions? = null,
-    private val mangaRepository: MangaRepository? = null,
-) : StateViewModel<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery))) {
+    @Assisted private val sourceId: Long,
+    @Assisted listingQuery: String?,
+    sourceManager: SourceManager,
+    private val sourcePreferences: SourcePreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val getRemoteManga: GetRemoteManga,
+    private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
+    private val getCategories: GetCategories,
+    private val setMangaCategories: SetMangaCategories,
+    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
+    private val getManga: GetManga,
+    private val getFavorites: GetFavorites,
+    private val getLibraryManga: GetLibraryManga,
+    private val updateManga: UpdateManga,
+    private val getIncognitoState: GetIncognitoState,
+    private val manageFilterPresets: ManageFilterPresets,
+    private val translationEngineManager: TranslationEngineManager,
+    private val translationPreferences: TranslationPreferences,
+    @Assisted private val inheritedSessionId: String?,
+    private val workflowSessions: PluginWorkflowSessions,
+    private val mangaRepository: MangaRepository,
+    private val networkToLocalManga: NetworkToLocalManga,
+) : ViewModel() {
 
-    private fun resolveMangaRepository(): MangaRepository = mangaRepository ?: Injekt.get()
+    val state: StateFlow<State>
+        field = MutableStateFlow(State(Listing.valueOf(listingQuery)))
 
-    companion object {
-        val SOURCE_ID_KEY = CreationExtras.Key<Long>()
-        val LISTING_QUERY_KEY = CreationExtras.Key<String?>()
-        val SESSION_ID_KEY = CreationExtras.Key<String?>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                BrowseSourceViewModel(
-                    sourceId = get(SOURCE_ID_KEY)!!,
-                    listingQuery = get(LISTING_QUERY_KEY),
-                    inheritedSessionId = get(SESSION_ID_KEY),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(
+            sourceId: Long,
+            listingQuery: String?,
+            inheritedSessionId: String? = null,
+        ): BrowseSourceViewModel
     }
 
     var displayMode by sourcePreferences.sourceDisplayMode.asState(viewModelScope)
@@ -228,7 +229,7 @@ class BrowseSourceViewModel(
         pluginLoadJob?.cancel()
         pluginSuggestions?.clear()
         val retry = state.value.takeIf { retryFilters && it.pluginFilterError }?.pluginBrowse
-        mutableState.update {
+        state.update {
             // An editor belongs to one schema; a late Apply must not submit its old options.
             it.copy(
                 dialog = it.dialog.takeUnless { dialog -> dialog == Dialog.Filter || dialog == Dialog.FilterPresets },
@@ -244,8 +245,7 @@ class BrowseSourceViewModel(
         pluginLoadJob = viewModelScope.launch {
             try {
                 if (pluginLease == null) {
-                    pluginLease =
-                        (workflowSessions ?: Injekt.get<PluginWorkflowSessions>()).acquire(plugin, inheritedSessionId)
+                    pluginLease = workflowSessions.acquire(plugin, inheritedSessionId)
                 }
                 if (pluginSuggestions == null) {
                     pluginSuggestions = PluginSuggestions(
@@ -264,7 +264,7 @@ class BrowseSourceViewModel(
                 val homepage = if (retry != null && stamp == failedFilterStamp) {
                     retry.homepage
                 } else {
-                    if (retry != null) mutableState.update { it.copy(pluginLoading = true) }
+                    if (retry != null) state.update { it.copy(pluginLoading = true) }
                     withIOContext { plugin.readHomepage(sessionId) }
                 }
                 val preset = manageFilterPresets.getPresets(sourceId).presets.firstOrNull { it.isDefault }
@@ -333,7 +333,7 @@ class BrowseSourceViewModel(
                         }
                         val filterError = !pending && schema == null
                         failedFilterStamp = stamp.takeIf { filterError }
-                        mutableState.value = result.copy(
+                        state.value = result.copy(
                             filtersInitialized = !pending,
                             pluginLoading = false,
                             pluginLoadError = false,
@@ -354,7 +354,7 @@ class BrowseSourceViewModel(
                 publish(schema)
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                withUIContext { mutableState.update { it.copy(pluginLoading = false, pluginLoadError = true) } }
+                withUIContext { state.update { it.copy(pluginLoading = false, pluginLoadError = true) } }
             }
         }
     }
@@ -429,7 +429,7 @@ class BrowseSourceViewModel(
 
     /** Only editor text, never sent to a source or stored in a preset. Includes off-screen fields. */
     internal fun setPluginUncommittedText(key: String, text: PluginPendingText?) {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(
                 pluginUncommittedText = if (text == null) {
                     state.pluginUncommittedText - key
@@ -504,7 +504,7 @@ class BrowseSourceViewModel(
                             transition(state)
                         }
                         filterInitializationUpdates.clear()
-                        mutableState.update {
+                        state.update {
                             // Keep unrelated live state, including whichever sheet is currently open.
                             it.copy(
                                 listing = replayed.listing,
@@ -576,7 +576,7 @@ class BrowseSourceViewModel(
             initialKey = startPage,
         ) {
             if (source is JsSource) {
-                PluginSourcePagingSource(source, requireNotNull(inputs.pluginRequest), sessionId)
+                PluginSourcePagingSource(source, requireNotNull(inputs.pluginRequest), sessionId, networkToLocalManga)
             } else {
                 prepareLocalNovelPagingSource(getRemoteManga(sourceId, inputs.query ?: "", inputs.filters), localPager)
             }
@@ -658,7 +658,7 @@ class BrowseSourceViewModel(
     }
 
     private fun clearLocalBrowseSelection() {
-        mutableState.update {
+        state.update {
             it.copy(selection = emptySet(), dialog = it.dialog.takeUnless { it is Dialog.ConfirmDeleteLocalNovels })
         }
     }
@@ -678,7 +678,7 @@ class BrowseSourceViewModel(
 
         if (source is JsSource) {
             updatePluginState { plugin -> plugin.reset(plugin.inputs.values) }
-            if (!state.value.pluginFormError) mutableState.update { it.copy(pluginUncommittedText = emptyMap()) }
+            if (!state.value.pluginFormError) state.update { it.copy(pluginUncommittedText = emptyMap()) }
             return
         }
 
@@ -739,7 +739,7 @@ class BrowseSourceViewModel(
         if (source is JsSource) {
             if (!state.value.pluginInputsReady) return
             updatePluginState(PluginBrowseState::openFilters)
-            mutableState.update { it.copy(dialog = Dialog.Filter, pluginUncommittedText = emptyMap()) }
+            state.update { it.copy(dialog = Dialog.Filter, pluginUncommittedText = emptyMap()) }
             return
         }
 
@@ -798,7 +798,7 @@ class BrowseSourceViewModel(
             }
             resetPluginPager()
             updatePluginState(PluginBrowseState::apply)
-            mutableState.update { it.copy(dialog = null, pluginFormError = false) }
+            state.update { it.copy(dialog = null, pluginFormError = false) }
             return
         }
         invalidateLocalBrowseSelection()
@@ -812,7 +812,7 @@ class BrowseSourceViewModel(
     fun dismissFilterDialog() {
         if (source is JsSource) {
             updatePluginState(PluginBrowseState::dismiss)
-            mutableState.update { it.copy(dialog = null, pluginUncommittedText = emptyMap()) }
+            state.update { it.copy(dialog = null, pluginUncommittedText = emptyMap()) }
             return
         }
         updateFilterState { BrowseSourcePresetState.dismiss(it) }
@@ -1061,7 +1061,7 @@ class BrowseSourceViewModel(
                         favorite,
                     ).getOrThrow()
                 }
-            mutableState.update { it.copy(pluginFormError = result.isFailure) }
+            state.update { it.copy(pluginFormError = result.isFailure) }
             refreshFilterPresets()
             return
         }
@@ -1103,7 +1103,7 @@ class BrowseSourceViewModel(
         val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
         if (source is JsSource) {
             updatePluginState { it.stage(preset.id, preset.searchQuery, pluginPresetValues(it, preset.filterState)) }
-            mutableState.update {
+            state.update {
                 it.copy(
                     dialog = Dialog.Filter,
                     pluginUncommittedText = if (it.pluginFormError) it.pluginUncommittedText else emptyMap(),
@@ -1143,7 +1143,7 @@ class BrowseSourceViewModel(
         if (source is CatalogueSource && !state.value.filtersInitialized && state.value.pluginBrowse == null) {
             filterInitializationUpdates += replay ?: transition
         }
-        mutableState.update(transition)
+        state.update(transition)
     }
 
     fun deleteFilterPreset(presetId: Long) {
@@ -1192,13 +1192,13 @@ class BrowseSourceViewModel(
 
     fun setDialog(dialog: Dialog?) {
         logcat(LogPriority.DEBUG) { "setDialog: ${dialog?.javaClass?.simpleName}" }
-        mutableState.update { it.copy(dialog = dialog) }
+        state.update { it.copy(dialog = dialog) }
     }
 
     fun setToolbarQuery(query: String?) {
         // This is only the unsubmitted toolbar draft; it does not transfer query ownership.
         if (source is JsSource) {
-            if (state.value.pluginBrowse == null) mutableState.update { it.copy(toolbarQuery = query) }
+            if (state.value.pluginBrowse == null) state.update { it.copy(toolbarQuery = query) }
             updatePluginState { it.copy(toolbarQuery = query) }
             return
         }
@@ -1258,7 +1258,7 @@ class BrowseSourceViewModel(
         if (!translationPreferences.translationEnabled().get()) return
         val newState = !state.value.translateTitles
         logcat(LogPriority.DEBUG) { "toggleTranslateTitles: $newState" }
-        mutableState.update { it.copy(translateTitles = newState) }
+        state.update { it.copy(translateTitles = newState) }
 
         if (newState) {
             translateCurrentTitles()
@@ -1283,13 +1283,13 @@ class BrowseSourceViewModel(
                 logcat { "Translation enabled: engine=${engine.name}, target=$targetLang" }
 
                 // Clear stale translations so items get re-translated with current settings
-                mutableState.update { it.copy(translatedTitles = emptyMap(), translationError = null) }
+                state.update { it.copy(translatedTitles = emptyMap(), translationError = null) }
                 runTitleTranslationWorker()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 logcat(LogPriority.ERROR) { "Failed to initialize translation: ${e.message}" }
                 pendingTranslationIds.clear()
-                mutableState.update {
+                state.update {
                     it.copy(translateTitles = false, translatingTitles = false, translationError = e.message)
                 }
             }
@@ -1309,7 +1309,7 @@ class BrowseSourceViewModel(
             val toTranslate = batch.filterNot { state.value.translatedTitles.containsKey(it.id) }.distinctBy { it.id }
             if (toTranslate.isEmpty()) continue
 
-            mutableState.update { it.copy(translatingTitles = true) }
+            state.update { it.copy(translatingTitles = true) }
             val result = translationEngineManager.translate(
                 TranslationPurpose.BROWSE_TITLE,
                 TranslationRequest(
@@ -1325,12 +1325,12 @@ class BrowseSourceViewModel(
                             ?.takeIf { it.isNotEmpty() && it != manga.title }
                             ?.let { manga.id to it }
                     }.toMap()
-                    mutableState.update { it.copy(translatedTitles = it.translatedTitles + translated) }
+                    state.update { it.copy(translatedTitles = it.translatedTitles + translated) }
                 }
                 is TranslationResult.Error -> error(result.message)
             }
             pendingTranslationIds.complete(toTranslate.map { it.id })
-            mutableState.update { it.copy(translatingTitles = false) }
+            state.update { it.copy(translatingTitles = false) }
             if (engine.isRateLimited) {
                 delay(translationPreferences.rateLimitDelayMs().get().toLong())
             }
@@ -1344,11 +1344,11 @@ class BrowseSourceViewModel(
             // Drain queued items so enabling again starts from the visible list.
         }
         pendingTranslationIds.clear()
-        mutableState.update { it.copy(translateTitles = false, translatingTitles = false) }
+        state.update { it.copy(translateTitles = false, translatingTitles = false) }
     }
 
     fun clearTranslationError() {
-        mutableState.update { it.copy(translationError = null) }
+        state.update { it.copy(translationError = null) }
     }
 
     /**
@@ -1370,11 +1370,11 @@ class BrowseSourceViewModel(
 
     // Mass Import / Selection Mode
     fun toggleSelectionMode() {
-        mutableState.update { it.copy(selectionMode = !it.selectionMode, selection = emptySet()) }
+        state.update { it.copy(selectionMode = !it.selectionMode, selection = emptySet()) }
     }
 
     fun toggleSelection(manga: Manga) {
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.toMutableSet()
             if (manga in newSelection) {
                 newSelection.remove(manga)
@@ -1408,23 +1408,23 @@ class BrowseSourceViewModel(
                 mangaList
             } else {
                 // Off-screen rows stop updating, so their favorite state can be out of date
-                val favoriteIds = resolveMangaRepository().getMangasByIds(mangaList.map { it.id })
+                val favoriteIds = mangaRepository.getMangasByIds(mangaList.map { it.id })
                     .filter { it.favorite }
                     .mapTo(HashSet()) { it.id }
                 mangaList.filter { it.id !in favoriteIds }
             }
-            mutableState.update {
+            state.update {
                 if (it.selectionMode) it.copy(selection = transform(it.selection, candidates)) else it
             }
         }
     }
 
     fun clearSelection() {
-        mutableState.update { it.copy(selection = emptySet()) }
+        state.update { it.copy(selection = emptySet()) }
     }
 
     fun openMassImportDialog() {
-        mutableState.update { it.copy(selection = emptySet(), selectionMode = false) }
+        state.update { it.copy(selection = emptySet(), selectionMode = false) }
         setDialog(null)
     }
 
@@ -1530,7 +1530,7 @@ class BrowseSourceViewModel(
                 }
             }
             // Clear selection and exit selection mode
-            mutableState.update { it.copy(selection = emptySet(), selectionMode = false) }
+            state.update { it.copy(selection = emptySet(), selectionMode = false) }
             setDialog(null)
         }
     }

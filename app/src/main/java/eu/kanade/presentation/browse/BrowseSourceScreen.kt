@@ -25,6 +25,7 @@ import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import kotlinx.coroutines.flow.StateFlow
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.manga.model.Manga
@@ -194,6 +195,7 @@ internal fun MissingSourceScreen(
     source: StubSource,
     navigateUp: () -> Unit,
 ) {
+    val context = LocalContext.current
     Scaffold(
         topBar = { scrollBehavior ->
             AppBar(
@@ -204,7 +206,10 @@ internal fun MissingSourceScreen(
         },
     ) { paddingValues ->
         EmptyScreen(
-            message = stringResource(MR.strings.source_not_installed, source.getNameForMangaInfo()),
+            message = stringResource(
+                MR.strings.source_not_installed,
+                source.getNameForMangaInfo(context.appGraph.sourcePreferences),
+            ),
             modifier = Modifier.padding(paddingValues),
         )
     }

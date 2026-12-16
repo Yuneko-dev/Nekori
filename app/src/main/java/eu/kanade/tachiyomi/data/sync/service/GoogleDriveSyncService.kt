@@ -21,6 +21,9 @@ import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import com.google.api.services.drive.model.File
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.backup.models.Backup
@@ -33,27 +36,23 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: SyncPreferences) : SyncService(
+class GoogleDriveSyncService(
+    context: Context,
+    json: Json,
+    syncPreferences: SyncPreferences,
+    private val googleDriveService: GoogleDriveService,
+    private val protoBuf: ProtoBuf,
+) : SyncService(
     context,
     json,
     syncPreferences,
 ) {
-    constructor(context: Context) : this(
-        context,
-        Json {
-            encodeDefaults = true
-            ignoreUnknownKeys = true
-        },
-        Injekt.get<SyncPreferences>(),
-    )
 
     enum class DeleteSyncDataStatus {
         NOT_INITIALIZED,
@@ -65,10 +64,6 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     private val appName = context.stringResource(MR.strings.app_name)
 
     private val remoteFileName = "${appName}_sync.proto.gz"
-
-    private val googleDriveService = GoogleDriveService(context)
-
-    private val protoBuf: ProtoBuf = Injekt.get()
 
     override suspend fun doSync(syncData: SyncData): Backup? {
         beforeSync()
@@ -247,13 +242,17 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     }
 }
 
-class GoogleDriveService(private val context: Context) {
+@Inject
+@SingleIn(AppScope::class)
+class GoogleDriveService(
+    private val context: Context,
+    private val syncPreferences: SyncPreferences,
+) {
     var driveService: Drive? = null
     companion object {
         val REDIRECT_URI: String = BuildConfig.GOOGLE_DRIVE_REDIRECT_URI
         val isConfigured: Boolean = BuildConfig.GOOGLE_DRIVE_CLIENT_ID.isNotBlank()
     }
-    private val syncPreferences = Injekt.get<SyncPreferences>()
 
     init {
         initGoogleDriveService()

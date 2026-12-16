@@ -3,6 +3,7 @@ package eu.kanade.domain.manga.interactor
 import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
 import eu.kanade.domain.manga.model.toSManga
 import kotlinx.coroutines.Dispatchers
@@ -16,20 +17,19 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.UUID
 
+@Inject
 class ImportEpub(
-    private val storageManager: StorageManager = Injekt.get(),
-    private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
-    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val syncChaptersWithSource: SyncChaptersWithSource = Injekt.get(),
+    private val storageManager: StorageManager,
+    private val networkToLocalManga: NetworkToLocalManga,
+    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId,
+    private val getLibraryManga: GetLibraryManga,
+    private val mangaRepository: MangaRepository,
+    private val setMangaCategories: SetMangaCategories,
+    private val sourceManager: SourceManager,
+    private val updateManga: UpdateManga,
+    private val syncChaptersWithSource: SyncChaptersWithSource,
 ) {
     private companion object {
         const val LOCAL_NOVEL_SOURCE_ID = 1L

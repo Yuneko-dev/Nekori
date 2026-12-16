@@ -13,20 +13,19 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
-import eu.kanade.tachiyomi.data.font.FontManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 internal data class NovelFontOption(
     val label: String,
@@ -36,7 +35,8 @@ internal data class NovelFontOption(
 
 @Composable
 internal fun rememberNovelFontOptions(selected: String): List<NovelFontOption> {
-    val fontManager = remember { Injekt.get<FontManager>() }
+    val context = LocalContext.current
+    val fontManager = remember(context) { context.appGraph.fontManager }
     val systemFonts = fontManager.getSystemFonts().map { font ->
         NovelFontOption(font.name, font.path, fontManager.getTypeface(font)?.let(::FontFamily))
     }

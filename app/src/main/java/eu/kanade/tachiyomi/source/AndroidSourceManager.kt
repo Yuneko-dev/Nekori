@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.source
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -20,11 +24,17 @@ import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.injectLazy
 import java.util.concurrent.ConcurrentHashMap
 
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class AndroidSourceManager(
     private val sourceRepository: StubSourceRepository,
+    private val downloadManagerLazy: Lazy<DownloadManager>,
+    private val jsPluginManager: JsPluginManager,
+    private val networkHelper: NetworkHelper,
+    private val localNovelSource: LocalNovelSource,
 ) : SourceManager {
 
     private val _isInitialized = MutableStateFlow(false)
@@ -33,9 +43,7 @@ class AndroidSourceManager(
     private val _isUiReady = MutableStateFlow(false)
     override val isUiReady: StateFlow<Boolean> = _isUiReady.asStateFlow()
 
-    private val downloadManager: DownloadManager by injectLazy()
-    private val jsPluginManager: JsPluginManager by injectLazy()
-    private val networkHelper: NetworkHelper by injectLazy()
+    private val downloadManager: DownloadManager get() = downloadManagerLazy.value
 
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
 
@@ -52,7 +60,7 @@ class AndroidSourceManager(
                     if (!complete) _isInitialized.value = false
                     val mutableMap = ConcurrentHashMap<Long, Source>(
                         mapOf(
-                            LocalNovelSource.ID to LocalNovelSource(),
+                            LocalNovelSource.ID to localNovelSource,
                         ),
                     )
 

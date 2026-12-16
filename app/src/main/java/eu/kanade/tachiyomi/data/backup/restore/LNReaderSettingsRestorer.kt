@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.backup.restore
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.ThemeMode
 import eu.kanade.tachiyomi.data.translation.AiSettingsStore
@@ -31,18 +32,17 @@ import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationPurpose
 import tachiyomi.domain.translation.model.UserGuidelines
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /** Restores only LNReader settings with a direct Nekori equivalent. */
+@Inject
 class LNReaderSettingsRestorer(
-    private val json: Json = Injekt.get(),
-    private val uiPreferences: UiPreferences = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val readerPreferences: ReaderPreferences = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val networkPreferences: NetworkPreferences = Injekt.get(),
-    private val aiSettingsStore: AiSettingsStore = AiSettingsStore(),
+    private val json: Json,
+    private val uiPreferences: UiPreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val readerPreferences: ReaderPreferences,
+    private val translationPreferences: TranslationPreferences,
+    private val networkPreferences: NetworkPreferences,
+    private val aiSettingsStore: AiSettingsStore,
 ) {
     data class Result(
         val providerIds: Set<String>,

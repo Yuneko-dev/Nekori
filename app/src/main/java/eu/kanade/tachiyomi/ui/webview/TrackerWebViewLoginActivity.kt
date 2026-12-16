@@ -57,11 +57,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.injectLazy
 
 /**
  * WebView-based login activity for trackers that use cookie authentication.
@@ -69,8 +69,8 @@ import uy.kohesive.injekt.injectLazy
  */
 class TrackerWebViewLoginActivity : BaseActivity() {
 
-    private val trackerManager: TrackerManager by injectLazy()
-    private val network: NetworkHelper by injectLazy()
+    private val trackerManager: TrackerManager by lazy { appGraph.trackerManager }
+    private val network: NetworkHelper by lazy { appGraph.networkHelper }
 
     init {
         registerSecureActivity(this)

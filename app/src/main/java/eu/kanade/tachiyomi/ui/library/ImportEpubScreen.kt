@@ -86,6 +86,7 @@ import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
@@ -93,8 +94,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.UUID
 
 private const val TOC_PREVIEW_SECTION_SIZE = 3
@@ -123,8 +122,9 @@ class ImportEpubScreen(
         val finishActivity = { (context as? Activity)?.finish() }
 
         val snackbarHostState = remember { SnackbarHostState() }
-        val getCategories = remember { Injekt.get<GetCategories>() }
-        val importEpub = remember { ImportEpub() }
+        val appGraph = context.appGraph
+        val getCategories = remember { appGraph.getCategories }
+        val importEpub = remember { appGraph.importEpub }
         val parseEpubPreview = remember { ParseEpubPreview() }
 
         val volumeGroups = remember { mutableStateListOf<VolumeGroupState>() }

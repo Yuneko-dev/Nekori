@@ -2,6 +2,7 @@
 
 package eu.kanade.tachiyomi.ui.library
 
+import android.content.Context
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
@@ -9,10 +10,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastMap
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.fastFilterNot
@@ -20,6 +26,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -40,6 +47,8 @@ import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,7 +63,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import logcat.LogPriority
 import mihon.core.common.utils.mutate
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
@@ -96,36 +104,41 @@ import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.allLocalNovels
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.random.Random
 import kotlin.time.Clock
 
+@AssistedInject
 class LibraryViewModel(
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val getTracksPerManga: GetTracksPerManga = Injekt.get(),
-    private val getNextChapters: GetNextChapters = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getBookmarkedChaptersByMangaId: GetBookmarkedChaptersByMangaId = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val searchChapterNames: SearchChapterNames = Injekt.get(),
-    private val searchMangaMetadata: SearchMangaMetadata = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val preferences: BasePreferences = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val trackerManager: TrackerManager = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val type: LibraryType = LibraryType.All,
-) : StateViewModel<LibraryViewModel.State>(State()) {
+    private val context: Context,
+    private val getLibraryManga: GetLibraryManga,
+    private val getCategories: GetCategories,
+    private val getTracksPerManga: GetTracksPerManga,
+    private val getNextChapters: GetNextChapters,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getBookmarkedChaptersByMangaId: GetBookmarkedChaptersByMangaId,
+    private val setReadStatus: SetReadStatus,
+    private val updateManga: UpdateManga,
+    private val setMangaCategories: SetMangaCategories,
+    private val searchChapterNames: SearchChapterNames,
+    private val searchMangaMetadata: SearchMangaMetadata,
+    private val getManga: GetManga,
+    private val preferences: BasePreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val sourceManager: SourceManager,
+    private val sourcePreferences: SourcePreferences,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val trackerManager: TrackerManager,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val translationPreferences: TranslationPreferences,
+    private val translationService: TranslationService,
+    private val mangaRepository: MangaRepository,
+    @Assisted private val type: LibraryType = LibraryType.All,
+) : ViewModel() {
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
     val snackbarHostState: SnackbarHostState = SnackbarHostState()
     val isTranslationEnabled by translationPreferences.translationEnabled().asState(viewModelScope)
@@ -140,18 +153,15 @@ class LibraryViewModel(
         Novel,
     }
 
-    companion object {
-        val TYPE_KEY = CreationExtras.Key<LibraryType>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                LibraryViewModel(type = get(TYPE_KEY) ?: LibraryType.All)
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(type: LibraryType): LibraryViewModel
     }
 
     init {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(activeCategoryIndex = libraryPreferences.lastUsedCategory.get())
         }
         // Experimental pagination: nothing is resident at startup, so the category pager (which
@@ -175,7 +185,7 @@ class LibraryViewModel(
                         getLibraryManga.applyPageSpecs(it)
                         // Filters/sort/search reset paging to page one. Bump the reset token so every
                         // sentinel re-fires and can drain again if the new first page underfills.
-                        mutableState.update { st -> st.copy(paginationResetToken = st.paginationResetToken + 1) }
+                        state.update { st -> st.copy(paginationResetToken = st.paginationResetToken + 1) }
                     }
             }
         }
@@ -254,7 +264,7 @@ class LibraryViewModel(
                 filteredData.copy(favorites = searchedFavorites)
             }
                 .collectLatest { libraryData ->
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(libraryData = libraryData)
                     }
                 }
@@ -266,7 +276,7 @@ class LibraryViewModel(
                 .map { it.libraryData }
                 .distinctUntilChanged()
                 .onEach {
-                    mutableState.update { state ->
+                    state.update { state ->
                         if (state.isLoading) state else state.copy(isQueryRunning = true)
                     }
                 }
@@ -276,7 +286,7 @@ class LibraryViewModel(
                         .applySort(itemCache, data.tracksMap, data.loggedInTrackerIds)
                 }
                 .collectLatest {
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(
                             isLoading = false,
                             isQueryRunning = false,
@@ -292,7 +302,7 @@ class LibraryViewModel(
             libraryPreferences.showContinueReadingButton.changes(),
         ) { a, b, c -> arrayOf(a, b, c) }
             .onEach { (showCategoryTabs, showMangaCount, showMangaContinueButton) ->
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(
                         showCategoryTabs = showCategoryTabs,
                         showMangaCount = showMangaCount,
@@ -324,7 +334,7 @@ class LibraryViewModel(
         }
             .distinctUntilChanged()
             .onEach {
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(hasActiveFilters = it)
                 }
             }
@@ -741,6 +751,8 @@ class LibraryViewModel(
                     } else {
                         ""
                     },
+                    sourceManager = sourceManager,
+                    sourcePreferences = sourcePreferences,
                 )
                 itemCache[manga.id] = item
                 itemCacheMangaRef[manga.id] = manga
@@ -869,7 +881,6 @@ class LibraryViewModel(
      */
     fun translateSelectedNovels() {
         if (!translationPreferences.translationEnabled().get()) return
-        val translationService: TranslationService = Injekt.get()
         val mangas = state.value.selectedManga.filter { manga ->
             manga.isNovel
         }
@@ -881,7 +892,7 @@ class LibraryViewModel(
                 translationService.enqueueAll(manga, chapters)
             }
             // Start background worker with notification
-            TranslationJob.start(Injekt.get<android.app.Application>())
+            TranslationJob.start(context)
         }
     }
 
@@ -889,7 +900,7 @@ class LibraryViewModel(
      * Show confirmation dialog for marking mangas read/unread.
      */
     fun showMarkReadConfirmation(read: Boolean) {
-        mutableState.update {
+        state.update {
             it.copy(dialog = Dialog.MarkReadConfirmation(read))
         }
     }
@@ -967,7 +978,6 @@ class LibraryViewModel(
                 updateManga.awaitAll(toDelete)
             }
 
-            val context = Injekt.get<android.app.Application>()
             if (failedLocalNovelDeletes > 0) {
                 snackbarHostState.showSnackbar(
                     context.stringResource(
@@ -1027,7 +1037,7 @@ class LibraryViewModel(
     }
 
     fun openCategoryActionsDialog(category: Category) {
-        mutableState.update { it.copy(dialog = Dialog.CategoryAction(category)) }
+        state.update { it.copy(dialog = Dialog.CategoryAction(category)) }
     }
 
     /**
@@ -1090,7 +1100,7 @@ class LibraryViewModel(
                 if (clearTags) add(LibraryClearJob.OP_CLEAR_TAGS)
             }
             if (clearOperations.isNotEmpty()) {
-                LibraryClearJob.start(Injekt.get<android.app.Application>(), ids, clearOperations)
+                LibraryClearJob.start(context, ids, clearOperations)
             }
 
             if (!deleteFromLibrary && (deleteChapters || deleteTranslations)) {
@@ -1098,7 +1108,6 @@ class LibraryViewModel(
             }
             if (translationDeleteFailed) {
                 withUIContext {
-                    val context = Injekt.get<android.app.Application>()
                     snackbarHostState.showSnackbar(context.stringResource(MR.strings.cache_delete_error))
                 }
             }
@@ -1127,7 +1136,7 @@ class LibraryViewModel(
             result.failureMessage()?.let { message ->
                 logcat(LogPriority.WARN) { "Category change: $result for $count manga" }
                 snackbarHostState.showSnackbar(
-                    message = Injekt.get<android.app.Application>().stringResource(message),
+                    message = context.stringResource(message),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -1281,14 +1290,14 @@ class LibraryViewModel(
     fun onCategoryFirstVisible(category: Category) {
         if (!paginationEnabled) return
         val flags = novelFlagsFor(category)
-        mutableState.update { it.copy(paginationLoadingCategories = it.paginationLoadingCategories + category.id) }
+        state.update { it.copy(paginationLoadingCategories = it.paginationLoadingCategories + category.id) }
         viewModelScope.launchIO {
             try {
                 flags.forEach { isNovel -> getLibraryManga.loadCategoryPageIfNeeded(category.id, isNovel) }
                 // Give the sentinel a baseline key so it can start draining if the first page underfills.
                 bumpPaginationGeneration(category.id)
             } finally {
-                mutableState.update {
+                state.update {
                     it.copy(paginationLoadingCategories = it.paginationLoadingCategories - category.id)
                 }
             }
@@ -1324,25 +1333,25 @@ class LibraryViewModel(
     }
 
     private fun bumpPaginationGeneration(categoryId: Long) {
-        mutableState.update { st ->
+        state.update { st ->
             val next = (st.paginationGeneration[categoryId] ?: 0) + 1
             st.copy(paginationGeneration = st.paginationGeneration + (categoryId to next))
         }
     }
 
     fun showSettingsDialog() {
-        mutableState.update { it.copy(dialog = Dialog.SettingsSheet) }
+        state.update { it.copy(dialog = Dialog.SettingsSheet) }
     }
 
     private var lastSelectionCategory: Long? = null
 
     fun clearSelection() {
         lastSelectionCategory = null
-        mutableState.update { it.copy(selection = setOf()) }
+        state.update { it.copy(selection = setOf()) }
     }
 
     fun toggleSelection(category: Category, manga: LibraryManga) {
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { set ->
                 if (!set.remove(manga.id)) set.add(manga.id)
             }
@@ -1356,7 +1365,7 @@ class LibraryViewModel(
      * same category as the given manga
      */
     fun toggleRangeSelection(category: Category, manga: LibraryManga) {
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 val lastSelected = list.lastOrNull()
                 if (lastSelectionCategory != category.id) {
@@ -1383,7 +1392,7 @@ class LibraryViewModel(
 
     fun selectAll() {
         lastSelectionCategory = null
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 state.getItemsForCategoryId(state.activeCategory?.id).map { it.id }.let(list::addAll)
             }
@@ -1393,7 +1402,7 @@ class LibraryViewModel(
 
     fun invertSelection() {
         lastSelectionCategory = null
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 val itemIds = state.getItemsForCategoryId(state.activeCategory?.id).fastMap { it.id }
                 val (toRemove, toAdd) = itemIds.partition { it in list }
@@ -1437,7 +1446,6 @@ class LibraryViewModel(
         if (mangaList.isEmpty()) return
         clearSelection()
 
-        val context = Injekt.get<android.app.Application>()
         val started = LibraryUpdateJob.startNow(
             context = context,
             mangaIds = mangaList.map { it.id }.toLongArray(),
@@ -1462,21 +1470,21 @@ class LibraryViewModel(
 
     fun search(query: String?) {
         // Update toolbar display, don't trigger filtering
-        mutableState.update { it.copy(toolbarQuery = query) }
+        state.update { it.copy(toolbarQuery = query) }
     }
 
     fun commitSearch(query: String) {
         // Commit the search, triggering filtering
-        mutableState.update { it.copy(searchQuery = query.ifBlank { null }, isQueryRunning = true) }
+        state.update { it.copy(searchQuery = query.ifBlank { null }, isQueryRunning = true) }
     }
 
     fun clearSearch() {
         // Clear both toolbar and committed search
-        mutableState.update { it.copy(toolbarQuery = null, searchQuery = null, isQueryRunning = true) }
+        state.update { it.copy(toolbarQuery = null, searchQuery = null, isQueryRunning = true) }
     }
 
     fun updateActiveCategoryIndex(index: Int) {
-        val newIndex = mutableState.updateAndGet { state ->
+        val newIndex = state.updateAndGet { state ->
             state.copy(activeCategoryIndex = index)
         }
             .coercedActiveCategoryIndex
@@ -1502,24 +1510,24 @@ class LibraryViewModel(
             }
             val preselected = categories.toCommonCheckboxState({ it.id }, perManga)
 
-            mutableState.update { it.copy(dialog = Dialog.ChangeCategory(mangaList, preselected)) }
+            state.update { it.copy(dialog = Dialog.ChangeCategory(mangaList, preselected)) }
         }
     }
 
     fun openDeleteMangaDialog() {
-        mutableState.update { it.copy(dialog = Dialog.DeleteManga(state.value.selectedManga)) }
+        state.update { it.copy(dialog = Dialog.DeleteManga(state.value.selectedManga)) }
     }
 
     fun openUpdateSelectedDialog() {
-        mutableState.update { it.copy(dialog = Dialog.UpdateSelected(state.value.selectedManga)) }
+        state.update { it.copy(dialog = Dialog.UpdateSelected(state.value.selectedManga)) }
     }
 
     fun closeDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     fun openMassImportDialog() {
-        mutableState.update { it.copy(dialog = Dialog.MassImport) }
+        state.update { it.copy(dialog = Dialog.MassImport) }
     }
 
     fun openExportEpubDialog() {
@@ -1528,7 +1536,6 @@ class LibraryViewModel(
         }
         if (selectedNovels.isEmpty()) {
             viewModelScope.launchIO {
-                val context = Injekt.get<android.app.Application>()
                 withUIContext {
                     snackbarHostState.showSnackbar(
                         context.stringResource(TDMR.strings.library_export_epub_no_selection),
@@ -1537,7 +1544,7 @@ class LibraryViewModel(
             }
             return
         }
-        mutableState.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
+        state.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
     }
 
     @Suppress("ktlint:standard:max-line-length")
@@ -1546,8 +1553,6 @@ class LibraryViewModel(
         uri: android.net.Uri,
         options: eu.kanade.presentation.library.components.EpubExportOptions = eu.kanade.presentation.library.components.EpubExportOptions(),
     ) {
-        val context = Injekt.get<android.app.Application>()
-
         // Start the export job with notifications
         EpubExportJob.start(
             context = context,

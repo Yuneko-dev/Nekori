@@ -1,25 +1,28 @@
 package eu.kanade.tachiyomi.ui.manga.search
 
-import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.google.re2j.PatternSyntaxException
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.manga.ChapterSearchScreenContent
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadManager
-import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -35,6 +38,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -44,7 +49,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
@@ -57,8 +61,6 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -77,13 +79,9 @@ class ChapterSearchScreen(
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
 
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-                set(Model.CHAPTER_IDS_KEY, chapterIds)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> {
+            create(mangaId, chapterIds)
+        }
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         ChapterSearchScreenContent(
@@ -105,18 +103,26 @@ class ChapterSearchScreen(
         }
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        chapterIds: List<Long>,
-        private val getManga: GetManga = Injekt.get(),
-        private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-        private val sourceManager: SourceManager = Injekt.get(),
-        private val downloadManager: DownloadManager = Injekt.get(),
-        private val contentReader: ChapterContentReader = ChapterContentReader(
-            Injekt.get<Application>(),
-            Injekt.get<DownloadProvider>(),
-        ),
-    ) : StateViewModel<State>(State()) {
+        @Assisted private val mangaId: Long,
+        @Assisted chapterIds: List<Long>,
+        private val getManga: GetManga,
+        private val getChaptersByMangaId: GetChaptersByMangaId,
+        private val sourceManager: SourceManager,
+        private val downloadManager: DownloadManager,
+        private val contentReader: ChapterContentReader,
+    ) : ViewModel() {
+
+        val state: StateFlow<State>
+            field = MutableStateFlow(State())
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey(Factory::class)
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(mangaId: Long, chapterIds: List<Long>): Model
+        }
 
         private val searchGeneration = AtomicLong()
         private val _events = Channel<Long>(Channel.CONFLATED)
@@ -134,7 +140,7 @@ class ChapterSearchScreen(
         init {
             viewModelScope.launchIO {
                 val manga = getManga.await(mangaId) ?: run {
-                    mutableState.update { it.copy(chapters = emptyList()) }
+                    state.update { it.copy(chapters = emptyList()) }
                     return@launchIO
                 }
                 val source = (sourceManager.awaitSource(manga.source) ?: sourceManager.getOrStub(manga.source))
@@ -153,7 +159,7 @@ class ChapterSearchScreen(
                             manga.source,
                         )
                     }
-                mutableState.update { it.copy(manga = manga, chapters = chapters, searchTotal = chapters.size) }
+                state.update { it.copy(manga = manga, chapters = chapters, searchTotal = chapters.size) }
                 withUIContext {
                     val submitted = state.value.submittedQuery
                     if (state.value.pendingSearch && submitted != null) searchQuery(submitted)
@@ -162,18 +168,18 @@ class ChapterSearchScreen(
         }
 
         fun updateQuery(query: String) {
-            mutableState.update { it.copy(query = query, regexError = null) }
+            state.update { it.copy(query = query, regexError = null) }
             if (query.isBlank()) search()
         }
 
         fun updateOptions(options: ChapterSearchOptions) {
-            mutableState.update { it.copy(options = options, regexError = null) }
+            state.update { it.copy(options = options, regexError = null) }
             // An option click deliberately submits the displayed text; only init/range replay a snapshot.
             if (state.value.submittedQuery != null) search()
         }
 
         fun updateRange(from: String, to: String) {
-            mutableState.update { it.copy(rangeFrom = from, rangeTo = to) }
+            state.update { it.copy(rangeFrom = from, rangeTo = to) }
             rangeJob?.cancel()
             val submitted = state.value.submittedQuery ?: return
             rangeJob = viewModelScope.launch {
@@ -190,7 +196,7 @@ class ChapterSearchScreen(
             val generation = searchGeneration.incrementAndGet()
             val current = state.value
             if (query.isBlank()) {
-                mutableState.update {
+                state.update {
                     it.copy(
                         isSearching = false,
                         pendingSearch = false,
@@ -206,29 +212,29 @@ class ChapterSearchScreen(
             }
 
             // Record the query being submitted before validation or any asynchronous initialization.
-            mutableState.update { it.copy(submittedQuery = query) }
+            state.update { it.copy(submittedQuery = query) }
 
             val regex = try {
                 ChapterTextSearch.buildRegex(query, current.options)
             } catch (e: PatternSyntaxException) {
-                mutableState.update { it.copy(regexError = e.description, isSearching = false, pendingSearch = false) }
+                state.update { it.copy(regexError = e.description, isSearching = false, pendingSearch = false) }
                 return
             }
-            mutableState.update { it.copy(regexError = null) }
+            state.update { it.copy(regexError = null) }
 
             val manga = current.manga
             val allChapters = current.chapters
             val source = source
             if (manga == null || allChapters == null || source == null) {
                 // Entry still loading; run once it is ready
-                mutableState.update { it.copy(pendingSearch = true) }
+                state.update { it.copy(pendingSearch = true) }
                 return
             }
 
             val from = parseRangeBound(current.rangeFrom)
             val to = parseRangeBound(current.rangeTo)
             if (from == null || to == null) {
-                mutableState.update {
+                state.update {
                     it.copy(
                         isSearching = false,
                         pendingSearch = false,
@@ -249,7 +255,7 @@ class ChapterSearchScreen(
                 }
             }
 
-            mutableState.update {
+            state.update {
                 it.copy(
                     pendingSearch = false,
                     isSearching = true,
@@ -273,7 +279,7 @@ class ChapterSearchScreen(
 
                 fun publish(finished: Boolean) {
                     lastPublish.set(System.currentTimeMillis())
-                    mutableState.update { state ->
+                    state.update { state ->
                         if (searchGeneration.get() != generation) return@update state
                         state.copy(
                             searchedCount = searched.get(),
@@ -362,15 +368,6 @@ class ChapterSearchScreen(
                 val trimmed = text.trim()
                 if (trimmed.isEmpty()) return Double.NaN
                 return trimmed.replace(',', '.').toDoubleOrNull()
-            }
-
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-            val CHAPTER_IDS_KEY = CreationExtras.Key<List<Long>>()
-
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(mangaId = get(MANGA_ID_KEY)!!, chapterIds = get(CHAPTER_IDS_KEY)!!)
-                }
             }
         }
     }

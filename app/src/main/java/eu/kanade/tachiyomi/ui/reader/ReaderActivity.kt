@@ -67,6 +67,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Inject
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DevToolsLiteWorkspace
@@ -132,6 +133,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
@@ -145,8 +147,6 @@ import tachiyomi.domain.translation.model.NovelTarget
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
@@ -187,12 +187,15 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
-    private val readerPreferences = Injekt.get<ReaderPreferences>()
-    private val preferences = Injekt.get<BasePreferences>()
+    @Inject private lateinit var readerPreferences: ReaderPreferences
+
+    @Inject private lateinit var preferences: BasePreferences
+
+    @Inject private lateinit var discordRpc: DiscordRpcManager
 
     lateinit var binding: ReaderActivityBinding
 
-    val viewModel by viewModels<ReaderViewModel>()
+    val viewModel by viewModels<ReaderViewModel> { appGraph.viewModelFactory }
     private var assistUrl: String? = null
 
     /**
@@ -201,7 +204,7 @@ class ReaderActivity : BaseActivity() {
     private var config: ReaderConfig? = null
 
     private var menuToggleToast: Toast? = null
-    private val displayRefreshHost = DisplayRefreshHost()
+    private val displayRefreshHost by lazy { DisplayRefreshHost(appGraph.readerPreferences) }
 
     // Registered eagerly (before the viewer exists) so a WebView file chooser has a launcher to call.
     private var webViewFileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -349,6 +352,7 @@ class ReaderActivity : BaseActivity() {
 
     /** Called when the activity is created. Initializes the presenter and configuration. */
     override fun onCreate(savedInstanceState: Bundle?) {
+        appGraph.inject(this)
         registerSecureActivity(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
@@ -428,7 +432,6 @@ class ReaderActivity : BaseActivity() {
             .onEach(::setChapters)
             .launchIn(lifecycleScope)
 
-        val discordRpc = Injekt.get<DiscordRpcManager>()
         viewModel.state
             .map { state ->
                 if (viewModel.isPreview) return@map null
@@ -531,6 +534,7 @@ class ReaderActivity : BaseActivity() {
                     resolveNovelThemeColors = {
                         ThemeUtils.getThemeColors(this@ReaderActivity, readerPreferences, it)
                     },
+                    preferences = readerPreferences,
                 )
             }
 

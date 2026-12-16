@@ -4,6 +4,7 @@ import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import mihon.app.di.appGraph
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -143,6 +144,6 @@ class LNReaderPreflightFormatsTest {
             }
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-        return LNReaderBackupImporter(context).preflight(uri)
+        return context.appGraph.lnReaderBackupImporterFactory.create().preflight(uri)
     }
 }

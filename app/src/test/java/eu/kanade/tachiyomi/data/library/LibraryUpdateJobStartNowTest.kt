@@ -15,6 +15,8 @@ import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -22,21 +24,20 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 
 class LibraryUpdateJobStartNowTest {
-    private lateinit var previousInjekt: InjektScope
     private lateinit var context: Context
     private lateinit var workManager: WorkManager
+    private lateinit var graph: AppGraph
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
-        context = mockk()
+        graph = mockk(relaxed = true)
+        context = mockk(moreInterfaces = arrayOf(GraphProvider::class)) {
+            every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
+        }
         workManager = mockk(relaxed = true)
 
         mockkObject(WorkManager.Companion)
@@ -48,7 +49,6 @@ class LibraryUpdateJobStartNowTest {
     @AfterEach
     fun tearDown() {
         unmockkObject(WorkManager.Companion)
-        Injekt = previousInjekt
     }
 
     @Test
@@ -169,9 +169,7 @@ class LibraryUpdateJobStartNowTest {
         val syncPreferences = mockk<SyncPreferences> {
             every { isSyncEnabled() } returns enabled
         }
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton<SyncPreferences>(syncPreferences)
-        }
+        every { graph.syncPreferences } returns syncPreferences
     }
 
     private fun setWorkInfos(

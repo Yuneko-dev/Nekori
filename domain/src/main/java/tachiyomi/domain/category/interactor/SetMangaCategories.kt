@@ -1,5 +1,6 @@
 package tachiyomi.domain.category.interactor
 
+import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -8,6 +9,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.repository.MangaRepository
 
+@Inject
 class SetMangaCategories(
     private val mangaRepository: MangaRepository,
     private val getLibraryManga: GetLibraryManga,

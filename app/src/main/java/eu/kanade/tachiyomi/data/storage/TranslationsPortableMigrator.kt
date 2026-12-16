@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.storage
 
+import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -11,25 +12,24 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.translation.model.TranslatedChapter
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Converts translations from the legacy flat, id-keyed layout
  * (translations/{chapterId}_{lang}.html) to the portable source/novel/language/chapter
  * layout. Invoked manually from Advanced settings; idempotent (only touches flat files).
  */
-object TranslationsPortableMigrator {
+@Inject
+class TranslationsPortableMigrator(
+    private val storageManager: StorageManager,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val chapterRepository: ChapterRepository,
+    private val mangaRepository: MangaRepository,
+    private val sourceManager: SourceManager,
+) {
     private val flatFileRegex = Regex("^(\\d+)_(.+?)\\.html(\\.tmp)?$")
     private val metaRegex = Regex("^<!-- tsundoku-meta:(.+?):(-?\\d+)(?::[a-f0-9]{64})? -->\\n?")
 
     suspend fun run(): Int = withContext(Dispatchers.IO) {
-        val storageManager = Injekt.get<StorageManager>()
-        val translatedChapterRepository = Injekt.get<TranslatedChapterRepository>()
-        val chapterRepository = Injekt.get<ChapterRepository>()
-        val mangaRepository = Injekt.get<MangaRepository>()
-        val sourceManager = Injekt.get<SourceManager>()
-
         val translationsDir = storageManager.getTranslationsDirectory() ?: return@withContext 0
 
         val flatFiles = translationsDir.listFiles()

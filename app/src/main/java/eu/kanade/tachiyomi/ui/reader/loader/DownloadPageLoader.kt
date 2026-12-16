@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.chapter.model.toSChapter
@@ -16,7 +16,6 @@ import mihon.core.archive.archiveReader
 import mihon.core.archive.rewriteResolvedAssetRefs
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
-import uy.kohesive.injekt.injectLazy
 
 /**
  * Loader used to load a chapter from the downloaded chapters.
@@ -27,9 +26,11 @@ internal class DownloadPageLoader(
     private val source: Source,
     private val downloadManager: DownloadManager,
     private val downloadProvider: DownloadProvider,
+    private val context: Context? = null,
 ) : PageLoader() {
 
-    private val context: Application by injectLazy()
+    private val appContext: Context
+        get() = checkNotNull(context) { "DownloadPageLoader requires a Context" }
 
     private var archivePageLoader: ArchivePageLoader? = null
 
@@ -63,7 +64,7 @@ internal class DownloadPageLoader(
         // reader's existing mapping, so the loader can still take ownership and close it on recycle.
         // Until that handover the reader owns an mmap nothing else will release, so a truncated or
         // corrupt archive failing enumeration has to close it here.
-        val reader = file.archiveReader(context)
+        val reader = file.archiveReader(appContext)
         val entryNames = try {
             reader.useEntries { entries ->
                 entries.filter { it.isFile }.map { it.name.substringAfterLast('/') }.toSet()
@@ -96,7 +97,7 @@ internal class DownloadPageLoader(
             val file = filesByUri[page.uri]
             val name = file?.name
             ReaderPage(page.index, page.url, page.imageUrl) {
-                context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
+                appContext.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
             }.apply {
                 if (file != null && name != null && name.isHtmlContentFileName()) {
                     val html = file.openInputStream().bufferedReader().use { it.readText() }
@@ -118,7 +119,7 @@ internal class DownloadPageLoader(
         if (chapterPath?.isDirectory == true) {
             val file = chapterPath.findFile(url)
             if (file != null && file.exists()) {
-                context.contentResolver.openInputStream(file.uri)?.let { return it }
+                appContext.contentResolver.openInputStream(file.uri)?.let { return it }
             }
         }
 

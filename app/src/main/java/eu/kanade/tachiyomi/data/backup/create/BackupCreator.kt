@@ -3,6 +3,9 @@ package eu.kanade.tachiyomi.data.backup.create
 import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.backup.BackupFileValidator
 import eu.kanade.tachiyomi.data.backup.create.creators.CategoriesBackupCreator
@@ -29,8 +32,6 @@ import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -38,22 +39,27 @@ import java.util.Date
 import java.util.Locale
 import kotlin.time.Clock
 
-class BackupCreator(
+class BackupCreator @AssistedInject constructor(
     private val context: Context,
-    private val isAutoBackup: Boolean,
+    @Assisted private val isAutoBackup: Boolean,
 
-    private val parser: ProtoBuf = Injekt.get(),
-    private val backupPreferences: BackupPreferences = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val sourceManager: tachiyomi.domain.source.service.SourceManager = Injekt.get(),
+    private val parser: ProtoBuf,
+    private val backupPreferences: BackupPreferences,
+    private val mangaRepository: MangaRepository,
+    private val sourceManager: tachiyomi.domain.source.service.SourceManager,
+    private val backupFileValidator: BackupFileValidator,
 
-    private val categoriesBackupCreator: CategoriesBackupCreator = CategoriesBackupCreator(),
-    private val mangaBackupCreator: MangaBackupCreator = MangaBackupCreator(),
-    private val preferenceBackupCreator: PreferenceBackupCreator = PreferenceBackupCreator(),
-    private val jsPluginRepositoriesBackupCreator: JsPluginRepositoriesBackupCreator =
-        JsPluginRepositoriesBackupCreator(),
-    private val sourcesBackupCreator: SourcesBackupCreator = SourcesBackupCreator(),
+    private val categoriesBackupCreator: CategoriesBackupCreator,
+    private val mangaBackupCreator: MangaBackupCreator,
+    private val preferenceBackupCreator: PreferenceBackupCreator,
+    private val jsPluginRepositoriesBackupCreator: JsPluginRepositoriesBackupCreator,
+    private val sourcesBackupCreator: SourcesBackupCreator,
 ) {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(isAutoBackup: Boolean): BackupCreator
+    }
 
     /**
      * Batch size for processing manga during backup.
@@ -189,7 +195,7 @@ class BackupCreator(
             logcat(LogPriority.INFO) { "Backup: Write complete, validating..." }
 
             // Make sure it's a valid backup file
-            BackupFileValidator(context).validate(fileUri)
+            backupFileValidator.validate(fileUri)
 
             if (isAutoBackup) {
                 backupPreferences.lastAutoBackupTimestamp.set(Clock.System.now().toEpochMilliseconds())

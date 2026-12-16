@@ -3,31 +3,39 @@ package eu.kanade.tachiyomi.ui.more
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkInfo
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.data.updater.AppUpdateDownloadJob
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class NewUpdateScreenModel(
-    changelogInfo: String,
-    private val downloadLink: String,
-    private val context: Context = Injekt.get(),
-    private val preferences: BasePreferences = Injekt.get(),
-) : StateViewModel<NewUpdateScreenModel.State>(State(changelogInfo = changelogInfo)) {
+    @Assisted changelogInfo: String,
+    @Assisted private val downloadLink: String,
+    private val context: Context,
+    private val preferences: BasePreferences,
+) : ViewModel() {
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State(changelogInfo = changelogInfo))
 
     init {
         context.workManager.getWorkInfosByTagFlow(AppUpdateDownloadJob.TAG)
@@ -64,7 +72,7 @@ class NewUpdateScreenModel(
             }
             .distinctUntilChanged()
             .onEach { (progress, stage) ->
-                mutableState.update {
+                state.update {
                     it.copy(
                         downloadProgress = progress,
                         stage = stage,
@@ -75,7 +83,7 @@ class NewUpdateScreenModel(
     }
 
     fun startDownload() {
-        mutableState.update { it.copy(downloadProgress = 0, stage = Stage.Downloading) }
+        state.update { it.copy(downloadProgress = 0, stage = Stage.Downloading) }
         AppUpdateDownloadJob.start(context, downloadLink)
     }
 
@@ -111,17 +119,13 @@ class NewUpdateScreenModel(
         Failed,
     }
 
-    companion object {
-        val CHANGELOG_INFO_KEY = CreationExtras.Key<String>()
-        val DOWNLOAD_LINK_KEY = CreationExtras.Key<String>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                NewUpdateScreenModel(
-                    changelogInfo = get(CHANGELOG_INFO_KEY)!!,
-                    downloadLink = get(DOWNLOAD_LINK_KEY)!!,
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(
+            changelogInfo: String,
+            downloadLink: String,
+        ): NewUpdateScreenModel
     }
 }

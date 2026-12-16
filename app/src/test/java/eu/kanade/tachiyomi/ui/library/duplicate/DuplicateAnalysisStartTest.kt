@@ -85,6 +85,7 @@ class DuplicateAnalysisStartTest {
             coverCache = mockk(),
             translatedChapterRepository = mockk(),
             setMangaCategories = mockk(),
+            context = mockk(relaxed = true),
         )
     }
 

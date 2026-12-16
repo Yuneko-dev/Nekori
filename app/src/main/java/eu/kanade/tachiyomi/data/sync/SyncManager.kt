@@ -8,6 +8,8 @@ package eu.kanade.tachiyomi.data.sync
 import android.content.Context
 import android.net.Uri
 import app.cash.sqldelight.async.coroutines.awaitAsList
+import dev.zacsweers.metro.Inject
+import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
@@ -17,6 +19,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
+import eu.kanade.tachiyomi.data.sync.service.GoogleDriveService
 import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
@@ -30,8 +33,6 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.IOException
 import java.util.Date
@@ -44,20 +45,22 @@ import kotlin.time.Instant
  *
  * @property context The application context.
  */
+@Inject
 class SyncManager(
     private val context: Context,
-    private val database: Database = Injekt.get(),
-    private val syncPreferences: SyncPreferences = Injekt.get(),
-    private var json: Json = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    },
-    private val getCategories: GetCategories = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
+    private val database: Database,
+    private val syncPreferences: SyncPreferences,
+    private val json: Json,
+    private val getCategories: GetCategories,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val notifier: SyncNotifier,
+    private val mangaRestorer: MangaRestorer,
+    private val backupCreatorFactory: BackupCreator.Factory,
+    private val incognito: GetIncognitoState,
+    private val googleDriveService: GoogleDriveService,
+    private val protoBuf: ProtoBuf,
 ) {
-    private val backupCreator: BackupCreator = BackupCreator(context, false)
-    private val notifier: SyncNotifier = SyncNotifier(context)
-    private val mangaRestorer: MangaRestorer = MangaRestorer()
+    private val backupCreator: BackupCreator by lazy { backupCreatorFactory.create(false) }
 
     enum class SyncService(val value: Int) {
         NONE(0),
@@ -84,7 +87,6 @@ class SyncManager(
         database.chapterQueries.resetIsSyncing()
 
         val syncOptions = syncPreferences.getSyncSettings()
-        val incognito = Injekt.get<eu.kanade.domain.source.interactor.GetIncognitoState>()
         val databaseManga = getAllMangaThatNeedsSync().filterNot { incognito.await(it.source) }
 
         val backupOptions = BackupOptions(
@@ -121,11 +123,11 @@ class SyncManager(
         // Handle sync based on the selected service
         val syncService = when (val syncService = SyncService.fromInt(syncPreferences.syncService().get())) {
             SyncService.GOOGLE_DRIVE -> {
-                GoogleDriveSyncService(context, json, syncPreferences)
+                GoogleDriveSyncService(context, json, syncPreferences, googleDriveService, protoBuf)
             }
 
             SyncService.WEB_DAV -> {
-                WebDavSyncService(context, json, syncPreferences, notifier)
+                WebDavSyncService(context, json, syncPreferences, notifier, protoBuf)
             }
 
             else -> {

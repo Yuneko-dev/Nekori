@@ -17,11 +17,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import mihon.core.archive.ArchiveEntry
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.NOVEL_EPUB_CHAPTER_SCHEME
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
 import mihon.core.archive.archiveReader
+import nl.adaptivity.xmlutil.serialization.XML
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -35,10 +37,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.URLEncoder
@@ -47,7 +45,6 @@ import java.util.Collections
 /** Real source/resolver/EPUB parser; only platform file and archive streams are substituted. */
 class LocalNovelChapterTextReaderTest {
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var context: Context
     private lateinit var source: LocalNovelSource
     private val novels = mutableMapOf<String, UniFile>()
@@ -56,7 +53,6 @@ class LocalNovelChapterTextReaderTest {
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         context = mockk()
         mockkStatic("tachiyomi.core.common.i18n.LocalizeKt", "mihon.core.archive.UniFileExtensionsKt")
         every { context.stringResource(any<StringResource>()) } returns "Local chapter not found"
@@ -68,16 +64,17 @@ class LocalNovelChapterTextReaderTest {
         val fileSystem = LocalNovelSourceFileSystem(
             mockk<StorageManager> { every { getLocalNovelSourceDirectory() } returns base },
         )
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton<Context>(context)
-            it.addSingleton(fileSystem)
-        }
-        source = LocalNovelSource()
+        source = LocalNovelSource(
+            context = context,
+            fileSystem = fileSystem,
+            coverManager = mockk(relaxed = true),
+            json = Json,
+            xml = XML.v1 {},
+        )
     }
 
     @AfterEach
     fun tearDown() {
-        Injekt = previousInjekt
         unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt", "mihon.core.archive.UniFileExtensionsKt")
     }
 

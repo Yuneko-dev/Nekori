@@ -7,7 +7,6 @@ import kotlinx.coroutines.ensureActive
 import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.Response
-import uy.kohesive.injekt.injectLazy
 import java.io.IOException
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -27,18 +26,20 @@ import kotlin.random.Random
  * that's fine with, say, 3 requests in quick succession doesn't get penalized for it, but a
  * long unbroken stream still gets paced.
  *
- * The policy is injected lazily rather than through the constructor because this interceptor
- * is built as part of NetworkHelper's eager client construction, which happens very early in
- * app startup - long before the domain-level policy implementation's own dependencies
- * (SourceManager, etc.) are necessarily ready. Deferring the Injekt lookup to the first actual
- * request avoids that construction-order issue entirely.
+ * The policy is supplied lazily via [policyProvider] rather than resolved eagerly at
+ * construction because this interceptor is built as part of NetworkHelper's eager client
+ * construction, which happens very early in app startup - long before the domain-level policy
+ * implementation's own dependencies (SourceManager -> JsPluginManager -> JsRuntime -> NetworkHelper)
+ * are ready. Deferring resolution to the first actual request avoids that cycle entirely.
  *
  * Actual waits are published to [RateLimitWaitTracker] so foreground UI (job notifications) can
  * show that a wait is happening, rather than it looking like the job stalled.
  */
-class PerHostDynamicRateLimitInterceptor : Interceptor {
+class PerHostDynamicRateLimitInterceptor(
+    policyProvider: () -> RequestRateLimitPolicy,
+) : Interceptor {
 
-    private val policy: RequestRateLimitPolicy by injectLazy()
+    private val policy: RequestRateLimitPolicy by lazy(policyProvider)
     private val dispatchWindows = ConcurrentHashMap<String, ArrayDeque<Long>>()
     private val hostLocks = ConcurrentHashMap<String, Any>()
 

@@ -5,6 +5,9 @@ package eu.kanade.tachiyomi.data.backup.restore
 import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import eu.kanade.domain.chapter.interactor.pagedSourceOrder
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
@@ -46,8 +49,6 @@ import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -77,23 +78,28 @@ import java.util.zip.ZipOutputStream
  * └── Setting.json
  * ```
  */
-class LNReaderBackupImporter(
+class LNReaderBackupImporter @AssistedInject constructor(
     private val context: Context,
-    private val notifier: BackupNotifier? = null,
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val categoriesRestorer: CategoriesRestorer = CategoriesRestorer(),
-    private val mangaRestorer: MangaRestorer = MangaRestorer(),
-    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId = Injekt.get(),
-    private val stubSourceRepository: StubSourceRepository = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadProvider: DownloadProvider = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val localNovelFileSystem: LocalNovelSourceFileSystem = Injekt.get(),
-    private val settingsRestorer: LNReaderSettingsRestorer = LNReaderSettingsRestorer(),
+    @Assisted private val notifier: BackupNotifier? = null,
+    private val jsPluginManager: JsPluginManager,
+    private val categoriesRestorer: CategoriesRestorer,
+    private val mangaRestorer: MangaRestorer,
+    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId,
+    private val stubSourceRepository: StubSourceRepository,
+    private val sourceManager: SourceManager,
+    private val downloadProvider: DownloadProvider,
+    private val coverCache: CoverCache,
+    private val downloadCache: DownloadCache,
+    private val getLibraryManga: GetLibraryManga,
+    private val libraryPreferences: LibraryPreferences,
+    private val localNovelFileSystem: LocalNovelSourceFileSystem,
+    private val settingsRestorer: LNReaderSettingsRestorer,
 ) {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(notifier: BackupNotifier? = null): LNReaderBackupImporter
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true

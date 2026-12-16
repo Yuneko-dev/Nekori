@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.track.kitsu
 
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import io.mockk.every
 import io.mockk.mockk
@@ -25,37 +26,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import kotlin.time.Instant
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 class KitsuApiTest {
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var trackPreferences: TrackPreferences
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         trackPreferences = TrackPreferences(InMemoryPreferenceStore())
-        Injekt = InjektScope(DefaultRegistrar()).apply {
-            addSingleton(
-                Json {
-                    ignoreUnknownKeys = true
-                    explicitNulls = false
-                },
-            )
-            addSingleton(trackPreferences)
-        }
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Injekt = previousInjekt
     }
 
     @Test
@@ -175,7 +159,7 @@ class KitsuApiTest {
     @ValueSource(strings = [Kitsu.RATING_SIMPLE, Kitsu.RATING_REGULAR, Kitsu.RATING_ADVANCED])
     fun `indexToScore returns 0 for -1 and 0 across all rating scales`(ratingSystem: String) {
         trackPreferences.kitsuScoreType.set(ratingSystem)
-        val kitsu = Kitsu(TrackerManager.KITSU)
+        val kitsu = createKitsu()
 
         assertEquals(0.0, kitsu.indexToScore(-1))
         assertEquals(0.0, kitsu.indexToScore(0))
@@ -183,7 +167,7 @@ class KitsuApiTest {
 
     @Test
     fun `rating scales map score lists, 20-point scale, display scores, and 10-point score`() {
-        val kitsu = Kitsu(TrackerManager.KITSU)
+        val kitsu = createKitsu()
 
         // Simple (4 smileys -> 2, 8, 14, 20)
         trackPreferences.kitsuScoreType.set(Kitsu.RATING_SIMPLE)
@@ -225,10 +209,22 @@ class KitsuApiTest {
         assertEquals(10.0, kitsu.get10PointScore(domainTrack(20.0)))
     }
 
+    private fun createKitsu(): Kitsu = Kitsu(TrackerManager.KITSU).also { tracker ->
+        tracker.attachDependencies(
+            TrackerDependencies(
+                context = mockk(relaxed = true),
+                networkService = mockk(relaxed = true),
+                trackPreferences = trackPreferences,
+                json = json,
+                addTracksLazy = lazy { mockk(relaxed = true) },
+                insertTrack = mockk(relaxed = true),
+            ),
+        )
+    }
+
     private fun createKitsuApi(
         respond: (operationName: String, variables: JsonObject) -> String,
     ): KitsuApi {
-        val json = Injekt.get<Json>()
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val request = chain.request()

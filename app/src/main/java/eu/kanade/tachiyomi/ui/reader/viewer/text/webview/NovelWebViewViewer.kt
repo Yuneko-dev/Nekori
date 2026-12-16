@@ -130,13 +130,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import okhttp3.Request
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
@@ -179,16 +179,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     @Volatile private var documentRequestScope: ChapterRequestScope? = null
     private var loadingIndicator: ReaderProgressIndicator? = null
-    private val preferences: ReaderPreferences by injectLazy()
-    private val translationPreferences: TranslationPreferences by injectLazy()
+    private val preferences: ReaderPreferences by lazy { activity.appGraph.readerPreferences }
+    private val translationPreferences: TranslationPreferences by lazy { activity.appGraph.translationPreferences }
     private val isTtsEnabled: Boolean
         get() = preferences.novelTtsEnabled.get()
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
-    private val networkHelper: NetworkHelper by injectLazy()
-    private val getIncognitoState: eu.kanade.domain.source.interactor.GetIncognitoState by injectLazy()
-    private val chapterSummaryService: ChapterSummaryService by injectLazy()
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by lazy {
+        activity.appGraph.libraryPreferences
+    }
+    private val networkHelper: NetworkHelper by lazy { activity.appGraph.networkHelper }
+    private val getIncognitoState: eu.kanade.domain.source.interactor.GetIncognitoState by lazy {
+        activity.appGraph.getIncognitoState
+    }
+    private val chapterSummaryService: ChapterSummaryService by lazy { activity.appGraph.chapterSummaryService }
     private val reportedReplacementSkips = mutableSetOf<RegexReplacementsProcessor.SkipReason>()
-    private val contentPipeline = ContentPipeline(preferences, ::onReplacementRuleSkipped)
+    private val contentPipeline by lazy { ContentPipeline(preferences, ::onReplacementRuleSkipped) }
     private val assetLoader = NovelWebViewAssetLoader(activity.assets)
     private var proxyServer: NovelReaderProxyServer? = null
     private var pluginAllowsInfiniteScroll = true
@@ -397,7 +401,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // Reader bars overlay the WebView and must never change its layout viewport.
     private var chromeMenuVisible = activity.viewModel.state.value.menuVisible
 
-    private val config = NovelConfig(scope)
+    private val config = NovelConfig(scope, preferences)
     private val navigator get() = config.navigator
 
     private val handoffState = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(scope)

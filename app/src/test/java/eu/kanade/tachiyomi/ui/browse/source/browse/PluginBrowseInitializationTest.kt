@@ -82,7 +82,11 @@ class PluginBrowseInitializationTest {
             getFavorites = mockk(), getLibraryManga = mockk(), updateManga = mockk(),
             getIncognitoState = mockk<GetIncognitoState> { every { await(42) } returns true },
             manageFilterPresets = ManageFilterPresets(preferences), translationEngineManager = mockk(),
-            translationPreferences = TranslationPreferences(store), workflowSessions = sessions,
+            translationPreferences = TranslationPreferences(store),
+            inheritedSessionId = null,
+            workflowSessions = sessions,
+            mangaRepository = mockk(),
+            networkToLocalManga = mockk(),
         )
     }
 

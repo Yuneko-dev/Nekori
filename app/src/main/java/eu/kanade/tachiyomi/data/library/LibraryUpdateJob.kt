@@ -49,6 +49,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import mihon.domain.source.models.RemoteMangaUpdate
@@ -76,8 +77,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.model.SourceNotInstalledException
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -97,18 +96,18 @@ private const val MEMORY_PRESSURE_THRESHOLD = 0.85
 class LibraryUpdateJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val sourceManager: SourceManager = Injekt.get()
-    private val libraryPreferences: LibraryPreferences = Injekt.get()
-    private val downloadManager: DownloadManager = Injekt.get()
-    private val getLibraryManga: GetLibraryManga = Injekt.get()
-    private val getManga: GetManga = Injekt.get()
-    private val fetchInterval: FetchInterval = Injekt.get()
-    private val filterChaptersForDownload: FilterChaptersForDownload = Injekt.get()
-    private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get()
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get()
-    private val libraryUpdateStatus: LibraryUpdateStatus = Injekt.get()
+    private val sourceManager: SourceManager get() = context.appGraph.sourceManager
+    private val libraryPreferences: LibraryPreferences get() = context.appGraph.libraryPreferences
+    private val downloadManager: DownloadManager get() = context.appGraph.downloadManager
+    private val getLibraryManga: GetLibraryManga get() = context.appGraph.getLibraryManga
+    private val getManga: GetManga get() = context.appGraph.getManga
+    private val fetchInterval: FetchInterval get() = context.appGraph.fetchInterval
+    private val filterChaptersForDownload: FilterChaptersForDownload get() = context.appGraph.filterChaptersForDownload
+    private val updateMangaFromRemote: UpdateMangaFromRemote get() = context.appGraph.updateMangaFromRemote
+    private val novelDownloadPreferences: NovelDownloadPreferences get() = context.appGraph.novelDownloadPreferences
+    private val libraryUpdateStatus: LibraryUpdateStatus get() = context.appGraph.libraryUpdateStatus
 
-    private val notifier = LibraryUpdateNotifier(context)
+    private val notifier by lazy { context.appGraph.libraryUpdateNotifier }
 
     private var mangaToUpdate: List<tachiyomi.domain.library.model.LibraryManga> = mutableListOf()
 
@@ -119,8 +118,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
     override suspend fun doWork(): Result {
         if (tags.contains(WORK_NAME_AUTO)) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-                val preferences = Injekt.get<LibraryPreferences>()
-                val restrictions = preferences.autoUpdateDeviceRestrictions.get()
+                val restrictions = libraryPreferences.autoUpdateDeviceRestrictions.get()
                 if ((DEVICE_ONLY_ON_WIFI in restrictions) && !context.isConnectedToWifi()) {
                     return Result.retry()
                 }
@@ -185,7 +183,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        val notifier = LibraryUpdateNotifier(context)
         return ForegroundInfo(
             Notifications.ID_LIBRARY_PROGRESS,
             notifier.progressNotificationBuilder.build(),
@@ -698,7 +695,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             context: Context,
             prefInterval: Int? = null,
         ) {
-            val preferences = Injekt.get<LibraryPreferences>()
+            val preferences = context.appGraph.libraryPreferences
             val interval = prefInterval ?: preferences.autoUpdateInterval.get()
             if (interval > 0) {
                 val restrictions = preferences.autoUpdateDeviceRestrictions.get()
@@ -781,7 +778,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             }
 
             val inputData = inputDataBuilder.build()
-            val syncPreferences: SyncPreferences = Injekt.get()
+            val syncPreferences: SyncPreferences = context.appGraph.syncPreferences
 
             // Always sync the data before library update if syncing is enabled.
             if (syncPreferences.isSyncEnabled()) {

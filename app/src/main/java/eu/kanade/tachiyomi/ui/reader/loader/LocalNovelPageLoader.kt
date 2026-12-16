@@ -16,8 +16,6 @@ import logcat.logcat
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Loader used to load pages for a local novel source.
@@ -27,6 +25,7 @@ class LocalNovelPageLoader(
     private val source: Source,
     private val forceRefresh: Boolean = false,
     private val workPath: String? = null,
+    private val getManga: GetManga? = null,
 ) : PageLoader() {
 
     override var isLocal: Boolean = true
@@ -34,7 +33,7 @@ class LocalNovelPageLoader(
     override suspend fun getPages(): List<ReaderPage> {
         val source = this.source
         val chapter = this.chapter
-        val work = chapter.chapter.mangaId.takeIf { it > 0 }?.let { Injekt.get<GetManga>().await(it) }
+        val work = chapter.chapter.mangaId.takeIf { it > 0 }?.let { getManga?.await(it) }
         val hints = work?.let { SourceMetadata.contentHints(it.memo, chapter.chapter.memo) }
 
         val pages = (source as? CatalogueSource)?.getPageList(chapter.chapter.toSChapter())

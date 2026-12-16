@@ -24,35 +24,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import kotlin.time.Instant
 
 class KitsuDateMappingTest {
 
-    private lateinit var previousInjekt: InjektScope
-
-    @BeforeEach
-    fun setUp() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar()).apply {
-            addSingleton(
-                Json {
-                    ignoreUnknownKeys = true
-                    explicitNulls = false
-                },
-            )
-        }
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Injekt = previousInjekt
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
     }
 
     @Test
@@ -156,7 +135,6 @@ class KitsuDateMappingTest {
     private fun createKitsuApi(
         respond: (operationName: String, variables: JsonObject) -> String,
     ): KitsuApi {
-        val json = Injekt.get<Json>()
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val request = chain.request()

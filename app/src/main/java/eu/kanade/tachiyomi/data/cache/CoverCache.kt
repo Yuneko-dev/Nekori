@@ -1,9 +1,13 @@
 package eu.kanade.tachiyomi.data.cache
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.domain.manga.model.Manga
 import java.io.File
 import java.io.IOException
@@ -17,9 +21,11 @@ import java.io.InputStream
  * @param context the application context.
  * @constructor creates an instance of the cover cache.
  */
+@Inject
+@SingleIn(AppScope::class)
 class CoverCache(
     private val context: Context,
-    private val scope: CoroutineScope,
+    @AppCoroutineScope private val scope: CoroutineScope,
 ) {
 
     companion object {

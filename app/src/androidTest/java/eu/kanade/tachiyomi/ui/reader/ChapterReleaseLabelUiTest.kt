@@ -23,7 +23,11 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +99,8 @@ class ChapterReleaseLabelUiTest {
     }
 
     private fun nativeChapters(): List<SChapter> = runBlocking {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val appGraph = targetContext.appGraph
         val id = "release-label-${System.nanoTime()}.test"
         val source = JsSource(
             InstalledJsPlugin(
@@ -118,6 +124,10 @@ class ChapterReleaseLabelUiTest {
                     };
                 """.trimIndent(),
             ),
+            hermesRuntime = appGraph.jsRuntime,
+            applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            domainForwarding = appGraph.networkHelper.domainForwarding,
+            context = targetContext,
         )
         try {
             val work = SManga.create().apply { url = "/work" }

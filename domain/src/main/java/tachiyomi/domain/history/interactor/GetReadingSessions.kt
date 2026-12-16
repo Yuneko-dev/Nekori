@@ -1,7 +1,9 @@
 package tachiyomi.domain.history.interactor
 
+import dev.zacsweers.metro.Inject
 import tachiyomi.domain.history.repository.ReadingSessionRepository
 
+@Inject
 class GetReadingSessions(
     private val repository: ReadingSessionRepository,
 ) {

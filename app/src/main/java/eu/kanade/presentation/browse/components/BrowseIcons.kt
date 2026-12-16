@@ -24,11 +24,9 @@ import coil3.request.error
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import mihon.app.di.appGraph
 import tachiyomi.domain.source.model.Source
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 private val defaultModifier = Modifier
     .height(40.dp)
@@ -57,7 +55,8 @@ fun SourceIcon(
             )
         }
         else -> {
-            val url = iconUrl ?: (Injekt.get<SourceManager>().get(source.id) as? JsSource)?.iconUrl
+            val context = LocalContext.current
+            val url = iconUrl ?: (context.appGraph.sourceManager.get(source.id) as? JsSource)?.iconUrl
             if (url.isNullOrBlank()) {
                 Image(
                     painter = painterResource(R.mipmap.ic_default_source),

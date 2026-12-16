@@ -31,13 +31,12 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsNovelReaderScreen : SearchableSettings {
 
@@ -45,7 +44,8 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val readerPref = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val readerPref = remember(context) { context.appGraph.readerPreferences }
         return additionalResetPreferences(readerPref)
     }
 
@@ -126,9 +126,9 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val readerPref = remember { Injekt.get<ReaderPreferences>() }
-        val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
+        val readerPref = remember(context) { context.appGraph.readerPreferences }
+        val navigator = LocalNavigator.currentOrThrow
         val readingLayout by readerPref.novelReadingLayout.collectAsState()
 
         return listOfNotNull(

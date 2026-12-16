@@ -5,6 +5,10 @@ package tachiyomi.data.manga
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -35,14 +39,32 @@ import tachiyomi.domain.manga.repository.DuplicatePair
 import tachiyomi.domain.manga.repository.FavoriteMetadataMatches
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-class MangaRepositoryImpl(
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
+class MangaRepositoryImpl private constructor(
     private val database: Database,
+    private val libraryPreferences: LibraryPreferences?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) : MangaRepository {
+
+    @Inject
+    constructor(
+        database: Database,
+        libraryPreferences: LibraryPreferences,
+    ) : this(
+        database = database,
+        libraryPreferences = libraryPreferences,
+        marker = Unit,
+    )
+
+    constructor(database: Database) : this(
+        database = database,
+        libraryPreferences = null,
+        marker = Unit,
+    )
 
     override suspend fun getMangaById(id: Long): Manga {
         return database.mangaQueries.getMangaById(id, MangaMapper::mapManga).awaitAsOne()
@@ -929,11 +951,8 @@ class MangaRepositoryImpl(
             }
     }
 
-    private val normalizeTagsOnUpdatePref by lazy {
-        runCatching { Injekt.get<LibraryPreferences>().normalizeTagsOnUpdate }.getOrNull()
-    }
     private val normalizeTagsOnUpdate: Boolean
-        get() = normalizeTagsOnUpdatePref?.get() ?: false
+        get() = libraryPreferences?.normalizeTagsOnUpdate?.get() ?: false
 
     override suspend fun normalizeAllTags(): Int {
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.normalizeAllTags: Starting tag normalization" }

@@ -1,11 +1,17 @@
 package eu.kanade.tachiyomi.ui.updates
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastFilter
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.domain.chapter.interactor.SetReadStatus
@@ -20,6 +26,7 @@ import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -36,7 +43,6 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
@@ -54,8 +60,6 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.domain.updates.service.UpdatesPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 
 enum class UpdatesFilter {
@@ -64,21 +68,29 @@ enum class UpdatesFilter {
     NOVELS,
 }
 
+@Inject
+@ViewModelKey(UpdatesViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class UpdatesViewModel(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val getUpdates: GetUpdates = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChapter: GetChapter = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val updatesPreferences: UpdatesPreferences = Injekt.get(),
-    val snackbarHostState: SnackbarHostState = SnackbarHostState(),
-) : StateViewModel<UpdatesViewModel.State>(State()) {
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val updateChapter: UpdateChapter,
+    private val setReadStatus: SetReadStatus,
+    private val getUpdates: GetUpdates,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getLibraryManga: GetLibraryManga,
+    private val libraryPreferences: LibraryPreferences,
+    private val updatesPreferences: UpdatesPreferences,
+) : ViewModel() {
+
+    val snackbarHostState: SnackbarHostState = SnackbarHostState()
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
     @Volatile
     private var latestUpdates: List<UpdatesWithRelations> = emptyList()
@@ -143,7 +155,7 @@ class UpdatesViewModel(
                     _events.send(Event.InternalError)
                 }
                 .collectLatest { (updateItems, hasMore) ->
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             isLoading = false,
                             isLoadingMore = false,
@@ -178,7 +190,7 @@ class UpdatesViewModel(
             }
             .distinctUntilChanged()
             .onEach {
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(hasActiveFilters = it)
                 }
             }
@@ -242,7 +254,7 @@ class UpdatesViewModel(
     }
 
     fun updateLibrary(): Boolean {
-        val started = LibraryUpdateJob.startNow(Injekt.get<Application>())
+        val started = LibraryUpdateJob.startNow(context)
         viewModelScope.launch {
             _events.send(Event.LibraryUpdateTriggered(started))
         }
@@ -261,7 +273,7 @@ class UpdatesViewModel(
         ) {
             return
         }
-        mutableState.update { state ->
+        state.update { state ->
             val modifiedIndex = state.items.indexOfFirst { it.update.chapterId == download.chapterId }
             if (modifiedIndex < 0) return@update state
             val newItems = state.items.toMutableList()
@@ -415,7 +427,7 @@ class UpdatesViewModel(
         val chapterIds = items.mapTo(HashSet(items.size)) { it.update.chapterId }
         if (chapterIds.isEmpty()) return
 
-        mutableState.update { state ->
+        state.update { state ->
             var changed = false
             val newItems = state.items.map { current ->
                 if (current.update.chapterId !in chapterIds) {
@@ -439,7 +451,7 @@ class UpdatesViewModel(
     }
 
     fun invertSelection() {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.map {
                 selectedChapterIds.addOrRemove(it.update.chapterId, !it.selected)
                 it.copy(selected = !it.selected)
@@ -449,7 +461,7 @@ class UpdatesViewModel(
     }
 
     fun setDialog(dialog: Dialog?) {
-        mutableState.update { it.copy(dialog = dialog) }
+        state.update { it.copy(dialog = dialog) }
     }
 
     fun resetNewUpdatesCount() {
@@ -462,7 +474,7 @@ class UpdatesViewModel(
      */
     fun loadMore() {
         if (!state.value.hasMorePages || state.value.isLoadingMore) return
-        mutableState.update { it.copy(isLoadingMore = true) }
+        state.update { it.copy(isLoadingMore = true) }
         currentLimit.value += GetUpdates.PAGE_SIZE
     }
 
@@ -490,7 +502,7 @@ class UpdatesViewModel(
     }
 
     fun showFilterDialog() {
-        mutableState.update { it.copy(dialog = Dialog.FilterSheet) }
+        state.update { it.copy(dialog = Dialog.FilterSheet) }
     }
 
     @Immutable

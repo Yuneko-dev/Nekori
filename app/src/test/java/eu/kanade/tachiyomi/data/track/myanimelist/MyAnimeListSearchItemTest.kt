@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALAuthorNode
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALManga
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALMangaCovers
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -23,7 +24,7 @@ class MyAnimeListSearchItemTest {
     )
 
     private fun parse(item: MALManga): TrackSearch {
-        val api = MyAnimeListApi(8, OkHttpClient(), mockk())
+        val api = MyAnimeListApi(8, OkHttpClient(), mockk(), Json { ignoreUnknownKeys = true })
         val method = MyAnimeListApi::class.java.getDeclaredMethod("parseSearchItem", MALManga::class.java)
         method.isAccessible = true
         return method.invoke(api, item) as TrackSearch

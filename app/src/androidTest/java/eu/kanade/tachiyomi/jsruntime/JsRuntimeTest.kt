@@ -2,15 +2,13 @@ package eu.kanade.tachiyomi.jsruntime
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Lifecycle of the runtime itself. The command protocol is covered by [JsRuntimeBridgeTest].
@@ -23,7 +21,7 @@ import uy.kohesive.injekt.api.get
 class JsRuntimeTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val networkHelper by lazy { Injekt.get<NetworkHelper>() }
+    private val networkHelper by lazy { context.appGraph.networkHelper }
     private val networkClient by lazy { networkHelper.jsPluginClient }
 
     private fun createRuntime() =

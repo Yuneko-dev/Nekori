@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.translation.InvalidStructuredOutputException
 import eu.kanade.tachiyomi.data.translation.LlmGenerator
 import eu.kanade.tachiyomi.data.translation.LlmPromptBuilder
@@ -17,16 +18,15 @@ import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationRequest
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Turns a translation request into a prompt and reads the answer back onto the source paragraphs.
  * Everything provider-shaped belongs to [LlmGenerator].
  */
+@Inject
 class LlmTranslationEngine(
-    private val generator: LlmGenerator = Injekt.get(),
-    private val preferences: TranslationPreferences = Injekt.get(),
+    private val generator: LlmGenerator,
+    private val preferences: TranslationPreferences,
 ) : TranslationEngine {
 
     override val id = TranslationEngineId.LLM

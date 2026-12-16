@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.jsplugin
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
@@ -52,6 +55,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -60,8 +64,6 @@ import tachiyomi.core.common.storage.createFileWithExactName
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.storage.service.StoragePreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -70,10 +72,36 @@ import java.util.UUID
  * Manages JavaScript plugins from LNReader-compatible repositories.
  * Handles fetching plugin lists, downloading plugins, caching, and creating JsSource instances.
  */
+@SingleIn(AppScope::class)
 class JsPluginManager(
     private val context: Context,
+    private val networkHelper: NetworkHelper,
+    private val sourcePreferences: SourcePreferences,
+    private val storageManager: StorageManager,
+    private val storagePreferences: StoragePreferences,
+    private val hermesRuntime: JsRuntime,
+    private val appScope: CoroutineScope,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        networkHelper: NetworkHelper,
+        sourcePreferences: SourcePreferences,
+        storageManager: StorageManager,
+        storagePreferences: StoragePreferences,
+        hermesRuntime: JsRuntime,
+        @AppCoroutineScope appScope: CoroutineScope,
+    ) : this(
+        context = context,
+        networkHelper = networkHelper,
+        sourcePreferences = sourcePreferences,
+        storageManager = storageManager,
+        storagePreferences = storagePreferences,
+        hermesRuntime = hermesRuntime,
+        appScope = appScope,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
     internal companion object {
         private const val CUSTOM_JS_KIND = "js"
         private const val CUSTOM_CSS_KIND = "css"
@@ -250,10 +278,6 @@ class JsPluginManager(
         }
     }
 
-    private val networkHelper: NetworkHelper = Injekt.get()
-    private val sourcePreferences: SourcePreferences = Injekt.get()
-    private val storageManager: StorageManager = Injekt.get()
-    private val hermesRuntime: JsRuntime = Injekt.get()
     private val runtimeMetadata = java.util.concurrent.ConcurrentHashMap<String, JsRuntimeMetadata>()
 
     // Cached predecessor only; the core's protected state verifies it. Never exported/restored.
@@ -272,7 +296,7 @@ class JsPluginManager(
             storageManager.getLNReaderPluginsDirectory()?.let { return it }
             // A missing user-selected SAF tree is not an empty installation. Only the
             // unconfigured/default file location may fall back to private storage.
-            val base = Injekt.get<StoragePreferences>().baseStorageDirectory.get()
+            val base = storagePreferences.baseStorageDirectory.get()
             if (base.startsWith("content:", ignoreCase = true)) return null
             return UniFile.fromFile(File(context.filesDir, "lnreader_plugins").apply { mkdirs() })
         }
@@ -1333,7 +1357,14 @@ class JsPluginManager(
                 if (existing != null && existing.isActive && existing.isSamePlugin(installedPlugin)) {
                     existing
                 } else {
-                    JsSource(installedPlugin)
+                    JsSource(
+                        installedPlugin = installedPlugin,
+                        hermesRuntime = hermesRuntime,
+                        applicationScope = appScope,
+                        domainForwarding = networkHelper.domainForwarding,
+                        context = context,
+                        verifyExecution = { verifyInstalledExecution(it) },
+                    )
                 }
             } catch (error: Exception) {
                 if (error is CancellationException || unavailable == null) throw error

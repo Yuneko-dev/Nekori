@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.backup.create.creators
 
+import android.content.Context
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
@@ -17,14 +19,23 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
-class PreferenceBackupCreator(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val preferenceStore: PreferenceStore = Injekt.get(),
-    private val sourcePreferenceValues: (JsSource) -> Map<String, *> = { it.sourcePreferences().all },
+class PreferenceBackupCreator internal constructor(
+    private val sourceManager: SourceManager,
+    private val preferenceStore: PreferenceStore,
+    private val sourcePreferenceValues: (JsSource) -> Map<String, *> = { _ -> emptyMap<String, Any?>() },
 ) {
+
+    @Inject
+    constructor(
+        context: Context,
+        sourceManager: SourceManager,
+        preferenceStore: PreferenceStore,
+    ) : this(
+        sourceManager = sourceManager,
+        preferenceStore = preferenceStore,
+        sourcePreferenceValues = { source: JsSource -> source.sourcePreferences(context).all },
+    )
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
         return preferenceStore.getAll()

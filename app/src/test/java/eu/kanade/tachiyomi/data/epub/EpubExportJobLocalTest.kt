@@ -33,11 +33,15 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import mihon.app.di.AppGraph
 import mihon.core.archive.ArchiveEntry
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.EpubReader
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
 import mihon.core.archive.archiveReader
+import mihon.core.metro.GraphProvider
+import nl.adaptivity.xmlutil.serialization.XML
 import org.jsoup.Jsoup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -67,10 +71,6 @@ import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -89,9 +89,9 @@ class EpubExportJobLocalTest {
     @TempDir
     lateinit var root: File
 
-    private lateinit var previousInjekt: InjektScope
     private var previousRun: Any? = null
     private lateinit var localDirectory: File
+    private lateinit var graph: AppGraph
     private lateinit var context: Context
     private lateinit var resolver: ContentResolver
     private lateinit var fileSystem: LocalNovelSourceFileSystem
@@ -105,14 +105,15 @@ class EpubExportJobLocalTest {
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         previousRun = activeRunField.get(null)
         activeRunField.set(null, null)
         localDirectory = File(root, "local").apply { mkdirs() }
         val cache = File(root, "cache").apply { mkdirs() }
         resolver = mockk()
-        context = mockk {
+        graph = mockk(relaxed = true)
+        context = mockk(moreInterfaces = arrayOf(GraphProvider::class)) {
             every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
             every { cacheDir } returns cache
             every { contentResolver } returns resolver
         }
@@ -154,20 +155,37 @@ class EpubExportJobLocalTest {
         val preferences = InMemoryPreferenceStore()
         val cover = mockk<UniFile>()
         every { cover.uri } returns uri("content://covers/local")
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton<Context>(context)
-            it.addSingleton(fileSystem)
-            it.addSingleton<LocalNovelCoverManager>(mockk { every { find(any()) } returns cover })
-            it.addSingleton<MangaRepository>(mangaRepository)
-            it.addSingleton(GetChaptersByMangaId(chapterRepository))
-            it.addSingleton<DownloadProvider>(mockk())
-            it.addSingleton<NetworkHelper>(mockk())
-            it.addSingleton<TranslatedChapterRepository>(mockk())
-            it.addSingleton(NovelDownloadPreferences(preferences))
-            it.addSingleton(ReaderPreferences(preferences))
-        }
-        source = LocalNovelSource()
-        Injekt.addSingleton<SourceManager>(mockk { every { get(LocalNovelSource.ID) } returns source })
+        val localCoverManager = mockk<LocalNovelCoverManager> { every { find(any()) } returns cover }
+        source = LocalNovelSource(
+            context = context,
+            fileSystem = fileSystem,
+            coverManager = localCoverManager,
+            json = Json {
+                ignoreUnknownKeys = true
+                explicitNulls = false
+            },
+            xml = XML.v1 {
+                policy {
+                    ignoreUnknownChildren()
+                    autoPolymorphic = true
+                }
+            },
+        )
+        val chaptersByManga = GetChaptersByMangaId(chapterRepository)
+        val downloadPrefs = NovelDownloadPreferences(preferences)
+        val readerPrefs = ReaderPreferences(preferences)
+        val srcManager = mockk<SourceManager> { every { get(LocalNovelSource.ID) } returns source }
+        every { graph.context } returns context
+        every { graph.localNovelSourceFileSystem } returns fileSystem
+        every { graph.localNovelCoverManager } returns localCoverManager
+        every { graph.mangaRepository } returns mangaRepository
+        every { graph.getChaptersByMangaId } returns chaptersByManga
+        every { graph.downloadProvider } returns mockk()
+        every { graph.networkHelper } returns mockk()
+        every { graph.translatedChapterRepository } returns mockk()
+        every { graph.novelDownloadPreferences } returns downloadPrefs
+        every { graph.readerPreferences } returns readerPrefs
+        every { graph.sourceManager } returns srcManager
     }
 
     @AfterEach
@@ -181,7 +199,6 @@ class EpubExportJobLocalTest {
         unmockkStatic(TextUtils::class)
         unmockkStatic(Uri::class, SystemClock::class)
         activeRunField.set(null, previousRun)
-        Injekt = previousInjekt
     }
 
     @ParameterizedTest
@@ -408,7 +425,7 @@ class EpubExportJobLocalTest {
         val lookup = mockk<LocalNovelSourceFileSystem> {
             every { getChapterFile("Book.epub/Book.epub") } returnsMany listOf(file, directory)
         }
-        Injekt.addSingleton(lookup)
+        every { graph.localNovelSourceFileSystem } returns lookup
         val worker = worker(emptyList(), ByteArrayOutputStream())
         val parse = EpubExportJob::class.java.getDeclaredMethod("parseLocalEpubReference", String::class.java)
             .apply { isAccessible = true }

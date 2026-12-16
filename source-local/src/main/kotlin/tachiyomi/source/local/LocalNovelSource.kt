@@ -2,6 +2,9 @@ package tachiyomi.source.local
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.UnmeteredSource
@@ -40,7 +43,6 @@ import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.Archive
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.metadata.fillMetadata
-import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -49,13 +51,15 @@ import java.nio.charset.StandardCharsets
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
 
-class LocalNovelSource : CatalogueSource, UnmeteredSource {
-
-    private val context: Context by injectLazy()
-    private val fileSystem: LocalNovelSourceFileSystem by injectLazy()
-    private val coverManager: LocalNovelCoverManager by injectLazy()
-    private val json: Json by injectLazy()
-    private val xml: XML by injectLazy()
+@Inject
+@SingleIn(AppScope::class)
+class LocalNovelSource(
+    private val context: Context,
+    private val fileSystem: LocalNovelSourceFileSystem,
+    private val coverManager: LocalNovelCoverManager,
+    private val json: Json,
+    private val xml: XML,
+) : CatalogueSource, UnmeteredSource {
 
     @Suppress("PrivatePropertyName")
     private val PopularFilters = FilterList(OrderBy.Popular(context))

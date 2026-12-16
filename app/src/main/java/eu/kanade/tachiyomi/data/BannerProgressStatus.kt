@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,5 +48,10 @@ open class BannerProgressStatus internal constructor(
     }
 }
 
+@Inject
+@SingleIn(AppScope::class)
 class LibraryUpdateStatus : BannerProgressStatus()
+
+@Inject
+@SingleIn(AppScope::class)
 class BackupRestoreStatus : BannerProgressStatus()

@@ -8,10 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.browse.ExtensionDetailsScreen
 import eu.kanade.presentation.browse.components.UninstallJsPluginDialog
 import eu.kanade.presentation.util.Screen
@@ -28,12 +27,9 @@ data class ExtensionDetailsScreen(
 
     @Composable
     override fun Content() {
-        val viewModel = viewModel<ExtensionDetailsViewModel>(
-            factory = ExtensionDetailsViewModel.Factory,
-            extras = CreationExtras {
-                set(ExtensionDetailsViewModel.PKG_NAME_KEY, pkgName)
-            },
-        )
+        val viewModel = assistedMetroViewModel<ExtensionDetailsViewModel, ExtensionDetailsViewModel.Factory> {
+            create(pkgName)
+        }
         val state by viewModel.state.collectAsState()
 
         val navigator = LocalNavigator.currentOrThrow

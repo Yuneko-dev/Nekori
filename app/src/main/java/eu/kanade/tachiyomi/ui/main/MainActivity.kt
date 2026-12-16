@@ -52,6 +52,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.NavigatorDisposeBehavior
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.presentation.components.AppStateBanners
@@ -69,7 +70,6 @@ import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
-import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.discord.DiscordAuth
 import eu.kanade.tachiyomi.extension.api.ExtensionUpdateNotifier
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
@@ -98,6 +98,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.migration.Migrator
 import mihon.domain.database.repository.DatabaseRepository
 import tachiyomi.core.common.Constants
@@ -108,26 +109,33 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.injectLazy
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class MainActivity : BaseActivity() {
 
-    private val libraryPreferences: LibraryPreferences by injectLazy()
-    private val backupPreferences: BackupPreferences by injectLazy()
-    private val preferences: BasePreferences by injectLazy()
+    @Inject private lateinit var libraryPreferences: LibraryPreferences
 
-    private val downloadCache: DownloadCache by injectLazy()
-    private val chapterCache: ChapterCache by injectLazy()
+    @Inject private lateinit var backupPreferences: BackupPreferences
 
-    private val getIncognitoState: GetIncognitoState by injectLazy()
-    private val backupRestoreStatus: BackupRestoreStatus by injectLazy()
-    private val libraryUpdateStatus: LibraryUpdateStatus by injectLazy()
-    private val jsPluginManager: JsPluginManager by injectLazy()
-    private val databaseRepository: DatabaseRepository by injectLazy()
+    @Inject private lateinit var preferences: BasePreferences
+
+    @Inject private lateinit var downloadCache: DownloadCache
+
+    @Inject private lateinit var chapterCache: ChapterCache
+
+    @Inject private lateinit var getIncognitoState: GetIncognitoState
+
+    @Inject private lateinit var backupRestoreStatus: BackupRestoreStatus
+
+    @Inject private lateinit var libraryUpdateStatus: LibraryUpdateStatus
+
+    @Inject private lateinit var jsPluginManager: JsPluginManager
+
+    @Inject private lateinit var databaseRepository: DatabaseRepository
+
+    @Inject private lateinit var discordAuth: DiscordAuth
 
     private val isAppMigrating = kotlinx.coroutines.flow.MutableStateFlow(Migrator.isRunning)
 
@@ -141,6 +149,7 @@ class MainActivity : BaseActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        appGraph.inject(this)
         val isLaunch = savedInstanceState == null
 
         // Prevent splash screen showing up on configuration changes
@@ -380,7 +389,7 @@ class MainActivity : BaseActivity() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     try {
-                        val result = AppUpdateChecker().checkForUpdate()
+                        val result = appGraph.appUpdateChecker.checkForUpdate()
                         if (
                             result is GetApplicationRelease.Result.NewUpdate &&
                             result.release.version != preferences.skippedAppUpdate.get() &&
@@ -662,7 +671,7 @@ class MainActivity : BaseActivity() {
                 null
             }
             Intent.ACTION_VIEW -> {
-                if (Injekt.get<DiscordAuth>().handleRedirect(intent.data)) {
+                if (discordAuth.handleRedirect(intent.data)) {
                     // OAuth callback is handled asynchronously by DiscordAuth.
                 } else if (intent.data.toString().endsWith(".tachibk")) {
                     // Handling opening of backup files

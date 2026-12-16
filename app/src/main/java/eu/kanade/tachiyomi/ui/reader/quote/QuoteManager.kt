@@ -2,14 +2,16 @@ package eu.kanade.tachiyomi.ui.reader.quote
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,15 +22,16 @@ import java.util.concurrent.ConcurrentHashMap
  *   {quotes}/{source name}/{novel title}.json
  * so they survive re-imports and can be moved between installs.
  */
-class QuoteManager(private val context: Context) {
+@Inject
+@SingleIn(AppScope::class)
+class QuoteManager(
+    private val context: Context,
+    private val storageManager: StorageManager,
+) {
 
     private val jsonFormat = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
-    }
-
-    private val storageManager: StorageManager by lazy {
-        Injekt.get<StorageManager>()
     }
 
     private val quotesDir: UniFile? by lazy {
@@ -257,4 +260,4 @@ class QuoteManager(private val context: Context) {
  * Get QuoteManager instance
  */
 val Context.quoteManager: QuoteManager
-    get() = QuoteManager(this)
+    get() = appGraph.quoteManager

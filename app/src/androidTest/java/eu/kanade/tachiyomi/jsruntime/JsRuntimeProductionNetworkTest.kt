@@ -1,28 +1,28 @@
 package eu.kanade.tachiyomi.jsruntime
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import eu.kanade.tachiyomi.network.NetworkHelper
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.appGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.net.InetAddress
 import java.net.ServerSocket
 
 @RunWith(AndroidJUnit4::class)
 class JsRuntimeProductionNetworkTest {
 
-    private val networkHelper by lazy { Injekt.get<NetworkHelper>() }
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val networkHelper by lazy { context.appGraph.networkHelper }
     private val networkClient by lazy { networkHelper.jsPluginClient }
-    private val runtime by lazy { Injekt.get<JsRuntime>() }
+    private val runtime by lazy { context.appGraph.jsRuntime }
 
     @Test
     fun pluginXmlHttpRequestUsesProductionClientAndDomainForwarding() = runBlocking {

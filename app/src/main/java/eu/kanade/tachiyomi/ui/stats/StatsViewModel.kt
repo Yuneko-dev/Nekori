@@ -2,7 +2,13 @@ package eu.kanade.tachiyomi.ui.stats
 
 import androidx.compose.ui.util.fastDistinctBy
 import androidx.compose.ui.util.fastFilter
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.fastCountNot
 import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.presentation.more.stats.data.StatsData
@@ -10,8 +16,9 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.history.interactor.GetMostReadManga
 import tachiyomi.domain.history.interactor.GetReadingSessions
@@ -26,23 +33,27 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.model.Track
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+@Inject
+@ViewModelKey(StatsViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class StatsViewModel(
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val getTotalReadDuration: GetTotalReadDuration = Injekt.get(),
-    private val getReadingSessions: GetReadingSessions = Injekt.get(),
-    private val getMostReadManga: GetMostReadManga = Injekt.get(),
-    private val getTracks: GetTracks = Injekt.get(),
-    private val storageManager: StorageManager = Injekt.get(),
-    private val preferences: LibraryPreferences = Injekt.get(),
-    private val trackerManager: TrackerManager = Injekt.get(),
-) : StateViewModel<StatsScreenState>(StatsScreenState.Loading) {
+    private val downloadManager: DownloadManager,
+    private val getLibraryManga: GetLibraryManga,
+    private val getTotalReadDuration: GetTotalReadDuration,
+    private val getReadingSessions: GetReadingSessions,
+    private val getMostReadManga: GetMostReadManga,
+    private val getTracks: GetTracks,
+    private val storageManager: StorageManager,
+    private val preferences: LibraryPreferences,
+    private val trackerManager: TrackerManager,
+) : ViewModel() {
+
+    val state: StateFlow<StatsScreenState>
+        field = MutableStateFlow<StatsScreenState>(StatsScreenState.Loading)
 
     private val loggedInTrackers by lazy { trackerManager.loggedInTrackers() }
     private var advancedLoadJob: Job? = null
@@ -87,7 +98,7 @@ class StatsViewModel(
                 trackerCount = loggedInTrackers.size,
             )
 
-            mutableState.update {
+            state.update {
                 StatsScreenState.Success(
                     overview = overviewStatData,
                     titles = titlesStatData,
@@ -104,7 +115,7 @@ class StatsViewModel(
 
         advancedLoadJob = viewModelScope.launchIO {
             val advanced = queryAdvancedStats()
-            mutableState.update { state ->
+            state.update { state ->
                 val success = state as? StatsScreenState.Success ?: return@update state
                 success.copy(advanced = advanced)
             }
@@ -124,7 +135,7 @@ class StatsViewModel(
             val from = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
             val until = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
             val sessions = getReadingSessions.await(from, until)
-            mutableState.update { state ->
+            state.update { state ->
                 val success = state as? StatsScreenState.Success ?: return@update state
                 val currentAdvanced = success.advanced ?: return@update state
                 success.copy(
@@ -140,13 +151,13 @@ class StatsViewModel(
     fun refreshStorageStats() {
         if (state.value !is StatsScreenState.Success || storageLoadJob?.isActive == true) return
 
-        mutableState.update { state ->
+        state.update { state ->
             val success = state as? StatsScreenState.Success ?: return@update state
             success.copy(storageLoading = true, storageError = false)
         }
         storageLoadJob = viewModelScope.launchIO {
             val storage = runCatching { storageManager.getStats() }.getOrNull()
-            mutableState.update { state ->
+            state.update { state ->
                 val success = state as? StatsScreenState.Success ?: return@update state
                 success.copy(
                     storage = storage ?: success.storage,

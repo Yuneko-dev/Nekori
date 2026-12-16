@@ -52,6 +52,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -78,10 +80,6 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -110,8 +108,8 @@ class MassImportFlowTest {
     @TempDir
     lateinit var root: File
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var previousQueue: List<MassImportJob.Batch>
+    private lateinit var graph: AppGraph
     private lateinit var context: Context
     private lateinit var workManager: WorkManager
     private lateinit var directory: UniFile
@@ -121,6 +119,8 @@ class MassImportFlowTest {
     private val storeFiles = ConcurrentHashMap<File, UniFile>()
     private var presentationMocked = false
     private var sourceScope: CoroutineScope? = null
+    private var replayRuntime: JsRuntime? = null
+    private var replayForwarding: DomainForwarding? = null
 
     @Suppress("UNCHECKED_CAST")
     private fun queue(): MutableStateFlow<List<MassImportJob.Batch>> =
@@ -129,13 +129,14 @@ class MassImportFlowTest {
 
     @BeforeEach
     fun setUp() {
-        previousInjekt = Injekt
         previousQueue = queue().value
         queue().value = emptyList()
         cacheDir = File(root, "cache").apply { mkdirs() }
         storeDir = File(root, "store").apply { mkdirs() }
-        context = mockk {
+        graph = mockk(relaxed = true)
+        context = mockk(moreInterfaces = arrayOf(GraphProvider::class)) {
             every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
             every { cacheDir } returns this@MassImportFlowTest.cacheDir
             every { externalCacheDir } returns null
         }
@@ -151,7 +152,7 @@ class MassImportFlowTest {
         val storage = mockk<StorageManager> {
             every { getMassImportDirectory() } returns directory
         }
-        Injekt = InjektScope(DefaultRegistrar()).also { it.addSingleton(storage) }
+        every { graph.storageManager } returns storage
 
         workManager = mockk(relaxed = true)
         mockkObject(WorkManager.Companion)
@@ -183,7 +184,6 @@ class MassImportFlowTest {
             }
             queue().value = previousQueue
             unmockkObject(WorkManager.Companion)
-            Injekt = previousInjekt
         }
     }
 
@@ -1101,9 +1101,8 @@ class MassImportFlowTest {
             val forwarding = DomainForwarding(preferences.getString("replay-forwarding", "[]"))
             val runtime = mockk<JsRuntime>()
             sourceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            Injekt.addSingleton<NetworkHelper>(mockk { every { domainForwarding } returns forwarding })
-            Injekt.addSingleton<JsRuntime>(runtime)
-            Injekt.addSingleton<CoroutineScope>(requireNotNull(sourceScope))
+            replayRuntime = runtime
+            replayForwarding = forwarding
             val plugins = listOf(
                 JsPlugin("replay-a", "Replay source A", "https://a.example.invalid", "English", "1"),
                 JsPlugin("replay-b", "Replay source B", "https://b.example.invalid", "English", "1"),
@@ -1201,18 +1200,18 @@ class MassImportFlowTest {
                 every { disabledSources } returns preferences.getStringSet("replay-disabled", emptySet())
             }
             val networkToLocal = NetworkToLocalManga(repository)
-            Injekt.addSingleton<SourceManager>(sourceManager)
-            Injekt.addSingleton<MangaRepository>(repository)
-            Injekt.addSingleton<NetworkToLocalManga>(networkToLocal)
-            Injekt.addSingleton<GetMangaByUrlAndSourceId>(GetMangaByUrlAndSourceId(repository))
-            Injekt.addSingleton<MassImport>(MassImport(sourceManager, networkToLocal, repository, sourcePreferences))
-            Injekt.addSingleton<NovelDownloadPreferences>(
+            every { graph.sourceManager } returns sourceManager
+            every { graph.mangaRepository } returns repository
+            every { graph.networkToLocalManga } returns networkToLocal
+            every { graph.getMangaByUrlAndSourceId } returns GetMangaByUrlAndSourceId(repository)
+            every { graph.massImport } returns
+                MassImport(sourceManager, networkToLocal, repository, sourcePreferences, forwarding)
+            every { graph.novelDownloadPreferences } returns
                 NovelDownloadPreferences(preferences).apply {
                     parallelMassImport().set(2)
                     skipSourceIfFailedXTimes().set(0)
-                },
-            )
-            Injekt.addSingleton<GetLibraryManga>(mockk(relaxed = true))
+                }
+            every { graph.getLibraryManga } returns mockk(relaxed = true)
 
             val oldErrors = previousErrorIndex?.let { listOf(records[it] to "earlier failure") }.orEmpty()
             assertEquals(progress, favoriteIndices.size + oldErrors.size, "checkpoint tallies must be internally valid")
@@ -1355,12 +1354,15 @@ class MassImportFlowTest {
     }
 
     private fun replaySource(plugin: JsPlugin) = JsSource(
-        InstalledJsPlugin(
+        installedPlugin = InstalledJsPlugin(
             plugin = plugin,
             code = "exports.default = {};",
             installedVersion = "1",
             repositoryUrl = "${plugin.baseUrl}/plugins.json",
         ),
+        hermesRuntime = checkNotNull(replayRuntime),
+        applicationScope = checkNotNull(sourceScope),
+        domainForwarding = checkNotNull(replayForwarding),
     )
 
     private fun assertRecordRequest(request: OneTimeWorkRequest, expected: List<String>) = runBlocking {

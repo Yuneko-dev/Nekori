@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.reader
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -21,15 +22,21 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
@@ -41,11 +48,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.io.ByteArrayOutputStream
 
 internal class ReaderViewModelTestFixture(
     scheduler: TestCoroutineScheduler,
@@ -73,28 +76,30 @@ internal class ReaderViewModelTestFixture(
     val chapter = ReaderChapter(domainChapter)
     val manga = Manga.create().copy(id = 2, source = 3, title = "Novel", url = "/novel", isNovel = true)
     private val store = ViewModelStore()
-    private val previousInjekt = Injekt
     val model: ReaderViewModel
 
     init {
         Dispatchers.setMain(StandardTestDispatcher(scheduler))
         // The real novel loader reads content hints before it asks the source for pages.
         coEvery { getManga.await(manga.id) } returns manga
-        Injekt = InjektScope(DefaultRegistrar()).also {
-            it.addSingleton(getManga)
-            it.addSingleton(CoroutineScope(SupervisorJob() + Dispatchers.IO))
-        }
         every { downloads.statusFlow() } returns emptyFlow()
         every { downloads.getQueuedDownloadOrNull(any()) } returns null
         every { sourceManager.get(any()) } returns null
         every { policy.isBlocked(any(), any()) } returns false
         coEvery { chapters.await(any(), any()) } returns listOf(domainChapter)
         coEvery { novelStructure.get(any()) } returns null
-        val context = mockk<android.content.Context>(relaxed = true)
+        val graph = mockk<AppGraph>(relaxed = true) {
+            every { this@mockk.getManga } returns this@ReaderViewModelTestFixture.getManga
+        }
+        val context = mockk<android.content.Context>(moreInterfaces = arrayOf(GraphProvider::class), relaxed = true) {
+            every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
+        }
         every { source.isNovelSource } returns true
         loader = ChapterLoader(context, downloads, downloadProvider, manga, source, mockk(), sourceManager)
         model = ReaderViewModel(
             savedState = savedState,
+            context = context,
             sourceManager = sourceManager,
             downloadManager = downloads,
             downloadProvider = downloadProvider,
@@ -117,7 +122,14 @@ internal class ReaderViewModelTestFixture(
             novelStructureRepository = novelStructure,
             syncChaptersWithSource = mockk(relaxed = true),
             sensitiveContentPolicy = policy,
-            appScope = Injekt.get(),
+            appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            jsPluginManager = mockk(relaxed = true),
+            pluginWorkflowSessions = mockk(relaxed = true),
+            syncPreferences = mockk(relaxed = true),
+            networkHelper = mockk(relaxed = true),
+            downloadCache = mockk(relaxed = true),
+            chapterImageEmbedder = mockk(relaxed = true),
+            quoteManager = mockk(relaxed = true),
         )
         store.put("reader", model)
     }
@@ -143,8 +155,12 @@ internal class ReaderViewModelTestFixture(
     override fun close() {
         try {
             store.clear()
+            runBlocking {
+                withTimeoutOrNull(5_000) {
+                    model.viewModelScope.coroutineContext[Job]?.children?.toList()?.forEach { it.cancelAndJoin() }
+                }
+            }
         } finally {
-            Injekt = previousInjekt
             Dispatchers.resetMain()
         }
     }

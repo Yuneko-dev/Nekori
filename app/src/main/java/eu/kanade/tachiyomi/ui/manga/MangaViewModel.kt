@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.manga
 
-import android.app.Application
 import android.content.Context
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -10,10 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastMap
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
@@ -33,6 +37,7 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -65,6 +70,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -74,7 +81,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
+import mihon.core.metro.AppCoroutineScope
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import tachiyomi.core.common.i18n.pluralStringResource
@@ -126,77 +133,176 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.floor
 
+@AssistedInject
 class MangaViewModel(
     private val context: Context,
-    private val mangaId: Long,
-    private val isFromSource: Boolean,
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    trackPreferences: TrackPreferences = Injekt.get(),
-    readerPreferences: ReaderPreferences = Injekt.get(),
-    private val trackerManager: TrackerManager = Injekt.get(),
-    private val trackChapter: TrackChapter = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val getMangaAndChapters: GetMangaWithChapters = Injekt.get(),
-    private val getDuplicateLibraryManga: GetDuplicateLibraryManga = Injekt.get(),
-    private val findDuplicateNovels: FindDuplicateNovels = Injekt.get(),
-    private val getAvailableScanlators: GetAvailableScanlators = Injekt.get(),
-    private val getExcludedScanlators: GetExcludedScanlators = Injekt.get(),
-    private val setExcludedScanlators: SetExcludedScanlators = Injekt.get(),
-    private val setMangaChapterFlags: SetMangaChapterFlags = Injekt.get(),
-    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val removeChapters: RemoveChapters = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val setCustomMangaInfo: tachiyomi.domain.manga.interactor.SetCustomMangaInfo = Injekt.get(),
-    private val updateMangaNotes: tachiyomi.domain.manga.interactor.UpdateMangaNotes = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val getTracks: GetTracks = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val storageManager: StorageManager = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val filterChaptersForDownload: FilterChaptersForDownload = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val translationService: TranslationService = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
-    private val syncChaptersWithSource: SyncChaptersWithSource = Injekt.get(),
-    private val novelStructureRepository: NovelStructureRepository = Injekt.get(),
-    val snackbarHostState: SnackbarHostState = SnackbarHostState(),
-    private val requestedPluginSessionId: String? = null,
-    private val appScope: CoroutineScope? = null,
-) : StateViewModel<MangaViewModel.State>(State.Loading) {
+    @Assisted private val mangaId: Long,
+    @Assisted private val isFromSource: Boolean,
+    private val libraryPreferences: LibraryPreferences,
+    trackPreferences: TrackPreferences,
+    readerPreferences: ReaderPreferences,
+    private val trackerManager: TrackerManager,
+    private val trackChapter: TrackChapter,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val getMangaAndChapters: GetMangaWithChapters,
+    private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
+    private val findDuplicateNovels: FindDuplicateNovels,
+    private val getAvailableScanlators: GetAvailableScanlators,
+    private val getExcludedScanlators: GetExcludedScanlators,
+    private val setExcludedScanlators: SetExcludedScanlators,
+    private val setMangaChapterFlags: SetMangaChapterFlags,
+    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
+    private val setReadStatus: SetReadStatus,
+    private val updateChapter: UpdateChapter,
+    private val removeChapters: RemoveChapters,
+    private val updateManga: UpdateManga,
+    private val setCustomMangaInfo: tachiyomi.domain.manga.interactor.SetCustomMangaInfo,
+    private val updateMangaNotes: tachiyomi.domain.manga.interactor.UpdateMangaNotes,
+    private val getCategories: GetCategories,
+    private val getTracks: GetTracks,
+    private val setMangaCategories: SetMangaCategories,
+    private val storageManager: StorageManager,
+    private val mangaRepository: MangaRepository,
+    private val sourceManager: SourceManager,
+    private val filterChaptersForDownload: FilterChaptersForDownload,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val translationService: TranslationService,
+    private val translationPreferences: TranslationPreferences,
+    private val getLibraryManga: GetLibraryManga,
+    private val updateMangaFromRemote: UpdateMangaFromRemote,
+    private val syncChaptersWithSource: SyncChaptersWithSource,
+    private val novelStructureRepository: NovelStructureRepository,
+    private val refreshTracks: RefreshTracks,
+    private val downloadProvider: DownloadProvider,
+    private val coverCache: CoverCache,
+    private val pluginWorkflowSessions: PluginWorkflowSessions,
+    private val quoteManager: QuoteManager,
+    @AppCoroutineScope private val appScope: CoroutineScope,
+    @Assisted private val requestedPluginSessionId: String? = null,
+) : ViewModel() {
 
-    private val resolvedAppScope: CoroutineScope by lazy { appScope ?: Injekt.get() }
+    internal constructor(
+        context: Context,
+        mangaId: Long,
+        isFromSource: Boolean,
+        libraryPreferences: LibraryPreferences,
+        trackPreferences: TrackPreferences,
+        readerPreferences: ReaderPreferences,
+        trackerManager: TrackerManager,
+        trackChapter: TrackChapter,
+        downloadManager: DownloadManager,
+        downloadCache: DownloadCache,
+        getMangaAndChapters: GetMangaWithChapters,
+        getDuplicateLibraryManga: GetDuplicateLibraryManga,
+        findDuplicateNovels: FindDuplicateNovels,
+        getAvailableScanlators: GetAvailableScanlators,
+        getExcludedScanlators: GetExcludedScanlators,
+        setExcludedScanlators: SetExcludedScanlators,
+        setMangaChapterFlags: SetMangaChapterFlags,
+        setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
+        setReadStatus: SetReadStatus,
+        updateChapter: UpdateChapter,
+        removeChapters: RemoveChapters,
+        updateManga: UpdateManga,
+        setCustomMangaInfo: tachiyomi.domain.manga.interactor.SetCustomMangaInfo,
+        updateMangaNotes: tachiyomi.domain.manga.interactor.UpdateMangaNotes,
+        getCategories: GetCategories,
+        getTracks: GetTracks,
+        setMangaCategories: SetMangaCategories,
+        storageManager: StorageManager,
+        mangaRepository: MangaRepository,
+        sourceManager: SourceManager,
+        filterChaptersForDownload: FilterChaptersForDownload,
+        translatedChapterRepository: TranslatedChapterRepository,
+        translationService: TranslationService,
+        translationPreferences: TranslationPreferences,
+        getLibraryManga: GetLibraryManga,
+        updateMangaFromRemote: UpdateMangaFromRemote,
+        syncChaptersWithSource: SyncChaptersWithSource,
+        novelStructureRepository: NovelStructureRepository,
+        snackbarHostState: SnackbarHostState,
+        refreshTracks: RefreshTracks,
+        downloadProvider: DownloadProvider,
+        coverCache: CoverCache,
+        pluginWorkflowSessions: PluginWorkflowSessions,
+        quoteManager: QuoteManager,
+        appScope: CoroutineScope,
+        requestedPluginSessionId: String? = null,
+    ) : this(
+        context = context,
+        mangaId = mangaId,
+        isFromSource = isFromSource,
+        libraryPreferences = libraryPreferences,
+        trackPreferences = trackPreferences,
+        readerPreferences = readerPreferences,
+        trackerManager = trackerManager,
+        trackChapter = trackChapter,
+        downloadManager = downloadManager,
+        downloadCache = downloadCache,
+        getMangaAndChapters = getMangaAndChapters,
+        getDuplicateLibraryManga = getDuplicateLibraryManga,
+        findDuplicateNovels = findDuplicateNovels,
+        getAvailableScanlators = getAvailableScanlators,
+        getExcludedScanlators = getExcludedScanlators,
+        setExcludedScanlators = setExcludedScanlators,
+        setMangaChapterFlags = setMangaChapterFlags,
+        setMangaDefaultChapterFlags = setMangaDefaultChapterFlags,
+        setReadStatus = setReadStatus,
+        updateChapter = updateChapter,
+        removeChapters = removeChapters,
+        updateManga = updateManga,
+        setCustomMangaInfo = setCustomMangaInfo,
+        updateMangaNotes = updateMangaNotes,
+        getCategories = getCategories,
+        getTracks = getTracks,
+        setMangaCategories = setMangaCategories,
+        storageManager = storageManager,
+        mangaRepository = mangaRepository,
+        sourceManager = sourceManager,
+        filterChaptersForDownload = filterChaptersForDownload,
+        translatedChapterRepository = translatedChapterRepository,
+        translationService = translationService,
+        translationPreferences = translationPreferences,
+        getLibraryManga = getLibraryManga,
+        updateMangaFromRemote = updateMangaFromRemote,
+        syncChaptersWithSource = syncChaptersWithSource,
+        novelStructureRepository = novelStructureRepository,
+        refreshTracks = refreshTracks,
+        downloadProvider = downloadProvider,
+        coverCache = coverCache,
+        pluginWorkflowSessions = pluginWorkflowSessions,
+        quoteManager = quoteManager,
+        appScope = appScope,
+        requestedPluginSessionId = requestedPluginSessionId,
+    ) {
+        this.snackbarHostState = snackbarHostState
+    }
+
+    val state: StateFlow<State>
+        field = MutableStateFlow<State>(State.Loading)
+
+    var snackbarHostState: SnackbarHostState = SnackbarHostState()
+        private set
+
+    private val resolvedAppScope: CoroutineScope get() = appScope
 
     private val pluginWorkflow = ScreenPluginWorkflow { plugin ->
-        Injekt.get<PluginWorkflowSessions>().acquire(plugin, requestedPluginSessionId)
+        pluginWorkflowSessions.acquire(plugin, requestedPluginSessionId)
     }
     val pluginSessionId: String? get() = pluginWorkflow.sessionId
 
-    companion object {
-        val MANGA_ID_KEY = CreationExtras.Key<Long>()
-
-        val IS_FROM_SOURCE_KEY = CreationExtras.Key<Boolean>()
-        val PLUGIN_SESSION_KEY = CreationExtras.Key<String>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                MangaViewModel(
-                    context = Injekt.get<Application>(),
-                    mangaId = get(MANGA_ID_KEY)!!,
-                    isFromSource = get(IS_FROM_SOURCE_KEY)!!,
-                    requestedPluginSessionId = get(PLUGIN_SESSION_KEY),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(
+            mangaId: Long,
+            isFromSource: Boolean,
+            requestedPluginSessionId: String? = null,
+        ): MangaViewModel
     }
 
     private val successState: State.Success?
@@ -207,8 +313,6 @@ class MangaViewModel(
 
     val source: Source?
         get() = successState?.source
-
-    private val quoteManager by lazy { QuoteManager(Injekt.get<android.app.Application>()) }
 
     private val isFavorited: Boolean
         get() = manga?.favorite ?: false
@@ -247,7 +351,7 @@ class MangaViewModel(
      * Helper function to update the UI state only if it's currently in success state
      */
     private inline fun updateSuccessState(func: (State.Success) -> State.Success) {
-        mutableState.update {
+        state.update {
             when (it) {
                 State.Loading -> it
                 is State.Success -> func(it)
@@ -345,7 +449,7 @@ class MangaViewModel(
             val rawSource = sourceManager.getOrStub(manga.source)
             val source = if (rawSource is JsSource) StubSource.from(rawSource) else rawSource
             val novelStructure = novelStructureDeferred.await()
-            mutableState.update {
+            state.update {
                 State.Success(
                     manga = manga,
                     source = source,
@@ -807,7 +911,7 @@ class MangaViewModel(
 
     private suspend fun removeFromLibrary(manga: Manga): Boolean {
         if (!updateManga.awaitUpdateFavorite(manga.id, false)) return false
-        manga.removeCovers()
+        manga.removeCovers(coverCache)
         return true
     }
 
@@ -1331,9 +1435,7 @@ class MangaViewModel(
         }
     }
 
-    private suspend fun refreshTrackers(
-        refreshTracks: RefreshTracks = Injekt.get(),
-    ) {
+    private suspend fun refreshTrackers() {
         refreshTracks.await(mangaId)
             .filter { it.first != null }
             .forEach { (track, e) ->
@@ -1947,7 +2049,7 @@ class MangaViewModel(
                 state = state,
                 context = context,
                 source = { sourceManager.getOrStub(manga.source) },
-                contentReader = { ChapterContentReader(context, Injekt.get<DownloadProvider>()) },
+                contentReader = { ChapterContentReader(context, downloadProvider) },
                 updateDialog = ::updateWordCountDialog,
             )
         }
@@ -2183,8 +2285,6 @@ class MangaViewModel(
         options: eu.kanade.presentation.library.components.EpubExportOptions =
             eu.kanade.presentation.library.components.EpubExportOptions(),
     ) {
-        val context = Injekt.get<android.app.Application>()
-
         EpubExportJob.start(
             context = context,
             mangaIds = listOf(manga.id),
@@ -2337,7 +2437,7 @@ class MangaViewModel(
              */
             private fun List<ChapterList.Item>.applyFilters(manga: Manga): Sequence<ChapterList.Item> {
                 val unreadFilter = manga.unreadFilter
-                val downloadedFilter = manga.downloadedFilter
+                val downloadedFilter = manga.downloadedFilter()
                 val bookmarkedFilter = manga.bookmarkedFilter
                 return asSequence()
                     .filter { (chapter) -> applyFilter(unreadFilter) { !chapter.read } }

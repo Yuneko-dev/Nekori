@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.track.mangabaka.dto.MangaBakaScaledCover
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import io.kotest.matchers.shouldBe
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Test
 
@@ -81,7 +82,7 @@ class MangaBakaApiParseSearchItemTest {
     }
 
     private fun parse(item: MangaBakaItem): TrackSearch {
-        val api = MangaBakaApi(11L, OkHttpClient(), mockk())
+        val api = MangaBakaApi(11L, OkHttpClient(), mockk(), Json { ignoreUnknownKeys = true })
         val method = MangaBakaApi::class.java.getDeclaredMethod("parseSearchItem", MangaBakaItem::class.java)
         method.isAccessible = true
         return method.invoke(api, item) as TrackSearch

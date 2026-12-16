@@ -4,21 +4,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
-import eu.kanade.tachiyomi.data.translation.AiSettingsStore
+import mihon.app.di.appGraph
 import tachiyomi.core.common.preference.ContentPreferencesLock
 import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.UserGuidelines
 import tachiyomi.domain.translation.model.resolve
-import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.preference.Preference as CorePreference
 
 /**
@@ -33,9 +31,10 @@ object SettingsAiScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
+        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
-        val store = remember { Injekt.get<AiSettingsStore>() }
-        val prefs = remember { Injekt.get<TranslationPreferences>() }
+        val store = remember(context) { context.appGraph.aiSettingsStore }
+        val prefs = remember(context) { context.appGraph.translationPreferences }
         val providersJson by prefs.aiProvidersJson().collectAsState()
         val guidelinesJson by prefs.userGuidelinesJson().collectAsState()
         val providers = remember(providersJson) { store.providers() }

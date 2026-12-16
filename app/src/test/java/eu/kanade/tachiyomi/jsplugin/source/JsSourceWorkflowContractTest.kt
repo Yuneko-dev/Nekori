@@ -5,7 +5,7 @@ import eu.kanade.tachiyomi.jsplugin.ScreenPluginWorkflow
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
-import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.model.Page
 import io.mockk.coEvery
 import io.mockk.every
@@ -39,15 +39,10 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.concurrent.TimeoutException
 
 /** Native control/cache integration only: not a claim of RN/Hermes or physical network execution. */
 class JsSourceWorkflowContractTest {
-    private lateinit var previous: InjektScope
     private lateinit var runtime: JsRuntime
     private lateinit var scope: CoroutineScope
     private lateinit var source: JsSource
@@ -63,14 +58,9 @@ class JsSourceWorkflowContractTest {
 
     @BeforeEach
     fun setup() {
-        previous = Injekt
-        Injekt = InjektScope(DefaultRegistrar())
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         runtime = mockk()
-        val network = mockk<NetworkHelper> { every { domainForwarding } returns mockk(relaxed = true) }
-        Injekt.addSingleton(scope)
-        Injekt.addSingleton(runtime)
-        Injekt.addSingleton(network)
+        val domainForwarding = mockk<DomainForwarding>(relaxed = true)
         coEvery { runtime.call(any(), any(), any()) } coAnswers {
             val call = Call(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject, thirdArg())
             calls += call
@@ -97,19 +87,21 @@ class JsSourceWorkflowContractTest {
             }
         }
         source = JsSource(
-            InstalledJsPlugin(
+            installedPlugin = InstalledJsPlugin(
                 JsPlugin("workflow", "Workflow", "https://default.invalid/", version = "1"),
                 "code",
                 "1",
                 "",
             ),
+            hermesRuntime = runtime,
+            applicationScope = scope,
+            domainForwarding = domainForwarding,
         )
     }
 
     @AfterEach
     fun teardown() {
         scope.cancel()
-        Injekt = previous
     }
 
     @Test

@@ -77,6 +77,7 @@ class DuplicateTranslationDeletionTest {
             coverCache = mockk(),
             translatedChapterRepository = translations,
             setMangaCategories = mockk(),
+            context = mockk(relaxed = true),
         )
         store.put("duplicates", model)
         model.toggleSelection(1)

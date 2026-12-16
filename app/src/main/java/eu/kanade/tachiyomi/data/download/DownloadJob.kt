@@ -20,10 +20,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.i18n.R
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -32,8 +31,10 @@ import kotlin.time.Duration.Companion.seconds
  */
 class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineWorker(context, workerParams) {
 
-    private val downloadManager: DownloadManager = Injekt.get()
-    private val downloadPreferences: NovelDownloadPreferences = Injekt.get()
+    private val downloadManager: DownloadManager by lazy { applicationContext.appGraph.downloadManager }
+    private val downloadPreferences: NovelDownloadPreferences by lazy {
+        applicationContext.appGraph.novelDownloadPreferences
+    }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val notification = applicationContext.notificationBuilder(Notifications.CHANNEL_DOWNLOADER_PROGRESS) {

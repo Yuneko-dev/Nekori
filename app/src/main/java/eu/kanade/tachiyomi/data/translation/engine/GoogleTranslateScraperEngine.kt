@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.translation.withTranslationTimeout
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
@@ -22,19 +23,20 @@ import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationRequest
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.injectLazy
 import java.io.IOException
 import java.io.InterruptedIOException
 
-class GoogleTranslateScraperEngine : TranslationEngine {
+@Inject
+class GoogleTranslateScraperEngine(
+    private val network: NetworkHelper,
+    private val preferences: TranslationPreferences,
+) : TranslationEngine {
     override val id = TranslationEngineId.GOOGLE_FREE
     override val name = "Google Translate (Free)"
     override val requiresApiKey = false
     override val isRateLimited = true
     override val supportedLanguages = LanguageCodes.GOOGLE_TRANSLATE_LANGUAGES
 
-    private val network: NetworkHelper by injectLazy()
-    private val preferences: TranslationPreferences by injectLazy()
     private val client
         get() = network.client
             .withTranslationTimeout(preferences.translationTimeoutMs().get())

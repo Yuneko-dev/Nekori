@@ -2,11 +2,16 @@ package mihon.feature.migration.list
 
 import android.content.Context
 import androidx.annotation.FloatRange
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkInfo
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
@@ -18,6 +23,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
@@ -27,7 +34,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import mihon.domain.migration.MigrationJob
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -42,35 +48,29 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class MigrationListViewModel(
-    private val mangaIds: Collection<Long>,
-    extraSearchQuery: String?,
-    private val context: Context = Injekt.get(),
-    private val preferences: SourcePreferences = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
-    private val getChapterSummaryByMangaId: GetChapterSummaryByMangaId = Injekt.get(),
-    private val migrateManga: MigrateMangaUseCase = Injekt.get(),
-    private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
-) : StateViewModel<MigrationListViewModel.State>(State()) {
+    @Assisted private val mangaIds: Collection<Long>,
+    @Assisted extraSearchQuery: String?,
+    private val context: Context,
+    private val preferences: SourcePreferences,
+    private val sourceManager: SourceManager,
+    private val getManga: GetManga,
+    private val networkToLocalManga: NetworkToLocalManga,
+    private val getChapterSummaryByMangaId: GetChapterSummaryByMangaId,
+    private val migrateManga: MigrateMangaUseCase,
+    private val updateMangaFromRemote: UpdateMangaFromRemote,
+) : ViewModel() {
 
-    companion object {
-        val MANGA_IDS_KEY = CreationExtras.Key<Collection<Long>>()
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
-        val EXTRA_SEARCH_QUERY_KEY = CreationExtras.Key<String?>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                MigrationListViewModel(
-                    mangaIds = get(MANGA_IDS_KEY)!!,
-                    extraSearchQuery = get(EXTRA_SEARCH_QUERY_KEY),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(mangaIds: Collection<Long>, extraSearchQuery: String?): MigrationListViewModel
     }
 
     private val smartSearchEngine = SmartSourceSearchEngine(extraSearchQuery)
@@ -100,14 +100,14 @@ class MigrationListViewModel(
                             manga = manga,
                             chapterCount = chapterInfo.chapterCount,
                             latestChapter = chapterInfo.latestChapter,
-                            source = sourceManager.getOrStub(manga.source).getNameForMangaInfo(),
+                            source = sourceManager.getOrStub(manga.source).getNameForMangaInfo(preferences),
                             parentContext = viewModelScope.coroutineContext,
                         )
                     }
                 }
                 .awaitAll()
                 .filterNotNull()
-            mutableState.update { it.copy(items = manga) }
+            state.update { it.copy(items = manga) }
             // isRunning(context) alone isn't enough here: MigrationJob is identified only by a
             // global TAG, so it would match any running job, including one started by a
             // different MigrationListViewModel for an unrelated manga set - which would skip the
@@ -129,7 +129,7 @@ class MigrationListViewModel(
 
     private suspend fun Manga.toSuccessSearchResult(): SearchResult.Success {
         val chapterInfo = getChapterInfo(id)
-        val source = sourceManager.getOrStub(source).getNameForMangaInfo()
+        val source = sourceManager.getOrStub(source).getNameForMangaInfo(preferences)
         return SearchResult.Success(
             manga = this,
             chapterCount = chapterInfo.chapterCount,
@@ -240,7 +240,7 @@ class MigrationListViewModel(
     }
 
     private suspend fun updateMigrationProgress() {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(
                 finishedCount = items.count { it.searchResult.value != SearchResult.Searching },
                 migrationComplete = migrationComplete(),
@@ -300,7 +300,7 @@ class MigrationListViewModel(
         }
         if (pairs.isEmpty()) return
 
-        mutableState.update { it.copy(dialog = Dialog.Progress(0f)) }
+        state.update { it.copy(dialog = Dialog.Progress(0f)) }
 
         // MigrationJob.start() does blocking file I/O (writes the id pairs to a cache file), so
         // it can't run directly on the caller's thread - onMigrate is invoked synchronously from
@@ -317,13 +317,13 @@ class MigrationListViewModel(
                 MigrationJob.start(context, pairs, replace, activeIds = mangaIds)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to start migration job" }
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 migrationFailedChannel.send(Unit)
                 navigateBack()
                 return@launchIO
             }
             if (!started) {
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 migrationFailedChannel.send(Unit)
                 navigateBack()
                 return@launchIO
@@ -336,7 +336,7 @@ class MigrationListViewModel(
     // a previous process was still running - the WorkManager job survives process death, but
     // nothing was resubscribing to it, so the screen showed idle state instead of progress.
     private fun observeMigrationJob(estimatedTotal: Int) {
-        mutableState.update { it.copy(dialog = Dialog.Progress(0f)) }
+        state.update { it.copy(dialog = Dialog.Progress(0f)) }
 
         // Backed by a durable WorkManager job (with its own notification) rather than this
         // coroutine, so an accidental app kill mid-migration no longer loses whatever hadn't
@@ -349,16 +349,16 @@ class MigrationListViewModel(
                         val current = workInfo.progress.getInt(MigrationJob.KEY_PROGRESS_CURRENT, 0)
                         val total = workInfo.progress.getInt(MigrationJob.KEY_PROGRESS_TOTAL, estimatedTotal)
                         val fraction = if (total > 0) current.toFloat() / total else 0f
-                        mutableState.update { it.copy(dialog = Dialog.Progress(fraction.coerceIn(0f, 1f))) }
+                        state.update { it.copy(dialog = Dialog.Progress(fraction.coerceIn(0f, 1f))) }
                     }
                     WorkInfo.State.FAILED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         migrateJob = null
                         migrationFailedChannel.send(Unit)
                         navigateBack()
                     }
                     WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         migrateJob = null
                         navigateBack()
                     }
@@ -380,7 +380,7 @@ class MigrationListViewModel(
             migrateJob?.cancel()
             migrateJob = null
         }
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     private suspend fun navigateBack() {
@@ -407,7 +407,7 @@ class MigrationListViewModel(
     }
 
     private fun removeManga(item: MigratingManga) {
-        mutableState.update { it.copy(items = items.toMutableList().apply { remove(item) }) }
+        state.update { it.copy(items = items.toMutableList().apply { remove(item) }) }
     }
 
     override fun onCleared() {
@@ -417,7 +417,7 @@ class MigrationListViewModel(
     }
 
     fun showMigrateDialog(copy: Boolean) {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(
                 dialog = Dialog.Migrate(
                     copy = copy,
@@ -429,13 +429,13 @@ class MigrationListViewModel(
     }
 
     fun showExitDialog() {
-        mutableState.update {
+        state.update {
             it.copy(dialog = Dialog.Exit)
         }
     }
 
     fun dismissDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     data class ChapterInfo(

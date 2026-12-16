@@ -30,12 +30,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 
 class TtsPlaybackService : Service() {
 
@@ -48,8 +48,8 @@ class TtsPlaybackService : Service() {
     private var chapterId: Long = -1L
     private var coverBitmap: Bitmap? = null
     private lateinit var mediaSession: MediaSession
-    private val getManga: GetManga by injectLazy()
-    private val readerPreferences: ReaderPreferences by injectLazy()
+    private val getManga: GetManga by lazy { appGraph.getManga }
+    private val readerPreferences: ReaderPreferences by lazy { appGraph.readerPreferences }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var coverLoadJob: Job? = null
 

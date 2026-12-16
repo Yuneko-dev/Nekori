@@ -1,35 +1,12 @@
 package eu.kanade.tachiyomi.data.track
 
-import eu.kanade.domain.track.service.TrackPreferences
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import tachiyomi.core.common.preference.InMemoryPreferenceStore
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 class TrackerManagerTest {
-
-    private lateinit var previousInjekt: InjektScope
-
-    @BeforeEach
-    fun setUp() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar()).apply {
-            addSingleton(TrackPreferences(InMemoryPreferenceStore()))
-        }
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Injekt = previousInjekt
-    }
 
     @Test
     fun `mangaOnlyTrackers excludes kitsu and preserves shikimori, bangumi, and hikka`() {

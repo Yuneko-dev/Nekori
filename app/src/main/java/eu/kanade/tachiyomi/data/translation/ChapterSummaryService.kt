@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.translation
 
-import android.app.Application
+import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.AiExecutionConfig
@@ -11,8 +14,6 @@ import tachiyomi.domain.translation.model.NovelAiTask
 import tachiyomi.domain.translation.model.NovelTarget
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Summarizes the chapter the reader is showing.
@@ -20,17 +21,28 @@ import uy.kohesive.injekt.api.get
  * The system prompt and the output contract belong to this task and are not user-editable; what the
  * user configures is which provider runs it and which guidelines it carries.
  */
+@SingleIn(AppScope::class)
 class ChapterSummaryService(
-    private val generator: LlmGenerator = Injekt.get(),
-    private val aiSettings: AiSettingsStore = Injekt.get(),
-    private val preferences: TranslationPreferences = Injekt.get(),
-    private val invalidConfigMessage: () -> String = {
-        Injekt.get<Application>().stringResource(TDMR.strings.ai_guidelines_invalid_config)
-    },
-    private val noContentMessage: () -> String = {
-        Injekt.get<Application>().stringResource(TDMR.strings.chapter_summary_no_content)
-    },
+    private val generator: LlmGenerator,
+    private val aiSettings: AiSettingsStore,
+    private val preferences: TranslationPreferences,
+    private val invalidConfigMessage: () -> String,
+    private val noContentMessage: () -> String,
 ) {
+    @Inject
+    constructor(
+        context: Context,
+        generator: LlmGenerator,
+        aiSettings: AiSettingsStore,
+        preferences: TranslationPreferences,
+    ) : this(
+        generator = generator,
+        aiSettings = aiSettings,
+        preferences = preferences,
+        invalidConfigMessage = { context.stringResource(TDMR.strings.ai_guidelines_invalid_config) },
+        noContentMessage = { context.stringResource(TDMR.strings.chapter_summary_no_content) },
+    )
+
     /** Whether a summary can be requested at all; false means the user has AI left unconfigured. */
     fun isConfigured(target: NovelTarget? = null): Boolean = resolveConfig(target).isComplete
 

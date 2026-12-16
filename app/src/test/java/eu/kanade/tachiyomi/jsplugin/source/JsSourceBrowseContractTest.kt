@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -44,19 +45,14 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.util.Collections
 
 /** Public JsSource operations with only the typed Hermes transport mocked; no alternate fetch owner. */
 class JsSourceBrowseContractTest {
 
-    private lateinit var previousInjekt: InjektScope
     private lateinit var runtime: JsRuntime
     private lateinit var applicationScope: CoroutineScope
+    private lateinit var domainForwarding: DomainForwarding
     private lateinit var source: JsSource
     private val calls = Collections.synchronizedList(mutableListOf<RpcCall>())
     private var respond: suspend (RpcCall) -> String = { error("Unexpected RPC ${it.method}") }
@@ -64,15 +60,9 @@ class JsSourceBrowseContractTest {
 
     @BeforeEach
     fun setup() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar())
         runtime = mockk()
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val network = mockk<NetworkHelper>()
-        every { network.domainForwarding } returns mockk()
-        Injekt.addSingleton(runtime)
-        Injekt.addSingleton(applicationScope)
-        Injekt.addSingleton(network)
+        domainForwarding = mockk()
 
         coEvery { runtime.call(any(), any()) } coAnswers {
             val call = RpcCall(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject)
@@ -116,7 +106,6 @@ class JsSourceBrowseContractTest {
     @AfterEach
     fun teardown() {
         applicationScope.cancel()
-        Injekt = previousInjekt
     }
 
     @ParameterizedTest
@@ -564,8 +553,7 @@ class JsSourceBrowseContractTest {
 
     @Test
     fun `URL resolution sends canonical work and chapter kinds with untouched paths`() = runBlocking {
-        val forwarding = Injekt.get<NetworkHelper>().domainForwarding
-        every { forwarding.rewrite(any(), fromJsPlugin = true) } answers { firstArg() }
+        every { domainForwarding.rewrite(any(), fromJsPlugin = true) } answers { firstArg() }
         respond = { """{"url":"https://resolved.invalid//"}""" }
         source.resolveUrl(RAW_PATH, isNovel = true)
         source.resolveUrl(RAW_PATH, isNovel = false)
@@ -725,7 +713,7 @@ class JsSourceBrowseContractTest {
     }.toString()
 
     private fun createSource(apiVersion: Int = 3, baseUrl: String = "https://example.invalid") = JsSource(
-        InstalledJsPlugin(
+        installedPlugin = InstalledJsPlugin(
             plugin = JsPlugin(
                 id = PLUGIN_ID,
                 name = "Browse contract test",
@@ -738,6 +726,9 @@ class JsSourceBrowseContractTest {
             installedVersion = "1",
             repositoryUrl = "https://example.invalid/plugins.json",
         ),
+        hermesRuntime = runtime,
+        applicationScope = applicationScope,
+        domainForwarding = domainForwarding,
     )
 
     private fun rows(

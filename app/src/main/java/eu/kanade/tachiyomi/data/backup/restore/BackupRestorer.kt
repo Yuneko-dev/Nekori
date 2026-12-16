@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.data.backup.restore
 
 import android.content.Context
 import android.net.Uri
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.BackupProtoMigration
 import eu.kanade.tachiyomi.data.backup.BackupProtoReader
@@ -36,8 +39,6 @@ import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Collections
@@ -48,20 +49,26 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 
 @OptIn(ExperimentalAtomicApi::class)
-class BackupRestorer(
+class BackupRestorer @AssistedInject constructor(
     private val context: Context,
-    private val notifier: BackupNotifier,
-    private val isSync: Boolean,
+    @Assisted private val notifier: BackupNotifier,
+    @Assisted private val isSync: Boolean,
 
-    private val categoriesRestorer: CategoriesRestorer = CategoriesRestorer(),
-    private val preferenceRestorer: PreferenceRestorer = PreferenceRestorer(context),
-    private val mangaRestorer: MangaRestorer = MangaRestorer(),
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val parser: ProtoBuf = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val stubSourceRepository: StubSourceRepository = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
+    private val categoriesRestorer: CategoriesRestorer,
+    private val preferenceRestorer: PreferenceRestorer,
+    private val mangaRestorer: MangaRestorer,
+    private val jsPluginManager: JsPluginManager,
+    private val parser: ProtoBuf,
+    private val getLibraryManga: GetLibraryManga,
+    private val stubSourceRepository: StubSourceRepository,
+    private val sourceManager: SourceManager,
+    private val downloadCache: DownloadCache,
 ) {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(notifier: BackupNotifier, isSync: Boolean): BackupRestorer
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -95,7 +102,7 @@ class BackupRestorer(
         // Invalidate download cache to ensure UI reflects any restored downloads
         if (options.libraryEntries) {
             try {
-                Injekt.get<DownloadCache>().invalidateCache()
+                downloadCache.invalidateCache()
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to invalidate download cache after restore" }
             }

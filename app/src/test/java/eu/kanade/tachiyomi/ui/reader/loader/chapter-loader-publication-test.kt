@@ -2,6 +2,7 @@
 
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import android.content.Context
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.Page
@@ -22,6 +23,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -42,11 +45,16 @@ class ChapterLoaderPublicationTest {
         val source = mockk<CatalogueSource>(relaxed = true)
         val downloads = mockk<DownloadManager>(relaxed = true)
         val chapter = ReaderChapter(Chapter.create().copy(id = 1, name = "One", url = "/one"))
+        val context = mockk<Context>(moreInterfaces = arrayOf(GraphProvider::class), relaxed = true) {
+            val graph = mockk<AppGraph>(relaxed = true)
+            every { applicationContext } returns this@mockk
+            every { (this@mockk as GraphProvider<*>).graph } returns graph
+        }
         val loader: ChapterLoader
         init {
             every { source.isNovelSource } returns true
             loader = ChapterLoader(
-                mockk(relaxed = true),
+                context,
                 downloads,
                 mockk(relaxed = true),
                 Manga.create().copy(id = 2, source = 3, title = "Novel"),

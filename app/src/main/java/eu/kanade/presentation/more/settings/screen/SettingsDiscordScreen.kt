@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
@@ -39,20 +40,16 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.util.LocalBackPress
-import eu.kanade.tachiyomi.discord.DiscordAuth
 import eu.kanade.tachiyomi.discord.DiscordAuthState
-import eu.kanade.tachiyomi.discord.DiscordPreferences
 import eu.kanade.tachiyomi.discord.DiscordProfile
-import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.discord.DiscordStatus
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.EmptyScreenAction
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsDiscordScreen : SearchableSettings {
 
@@ -62,7 +59,8 @@ object SettingsDiscordScreen : SearchableSettings {
 
     @Composable
     override fun Content() {
-        val auth = remember { Injekt.get<DiscordAuth>() }
+        val context = LocalContext.current
+        val auth = remember(context) { context.appGraph.discordAuth }
         val authState by auth.state.collectAsState()
         if (authState is DiscordAuthState.Connected) {
             super<SearchableSettings>.Content()
@@ -99,11 +97,12 @@ object SettingsDiscordScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val auth = remember { Injekt.get<DiscordAuth>() }
+        val context = LocalContext.current
+        val auth = remember(context) { context.appGraph.discordAuth }
         val authState by auth.state.collectAsState()
         val profile = (authState as? DiscordAuthState.Connected)?.profile ?: return emptyList()
-        val rpc = remember { Injekt.get<DiscordRpcManager>() }
-        val preferences = remember { Injekt.get<DiscordPreferences>() }
+        val rpc = remember(context) { context.appGraph.discordRpcManager }
+        val preferences = remember(context) { context.appGraph.discordPreferences }
         val enabled by preferences.enabled.changes().collectAsState(preferences.enabled.get())
         val status by preferences.status.changes().collectAsState(preferences.status.get())
         val showApp by preferences.showAppAndLibrary.changes().collectAsState(preferences.showAppAndLibrary.get())

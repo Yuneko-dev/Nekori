@@ -62,7 +62,7 @@ class NovelExtensionReposScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<NovelExtensionReposViewModel>()
+        val screenModel = dev.zacsweers.metrox.viewmodel.metroViewModel<NovelExtensionReposViewModel>()
         val state by screenModel.state.collectAsState()
 
         LaunchedEffect(url) {

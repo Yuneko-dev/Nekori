@@ -1,6 +1,13 @@
 package eu.kanade.tachiyomi.ui.library.duplicate
 
+import android.content.Context
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -14,13 +21,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
@@ -39,21 +47,26 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey(DuplicateDetectionViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class DuplicateDetectionViewModel(
-    private val findDuplicateNovels: FindDuplicateNovels = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-) : StateViewModel<DuplicateDetectionViewModel.State>(State()) {
+    private val findDuplicateNovels: FindDuplicateNovels,
+    private val mangaRepository: MangaRepository,
+    private val getCategories: GetCategories,
+    private val downloadManager: DownloadManager,
+    private val sourcePreferences: SourcePreferences,
+    private val sourceManager: SourceManager,
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val setMangaCategories: SetMangaCategories,
+    private val context: Context,
+) : ViewModel() {
+
+    val state: StateFlow<State>
+        field = MutableStateFlow(State())
 
     private val pinnedSourceIds: Set<Long> by lazy {
         sourcePreferences.pinnedSources.get().mapNotNull { it.toLongOrNull() }.toSet()
@@ -76,9 +89,9 @@ class DuplicateDetectionViewModel(
 
     private fun updateSelectionState(transform: (State) -> State) {
         synchronized(stateLock) {
-            val oldSelection = mutableState.value.selection
-            mutableState.update(transform)
-            val newSelection = mutableState.value.selection
+            val oldSelection = state.value.selection
+            state.update(transform)
+            val newSelection = state.value.selection
             if (oldSelection != newSelection) {
                 selectionRevision++
                 ((oldSelection - newSelection) + (newSelection - oldSelection)).forEach { id ->
@@ -93,7 +106,7 @@ class DuplicateDetectionViewModel(
     private fun invalidateDialogRequests() {
         deleteEligibilityRequest++
         categoryDialogRequest++
-        mutableState.update {
+        state.update {
             it.copy(
                 showDeleteDialog = false,
                 showMoveToCategoryDialog = false,
@@ -105,7 +118,7 @@ class DuplicateDetectionViewModel(
     }
 
     private fun captureSelection(): SelectionSnapshot = synchronized(stateLock) {
-        val ids = mutableState.value.selection
+        val ids = state.value.selection
         if (ids.isEmpty()) return@synchronized SelectionSnapshot(emptyList(), emptyMap())
         pendingBulkActions++
         ids.forEach { id -> activeBulkIdRefs[id] = (activeBulkIdRefs[id] ?: 0) + 1 }
@@ -132,7 +145,7 @@ class DuplicateDetectionViewModel(
                 (selectionVersions[id] ?: 0L) == snapshot.versions[id]
             }
             if (remove.isNotEmpty()) {
-                mutableState.update { it.copy(selection = it.selection - remove) }
+                state.update { it.copy(selection = it.selection - remove) }
                 selectionRevision++
                 invalidateDialogRequests()
             }
@@ -480,7 +493,7 @@ class DuplicateDetectionViewModel(
                     null
                 }
             }.toMap()
-            mutableState.update { state ->
+            state.update { state ->
                 state.copy(
                     sourcePriorities = SourceType.entries.associateWith { typeMap[it] ?: 0 },
                 )
@@ -502,7 +515,7 @@ class DuplicateDetectionViewModel(
                     null
                 }
             }.toMap()
-            mutableState.update { state ->
+            state.update { state ->
                 state.copy(specificSourcePriorities = specificMap)
             }
         }
@@ -513,7 +526,7 @@ class DuplicateDetectionViewModel(
             val categories = getCategories.await().filter {
                 it.contentType == Category.CONTENT_TYPE_ALL || it.contentType == Category.CONTENT_TYPE_NOVEL
             }
-            mutableState.update { it.copy(categories = categories) }
+            state.update { it.copy(categories = categories) }
         }
     }
 
@@ -525,12 +538,12 @@ class DuplicateDetectionViewModel(
     }
 
     private fun recomputeFiltered() {
-        mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
+        state.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
         loadDuplicates(preserveDismissed = true)
     }
 
     fun setSearchQuery(query: String) {
-        mutableState.update { it.copy(searchQuery = query) }
+        state.update { it.copy(searchQuery = query) }
         recomputeFiltered()
     }
 
@@ -572,7 +585,7 @@ class DuplicateDetectionViewModel(
             invalidateDialogRequests()
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
-            mutableState.update {
+            state.update {
                 it.copy(
                     isLoading = true,
                     hasStartedAnalysis = true,
@@ -601,7 +614,7 @@ class DuplicateDetectionViewModel(
                 fun publish(transform: (State) -> State): Boolean = synchronized(stateLock) {
                     scanContext.ensureActive()
                     if (generation != scanGeneration) return false
-                    mutableState.update(transform)
+                    state.update(transform)
                     true
                 }
                 if (!current()) return@launch
@@ -1104,12 +1117,12 @@ class DuplicateDetectionViewModel(
     }
 
     fun setSortMode(mode: SortMode) {
-        mutableState.update { it.copy(sortMode = mode) }
+        state.update { it.copy(sortMode = mode) }
         recomputeFiltered()
     }
 
     fun toggleShowFullUrls() {
-        mutableState.update { it.copy(showFullUrls = !it.showFullUrls) }
+        state.update { it.copy(showFullUrls = !it.showFullUrls) }
     }
 
     fun toggleSelection(mangaId: Long) {
@@ -1271,7 +1284,7 @@ class DuplicateDetectionViewModel(
 
     fun setSourcePriority(type: SourceType, priority: Int) {
         val newMap = state.value.sourcePriorities + (type to priority)
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(sourcePriorities = newMap)
         }
         // Persist to preferences
@@ -1345,7 +1358,7 @@ class DuplicateDetectionViewModel(
             request = ++deleteEligibilityRequest
             generation = scanGeneration
             revision = selectionRevision
-            mutableState.update {
+            state.update {
                 it.copy(
                     showDeleteDialog = false,
                     deleteEligibilityLoading = true,
@@ -1385,7 +1398,7 @@ class DuplicateDetectionViewModel(
                 if (request == deleteEligibilityRequest && generation == scanGeneration &&
                     revision == selectionRevision
                 ) {
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             showDeleteDialog = true,
                             deleteEligibilityLoading = false,
@@ -1400,7 +1413,7 @@ class DuplicateDetectionViewModel(
     fun closeDeleteDialog() {
         synchronized(stateLock) {
             deleteEligibilityRequest++
-            mutableState.update { it.copy(showDeleteDialog = false, deleteEligibilityLoading = false) }
+            state.update { it.copy(showDeleteDialog = false, deleteEligibilityLoading = false) }
         }
     }
 
@@ -1416,7 +1429,7 @@ class DuplicateDetectionViewModel(
             request = ++categoryDialogRequest
             generation = scanGeneration
             revision = selectionRevision
-            mutableState.update { it.copy(showMoveToCategoryDialog = false, categoryLookupFailed = false) }
+            state.update { it.copy(showMoveToCategoryDialog = false, categoryLookupFailed = false) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -1434,7 +1447,7 @@ class DuplicateDetectionViewModel(
                     if (request == categoryDialogRequest && generation == scanGeneration &&
                         revision == selectionRevision
                     ) {
-                        mutableState.update {
+                        state.update {
                             it.copy(
                                 mangaCategoryIdSets = it.mangaCategoryIdSets + missingCategoryIds,
                                 showMoveToCategoryDialog = true,
@@ -1450,7 +1463,7 @@ class DuplicateDetectionViewModel(
                     if (request == categoryDialogRequest && generation == scanGeneration &&
                         revision == selectionRevision
                     ) {
-                        mutableState.update { it.copy(categoryLookupFailed = true) }
+                        state.update { it.copy(categoryLookupFailed = true) }
                     }
                 }
             }
@@ -1460,12 +1473,12 @@ class DuplicateDetectionViewModel(
     fun closeMoveToCategoryDialog() {
         synchronized(stateLock) {
             categoryDialogRequest++
-            mutableState.update { it.copy(showMoveToCategoryDialog = false) }
+            state.update { it.copy(showMoveToCategoryDialog = false) }
         }
     }
 
     fun clearCategoryLookupError() {
-        mutableState.update { it.copy(categoryLookupFailed = false) }
+        state.update { it.copy(categoryLookupFailed = false) }
     }
 
     fun selectionContainsLocalManga(): Boolean {
@@ -1546,8 +1559,7 @@ class DuplicateDetectionViewModel(
                     if (clearOperations.isNotEmpty() && confirmed.ids.isNotEmpty()) {
                         try {
                             // Resolve worker infrastructure only for a real, requested clear operation.
-                            val app = Injekt.get<android.app.Application>()
-                            val cleared = LibraryClearJob.startAndAwait(app, confirmed.ids, clearOperations)
+                            val cleared = LibraryClearJob.startAndAwait(context, confirmed.ids, clearOperations)
                             if (!cleared) failed += confirmed.ids
                         } catch (e: CancellationException) {
                             throw e
@@ -1610,7 +1622,7 @@ class DuplicateDetectionViewModel(
 
                     currentCoroutineContext().ensureActive()
                     reconcileCompletedSelection(confirmed, completed)
-                    mutableState.update { it.copy(showDeleteDialog = false, deleteEligibilityLoading = false) }
+                    state.update { it.copy(showDeleteDialog = false, deleteEligibilityLoading = false) }
                     currentCoroutineContext().ensureActive()
                     loadDuplicates()
                     failed.isEmpty()
@@ -1632,7 +1644,7 @@ class DuplicateDetectionViewModel(
                         SetMangaCategories.UpdateResult.Saved
                     currentCoroutineContext().ensureActive()
                     if (saved) reconcileCompletedSelection(confirmed, confirmed.ids.toSet())
-                    mutableState.update { it.copy(showMoveToCategoryDialog = false) }
+                    state.update { it.copy(showMoveToCategoryDialog = false) }
                     currentCoroutineContext().ensureActive()
                     loadDuplicates()
                     saved

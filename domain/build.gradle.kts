@@ -3,6 +3,7 @@ plugins {
     alias(mihonx.plugins.spotless)
 
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.metro)
 }
 
 android {
@@ -18,7 +19,10 @@ kotlin {
 dependencies {
     implementation(projects.sourceApi)
     implementation(projects.core.common)
+    implementation(projects.core.metro)
     implementation(libs.androidx.core)
+
+    implementation(libs.metro.runtime)
 
     implementation(libs.bundles.kotlinx.coroutines)
     implementation(libs.bundles.serialization)

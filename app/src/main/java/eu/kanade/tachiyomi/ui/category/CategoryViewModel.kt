@@ -1,14 +1,21 @@
 package eu.kanade.tachiyomi.ui.category
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
 import tachiyomi.domain.category.interactor.GetCategories
@@ -18,18 +25,22 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey(CategoryViewModel::class)
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class CategoryViewModel(
-    private val getCategories: GetCategories = Injekt.get(),
-    private val createCategoryWithName: CreateCategoryWithName = Injekt.get(),
-    private val deleteCategory: DeleteCategory = Injekt.get(),
-    private val reorderCategory: ReorderCategory = Injekt.get(),
-    private val renameCategory: RenameCategory = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val categoryRepository: CategoryRepository = Injekt.get(),
-) : StateViewModel<CategoryScreenState>(CategoryScreenState.Loading) {
+    private val getCategories: GetCategories,
+    private val createCategoryWithName: CreateCategoryWithName,
+    private val deleteCategory: DeleteCategory,
+    private val reorderCategory: ReorderCategory,
+    private val renameCategory: RenameCategory,
+    private val getLibraryManga: GetLibraryManga,
+    private val categoryRepository: CategoryRepository,
+) : ViewModel() {
+
+    val state: StateFlow<CategoryScreenState>
+        field = MutableStateFlow<CategoryScreenState>(CategoryScreenState.Loading)
 
     private val _events: Channel<CategoryEvent> = Channel()
     val events = _events.receiveAsFlow()
@@ -38,7 +49,7 @@ class CategoryViewModel(
         viewModelScope.launch {
             getCategories.subscribe()
                 .collectLatest { categories ->
-                    mutableState.update {
+                    state.update {
                         CategoryScreenState.Success(
                             categories = categories
                                 .filterNot(Category::isSystemCategory),
@@ -102,7 +113,7 @@ class CategoryViewModel(
     }
 
     fun showDialog(dialog: CategoryDialog) {
-        mutableState.update {
+        state.update {
             when (it) {
                 CategoryScreenState.Loading -> it
                 is CategoryScreenState.Success -> it.copy(dialog = dialog)
@@ -111,7 +122,7 @@ class CategoryViewModel(
     }
 
     fun dismissDialog() {
-        mutableState.update {
+        state.update {
             when (it) {
                 CategoryScreenState.Loading -> it
                 is CategoryScreenState.Success -> it.copy(dialog = null)

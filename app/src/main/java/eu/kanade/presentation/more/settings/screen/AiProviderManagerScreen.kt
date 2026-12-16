@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +56,7 @@ import eu.kanade.tachiyomi.data.translation.AiSettingsStore
 import eu.kanade.tachiyomi.data.translation.LlmGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.domain.translation.model.AIApiMode
 import tachiyomi.domain.translation.model.AIHeader
 import tachiyomi.domain.translation.model.AIProvider
@@ -68,17 +70,16 @@ import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.UUID
 
 object AiProviderManagerScreen : Screen() {
     @Composable
     override fun Content() {
+        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val back = LocalBackPress.currentOrThrow
-        val store = remember { Injekt.get<AiSettingsStore>() }
-        val preferences = remember { Injekt.get<TranslationPreferences>() }
+        val store = remember(context) { context.appGraph.aiSettingsStore }
+        val preferences = remember(context) { context.appGraph.translationPreferences }
         val providersJson by preferences.aiProvidersJson().collectAsState()
         val providers = remember(providersJson) { store.providers() }
 
@@ -106,10 +107,11 @@ object AiProviderManagerScreen : Screen() {
 data class AiProviderEditorScreen(private val providerId: String? = null) : Screen() {
     @Composable
     override fun Content() {
+        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val back = LocalBackPress.currentOrThrow
-        val store = remember { Injekt.get<AiSettingsStore>() }
-        val generator = remember { Injekt.get<LlmGenerator>() }
+        val store = remember(context) { context.appGraph.aiSettingsStore }
+        val generator = remember(context) { context.appGraph.llmGenerator }
         val original = remember(providerId) { store.providers().firstOrNull { it.id == providerId } }
         var type by remember { mutableStateOf(original?.type ?: AIProviderType.OPENAI) }
         var alias by remember { mutableStateOf(original?.alias ?: "LLM") }

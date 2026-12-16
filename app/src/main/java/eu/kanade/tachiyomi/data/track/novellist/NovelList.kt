@@ -7,7 +7,6 @@ import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -20,7 +19,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 /**
@@ -31,7 +29,6 @@ import tachiyomi.domain.track.model.Track as DomainTrack
  */
 class NovelList(id: Long) : BaseTracker(id, "NovelList") {
 
-    private val json: Json by injectLazy()
     private val baseUrl = "https://novellist-be-960019704910.asia-east1.run.app"
 
     override fun getLogo() = R.drawable.ic_tracker_novellist

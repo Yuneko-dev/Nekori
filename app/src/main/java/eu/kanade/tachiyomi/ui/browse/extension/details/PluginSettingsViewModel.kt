@@ -2,6 +2,13 @@ package eu.kanade.tachiyomi.ui.browse.extension.details
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import kotlinx.coroutines.Job
@@ -18,14 +25,20 @@ import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
 import mihon.source.model.inputFields
 import tachiyomi.core.common.util.lang.withIOContext
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 internal class PluginSettingsViewModel(
-    private val source: JsSource,
-    private val inheritedSessionId: String?,
-    private val sessions: PluginWorkflowSessions = Injekt.get(),
+    @Assisted private val source: JsSource,
+    @Assisted private val inheritedSessionId: String?,
+    private val sessions: PluginWorkflowSessions,
 ) : ViewModel() {
+
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(source: JsSource, inheritedSessionId: String?): PluginSettingsViewModel
+    }
     data class Draft(
         val key: String,
         val value: PluginInputValue,

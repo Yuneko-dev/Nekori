@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.data.track
 
-import android.app.Application
+import android.content.Context
 import androidx.annotation.CallSuper
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.model.toDomainTrack
@@ -16,15 +16,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.track.interactor.InsertTrack
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
 abstract class BaseTracker(
@@ -32,10 +30,25 @@ abstract class BaseTracker(
     override val name: String,
 ) : Tracker {
 
-    val trackPreferences: TrackPreferences by injectLazy()
-    val networkService: NetworkHelper by injectLazy()
-    private val addTracks: AddTracks by injectLazy()
-    private val insertTrack: InsertTrack by injectLazy()
+    private var attachedDependencies: TrackerDependencies? = null
+
+    internal fun attachDependencies(dependencies: TrackerDependencies) {
+        attachedDependencies = dependencies
+        onDependenciesAttached()
+    }
+
+    protected open fun onDependenciesAttached() {}
+
+    private val dependencies: TrackerDependencies
+        get() = checkNotNull(attachedDependencies) { "Tracker $name ($id) has no dependencies attached" }
+
+    val trackPreferences: TrackPreferences get() = dependencies.trackPreferences
+    val networkService: NetworkHelper get() = dependencies.networkService
+    protected val json: Json get() = dependencies.json
+
+    private val context: Context get() = dependencies.context
+    private val addTracks: AddTracks get() = dependencies.addTracksLazy.value
+    private val insertTrack: InsertTrack get() = dependencies.insertTrack
 
     // Trackers aren't novel/manga sources - they share the app's rate-limited client but were
     // never meant to be paced by novel-source throttling settings (see RateLimitExemptInterceptor).
@@ -116,7 +129,7 @@ abstract class BaseTracker(
         try {
             addTracks.bind(this, item, mangaId)
         } catch (e: Throwable) {
-            withUIContext { Injekt.get<Application>().toast(e.message) }
+            withUIContext { context.toast(e.message) }
         }
     }
 
@@ -172,7 +185,7 @@ abstract class BaseTracker(
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
-            withUIContext { Injekt.get<Application>().toast(e.message) }
+            withUIContext { context.toast(e.message) }
         }
     }
 }

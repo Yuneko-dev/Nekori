@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -30,6 +31,7 @@ import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.model.TranslationEngineId
 import tachiyomi.domain.translation.model.TranslationPurpose
@@ -41,16 +43,15 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsTranslationScreen : SearchableSettings {
     override val supportsReset = true
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val prefs = remember { Injekt.get<TranslationPreferences>() }
-        val readerPrefs = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val prefs = remember(context) { context.appGraph.translationPreferences }
+        val readerPrefs = remember(context) { context.appGraph.readerPreferences }
         return TranslationPurpose.entries.map(prefs::engineId) + listOf(
             prefs.rateLimitDelayMs(),
             prefs.translationTimeoutMs(),
@@ -65,10 +66,11 @@ object SettingsTranslationScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val prefs = remember { Injekt.get<TranslationPreferences>() }
-        val readerPrefs = remember { Injekt.get<ReaderPreferences>() }
-        val engines = remember { Injekt.get<TranslationEngineManager>() }
-        val translationService = remember { Injekt.get<TranslationService>() }
+        val context = LocalContext.current
+        val prefs = remember(context) { context.appGraph.translationPreferences }
+        val readerPrefs = remember(context) { context.appGraph.readerPreferences }
+        val engines = remember(context) { context.appGraph.translationEngineManager }
+        val translationService = remember(context) { context.appGraph.translationService }
         val navigator = LocalNavigator.currentOrThrow
         val enabled by prefs.translationEnabled().collectAsState()
         val generalGroup = Preference.PreferenceGroup(

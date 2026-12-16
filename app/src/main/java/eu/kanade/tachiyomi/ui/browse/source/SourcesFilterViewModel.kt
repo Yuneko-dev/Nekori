@@ -1,45 +1,48 @@
 package eu.kanade.tachiyomi.ui.browse.source
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.source.interactor.GetLanguagesWithSources
 import eu.kanade.domain.source.interactor.ToggleLanguage
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.service.SourcePreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.domain.source.model.Source
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.SortedMap
 
+@AssistedInject
 class SourcesFilterViewModel(
     // The filter is opened from either the novel or the manga sources tab; show only that tab's
     // sources instead of every online source regardless of which tab launched it.
-    private val isNovel: Boolean,
-    private val preferences: SourcePreferences = Injekt.get(),
-    private val getLanguagesWithSources: GetLanguagesWithSources = Injekt.get(),
-    private val toggleSource: ToggleSource = Injekt.get(),
-    private val toggleLanguage: ToggleLanguage = Injekt.get(),
-) : StateViewModel<SourcesFilterViewModel.State>(State.Loading) {
+    @Assisted private val isNovel: Boolean,
+    private val preferences: SourcePreferences,
+    private val getLanguagesWithSources: GetLanguagesWithSources,
+    private val toggleSource: ToggleSource,
+    private val toggleLanguage: ToggleLanguage,
+) : ViewModel() {
 
-    companion object {
-        val IS_NOVEL_KEY = CreationExtras.Key<Boolean>()
+    val state: StateFlow<State>
+        field = MutableStateFlow<State>(State.Loading)
 
-        val Factory = viewModelFactory {
-            initializer {
-                SourcesFilterViewModel(
-                    isNovel = get(IS_NOVEL_KEY) ?: false,
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(isNovel: Boolean): SourcesFilterViewModel
     }
 
     init {
@@ -50,7 +53,7 @@ class SourcesFilterViewModel(
                 preferences.disabledSources.changes(),
             ) { a, b, c -> Triple(a, b, c) }
                 .catch { throwable ->
-                    mutableState.update {
+                    state.update {
                         State.Error(
                             throwable = throwable,
                         )
@@ -63,7 +66,7 @@ class SourcesFilterViewModel(
                         val matching = sources.filter { it.isNovelSource == isNovel }
                         if (matching.isNotEmpty()) filtered[language] = matching
                     }
-                    mutableState.update {
+                    state.update {
                         State.Success(
                             items = filtered,
                             enabledLanguages = enabledLanguages,

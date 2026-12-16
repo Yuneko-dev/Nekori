@@ -34,26 +34,10 @@ import tachiyomi.domain.translation.model.TranslationPurpose
 import tachiyomi.domain.translation.model.TranslationTask
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 
 /** Real non-LLM engine + manager + service; HTTP alone is intercepted. */
 class TranslationBlankResultTest {
-    private lateinit var previousInjekt: InjektScope
-
-    @BeforeEach
-    fun setup() {
-        previousInjekt = Injekt
-        Injekt = InjektScope(DefaultRegistrar())
-    }
-
-    @AfterEach
-    fun teardown() {
-        Injekt = previousInjekt
-    }
 
     @Test
     fun `blank non LLM chunk cannot replace completed translation or enter its resumable prefix`(@TempDir dir: File) =
@@ -190,12 +174,10 @@ class TranslationBlankResultTest {
             }.build()
             val network = mockk<NetworkHelper>()
             every { network.client } returns client
-            Injekt.addSingleton(network)
-            Injekt.addSingleton(preferences)
             val manager = TranslationEngineManager(
                 preferences,
                 AiSettingsStore(preferences, Json),
-                listOf(GoogleTranslateScraperEngine()),
+                listOf(GoogleTranslateScraperEngine(network, preferences)),
             )
             resolved = manager.resolve(TranslationPurpose.CHAPTER)
             coEvery { repository.getTranslatedChapter(locator, "vi") } answers { complete }

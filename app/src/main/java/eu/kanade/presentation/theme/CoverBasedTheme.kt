@@ -21,25 +21,23 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.ktx.DynamicScheme
 import com.materialkolor.ktx.animateColorScheme
 import com.materialkolor.toColorScheme
-import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.coil.CoverThemeCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /** Shares the cover request and palette policy between details and native reader controls. */
 @Composable
 fun CoverBasedTheme(manga: Manga?, content: @Composable () -> Unit) {
-    val preferences = remember { Injekt.get<UiPreferences>() }
+    val context = LocalContext.current
+    val preferences = remember(context) { context.appGraph.uiPreferences }
     val enabled by preferences.themeCoverBased.collectAsState()
     val style by preferences.themeCoverBasedStyle.collectAsState()
     val amoled by preferences.themeDarkAmoled.collectAsState()
-    val context = LocalContext.current
     val cover = manga?.asMangaCover()
     var seed by remember(cover, enabled) {
         mutableStateOf(cover?.takeIf { enabled }?.let { CoverThemeCache[it]?.let(::Color) })

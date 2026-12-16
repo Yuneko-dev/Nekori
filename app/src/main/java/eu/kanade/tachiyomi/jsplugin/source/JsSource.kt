@@ -1,12 +1,13 @@
 package eu.kanade.tachiyomi.jsplugin.source
 
+import android.content.Context
 import eu.kanade.tachiyomi.data.coil.isUnavailableCover
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeMetadata
 import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalRuntimeMetadata
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
-import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.ChapterContent
@@ -63,8 +64,6 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructure
 import tachiyomi.source.model.SourceMetadata
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
@@ -77,12 +76,29 @@ class JsSource private constructor(
     private val installedPlugin: InstalledJsPlugin,
     private val sessionId: String?,
     private val shared: SharedState,
+    private val hermesRuntime: JsRuntime,
+    private val applicationScope: CoroutineScope,
+    private val domainForwarding: DomainForwarding,
+    private val context: Context?,
+    private val verifyExecution: (suspend (JsSource) -> Unit)?,
 ) : CatalogueSource, ConfigurableSource, PagedNovelSource {
 
-    constructor(installedPlugin: InstalledJsPlugin) : this(
-        installedPlugin,
-        null,
-        SharedState(installedPlugin.artifactId, installedPlugin.executionVerified),
+    constructor(
+        installedPlugin: InstalledJsPlugin,
+        hermesRuntime: JsRuntime,
+        applicationScope: CoroutineScope,
+        domainForwarding: DomainForwarding,
+        context: Context? = null,
+        verifyExecution: (suspend (JsSource) -> Unit)? = null,
+    ) : this(
+        installedPlugin = installedPlugin,
+        sessionId = null,
+        shared = SharedState(installedPlugin.artifactId, installedPlugin.executionVerified),
+        hermesRuntime = hermesRuntime,
+        applicationScope = applicationScope,
+        domainForwarding = domainForwarding,
+        context = context,
+        verifyExecution = verifyExecution,
     )
 
     private data class Partition(val sessionId: String?, val stamp: Long)
@@ -115,8 +131,20 @@ class JsSource private constructor(
     val isActive: Boolean get() = shared.active && shared.admitting
 
     /** A value-bound view, never a new runtime entry or mutable current-session variable. */
-    fun forSession(sessionId: String?): JsSource =
-        if (this.sessionId == sessionId) this else JsSource(installedPlugin, sessionId, shared)
+    fun forSession(sessionId: String?): JsSource = if (this.sessionId == sessionId) {
+        this
+    } else {
+        JsSource(
+            installedPlugin = installedPlugin,
+            sessionId = sessionId,
+            shared = shared,
+            hermesRuntime = hermesRuntime,
+            applicationScope = applicationScope,
+            domainForwarding = domainForwarding,
+            context = context,
+            verifyExecution = verifyExecution,
+        )
+    }
 
     private fun partition(sessionId: String? = this.sessionId) = Partition(sessionId, shared.stamp.get())
 
@@ -196,9 +224,6 @@ class JsSource private constructor(
 
     private val plugin: JsPlugin = installedPlugin.plugin
     private val jsCode: String = installedPlugin.code
-    private val hermesRuntime: JsRuntime = Injekt.get()
-    private val applicationScope: CoroutineScope = Injekt.get()
-    private val domainForwarding = Injekt.get<NetworkHelper>().domainForwarding
 
     private val json = Json
     private val hermesLoadMutex get() = shared.loadMutex
@@ -499,10 +524,10 @@ class JsSource private constructor(
     }
 
     private fun pendingSettingsStore(): AndroidPreferenceStore? {
-        // Pure source transport fixtures have no Application; real preference I/O failures must
+        // Pure source transport fixtures have no Context; real preference I/O failures must
         // not be confused with an empty pending slot and bypass conflict protection.
-        val app = runCatching { Injekt.get<android.app.Application>() }.getOrNull() ?: return null
-        return AndroidPreferenceStore(app, sourcePreferences())
+        val app = context ?: return null
+        return AndroidPreferenceStore(app, sourcePreferences(app))
     }
 
     internal suspend fun applyPendingPluginSettings() {
@@ -631,7 +656,7 @@ class JsSource private constructor(
         if (!shared.executionVerified) {
             // Targeted recovery of this canonical-cache source, not a new whole-source scan or
             // readiness wait. Acquire no load mutex while entering the manager coordinator.
-            Injekt.get<eu.kanade.tachiyomi.jsplugin.JsPluginManager>().verifyInstalledExecution(this)
+            verifyExecution?.invoke(this)
             check(shared.active && shared.admitting) { "Plugin source was replaced" }
         }
         if (isLoadedInHermes) return
