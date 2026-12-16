@@ -26,6 +26,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Choose how far one volume key press scrolls in the novel reader [@mrissaoussama](https://github.com/mrissaoussama) [#519](https://github.com/tsundoku-otaku/tsundoku/pull/519)
 - Progress slider mode in novel reader settings and an option to hide the WebView scrollbar [@mrissaoussama](https://github.com/mrissaoussama) [#518](https://github.com/tsundoku-otaku/tsundoku/pull/518)
 - Categories for novel reader find & replace rules and CSS/JS snippets [@mrissaoussama](https://github.com/mrissaoussama) [#516](https://github.com/tsundoku-otaku/tsundoku/pull/516)
+- Choose the translation model from a list fetched from the server, and optional thinking mode for LLM engines [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
+- Favorite filter presets show next to Popular and Latest and apply in one tap, and presets can be reordered [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- Warn before saving a filter preset that already exists [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- Announce images while read-aloud reads a novel chapter, with optional alt text, in the TextView and WebView readers [@Batorian](https://github.com/Batorian) [#529](https://github.com/tsundoku-otaku/tsundoku/pull/529)
+- Images that fail to load in the novel reader show an error box with the reason, the link and a retry button [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 
 
 ### Changed
@@ -38,6 +43,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Novel reader settings reopen on the last used tab [@mrissaoussama](https://github.com/mrissaoussama) [#515](https://github.com/tsundoku-otaku/tsundoku/pull/515)
 - Browse source actions other than Popular, Latest and Filter moved to the overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
 - Local novels source shows Help instead of Open in WebView [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
+- Browse selection uses a top bar with select all and inverse and a bottom bar for the actions [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- The default filter preset always applies, its auto-apply option is gone, and Reset clears to the source's own filters [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 
 ### Improved
 - Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)
@@ -46,6 +53,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
 ### Fixed
+- Fix JS plugins failing with "not a function" and support the newer plugin API [@mrissaoussama](https://github.com/mrissaoussama) [#532](https://github.com/tsundoku-otaku/tsundoku/pull/532)
 - Browse keeps source URLs as returned instead of dropping the trailing slash [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 - Filter chips no longer start a duplicate scan before Start Analysis [@mrissaoussama](https://github.com/mrissaoussama) [#497](https://github.com/tsundoku-otaku/tsundoku/pull/497)
 - Delete in the Local novels source now removes single-file novels, not only novel folders [@RibatTRW](https://github.com/RibatTRW) [#480](https://github.com/tsundoku-otaku/tsundoku/pull/480)
@@ -71,8 +79,14 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 - WebView reader images load through the app's network client and are cached on disk [@mrissaoussama](https://github.com/mrissaoussama) [#520](https://github.com/tsundoku-otaku/tsundoku/pull/520)
 - EPUB 3 books with a landmarks nav before the toc nav get their table of contents [@mrissaoussama](https://github.com/mrissaoussama) [#514](https://github.com/tsundoku-otaku/tsundoku/pull/514)
+- DeepSeek and OpenAI translation failing with a missing model error [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
+- Novel chapter, EPUB and local images, styles and fonts not loading in the WebView reader [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- Chapter downloads miss lazy-loaded, `srcset`, CSS background and relative images [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- TextView reader images cut at the sides and followed by a blank gap [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- Changing text settings in the TextView reader jumps to the top of the chapter [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 
 ### Other
+- Merged v0.21.3 from Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#526](https://github.com/tsundoku-otaku/tsundoku/pull/526)
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
 - Chapter search and word count share one HTML scanner [@mrissaoussama](https://github.com/mrissaoussama) [#464](https://github.com/tsundoku-otaku/tsundoku/pull/464)
 - Novel WebView reader serves its own URLs (custom font, local chapter origin) under the reserved `tsundoku.invalid` domain [@mrissaoussama](https://github.com/mrissaoussama) [#513](https://github.com/tsundoku-otaku/tsundoku/pull/513)
@@ -531,6 +545,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 This project was originally forked from Mihon, and, while we keep separate version numbers, we would like to note in our changelog when we merge from upstream, and link to their changelog to try to give appropriate credit.
 This project is greatly advantaged by building off all of their work, and their continued contributions!
 
+Merged from v0.21.3 [feadad5](https://github.com/mihonapp/mihon/commit/feadad5e1e2bf638be6e2ca317d11657b09d4596)
 Merged from v0.20.4 [df65072](https://github.com/mihonapp/mihon/commit/df6507256acce8e7f3660783a3db6dbd1a31b6b5)
 Merged from v0.20.1 [a8d3e39](https://github.com/mihonapp/mihon/commit/a8d3e397794aa7ecf51e1a8a85f9c247c14b1430)
 Merged from v0.20.0 [19f1d00](https://github.com/mihonapp/mihon/commit/19f1d00fcbef6ab7783066ff9ae8e377f696b231)
@@ -539,4 +554,4 @@ Merged from v0.19.7 [25d4bf5](https://github.com/mihonapp/mihon/commit/25d4bf5e2
 Merged from v0.19.4 [81871a3](https://github.com/mihonapp/mihon/commit/81871a34694c8e408d907731292b7266c5b993cc)
 Forked from Mihon v0.19.3 [7161bc2](https://github.com/mihonapp/mihon/commit/7161bc2e825bdfd66a1829f7dce42bd0570b1008)
 
-[mihon]: https://github.com/mihonapp/mihon/blob/df6507256acce8e7f3660783a3db6dbd1a31b6b5/CHANGELOG.md
+[mihon]: https://github.com/mihonapp/mihon/blob/feadad5e1e2bf638be6e2ca317d11657b09d4596/CHANGELOG.md
