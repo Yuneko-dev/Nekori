@@ -36,6 +36,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
+import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
 class TtsPlaybackService : Service() {
 
@@ -203,7 +204,11 @@ class TtsPlaybackService : Service() {
                 Notification.Action.Builder(
                     Icon.createWithResource(
                         this,
-                        if (isPaused) R.drawable.ic_play_arrow_24dp else R.drawable.ic_pause_24dp,
+                        if (isPaused) {
+                            MaterialSymbolsR.drawable.rounded_filled_play_arrow
+                        } else {
+                            MaterialSymbolsR.drawable.rounded_filled_pause
+                        },
                     ),
                     stringResource(if (isPaused) MR.strings.action_resume else MR.strings.action_pause),
                     playPauseIntent,
@@ -218,7 +223,7 @@ class TtsPlaybackService : Service() {
             )
             .addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_close_24dp),
+                    Icon.createWithResource(this, MaterialSymbolsR.drawable.rounded_close),
                     stringResource(TDMR.strings.tts_stop),
                     stopIntent,
                 ).build(),

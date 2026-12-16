@@ -27,6 +27,7 @@ dependencies {
     api(projects.core.common)
     api(projects.i18n)
     api(projects.i18nNovel)
+    implementation(projects.icons.materialSymbols)
 
     // Compose
     implementation(libs.androidx.activity.compose)
