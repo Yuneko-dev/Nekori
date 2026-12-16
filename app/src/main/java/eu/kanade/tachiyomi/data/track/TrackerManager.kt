@@ -66,7 +66,7 @@ class TrackerManager {
      * Trackers that are only for manga (no novel support).
      * These should be hidden when tracking novels.
      */
-    val mangaOnlyTrackers = listOf(kitsu, shikimori, bangumi, hikka)
+    val mangaOnlyTrackers = listOf(shikimori, bangumi, hikka)
 
     /**
      * Trackers that are only for novels.

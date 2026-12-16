@@ -160,6 +160,11 @@ class Hikka(id: Long) : BaseTracker(id, "Hikka"), DeletableTracker {
         }
     }
 
+    override suspend fun updateUserConfig() {
+        val currentUser = api.getCurrentUser()
+        saveDisplayUsername(currentUser.username)
+    }
+
     override suspend fun delete(track: DomainTrack) = api.deleteUserManga(track)
 
     override fun logout() {

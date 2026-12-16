@@ -736,6 +736,9 @@
     <string name="manga_display_interval_title">Ước tính mỗi</string>
     <string name="track_delete_text">Điều này sẽ loại bỏ bộ theo dõi cục bộ.</string>
     <string name="track_activity_name">Đăng nhập bộ theo dõi</string>
+    <string name="refresh_tracker_profile">Làm mới hồ sơ bộ theo dõi</string>
+    <string name="refresh_tracker_success">Đã làm mới hồ sơ %s</string>
+    <string name="refresh_tracker_error">Lỗi làm mới %1$s: %2$s</string>
     <string name="onboarding_permission_action_grant">Cho phép</string>
     <string name="onboarding_storage_info">Chọn thư mục nơi mà %1$s sẽ chứa chương truyện tải xuống, sao lưu, và những thứ khác.
 \n
