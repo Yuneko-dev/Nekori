@@ -125,6 +125,7 @@ class MangaRestorer(
     private fun Manga.copyFrom(newer: Manga): Manga {
         return this.copy(
             favoriteAt = this.favoriteAt ?: newer.favoriteAt,
+            favoriteModifiedAt = newer.favoriteModifiedAt ?: this.favoriteModifiedAt,
             author = newer.author,
             artist = newer.artist,
             description = newer.description,
@@ -152,6 +153,7 @@ class MangaRestorer(
             remoteMemo = manga.memo,
             userFavoriteAtSet = true,
             userFavoriteAt = manga.favoriteAt,
+            favoriteModifiedAt = manga.favoriteModifiedAt,
             userNotes = manga.notes,
             userReaderFlags = manga.viewerFlags,
             userChapterFlags = manga.chapterFlags,
@@ -328,6 +330,7 @@ class MangaRestorer(
             stateInitialized = manga.initialized,
             remoteAlternativeTitles = manga.alternativeTitles,
             stateIsNovel = manga.isNovel,
+            favoriteModifiedAt = manga.favoriteModifiedAt,
             version = manga.version,
         )
             .awaitAsOne()

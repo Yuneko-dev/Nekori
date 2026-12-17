@@ -51,7 +51,7 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
             }
         }
 
-        return if (track.library_id != null) {
+        return if (track.library_id != null && track.library_id != 0L) {
             api.updateLibManga(track)
         } else {
             api.addLibManga(track, getUsername())

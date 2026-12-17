@@ -47,7 +47,7 @@ fun BrowseSourceComfortableGrid(
 
         items(count = mangaList.itemCount) { index ->
             val manga by mangaList[index]?.collectAsState() ?: return@items
-            val isSelected = selectionMode && manga in selection
+            val isSelected = selectionMode && selection.any { it.id == manga.id }
             val displayTitle = if (translateTitles) {
                 translatedTitles[manga.id] ?: manga.title
             } else {

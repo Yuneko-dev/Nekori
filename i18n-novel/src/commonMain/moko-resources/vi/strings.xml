@@ -1196,6 +1196,12 @@
     <string name="browse_filter_preset_set_default_label">Đặt làm bộ lọc mặc định</string>
     <string name="browse_filter_include_search_text">Bao gồm cả nội dung tìm kiếm hiện tại</string>
     <string name="browse_filter_preset_search_text">Tìm kiếm: %1$s</string>
+    <string name="browse_filter_preset_favorite">Đánh dấu yêu thích</string>
+    <string name="browse_filter_preset_unfavorite">Bỏ yêu thích</string>
+    <string name="browse_filter_preset_duplicate_title">Bộ lọc đã tồn tại</string>
+    <string name="browse_filter_preset_duplicate_name">Đã có bộ lọc tên \"%1$s\".</string>
+    <string name="browse_filter_preset_duplicate_filters">\"%1$s\" đã có sẵn các bộ lọc này.</string>
+    <string name="browse_filter_preset_add_anyway">Vẫn thêm</string>
     <string name="browse_filter_save_preset_cd">Lưu bộ lọc</string>
     <string name="browse_filter_presets_cd">Bộ lọc đã lưu</string>
 

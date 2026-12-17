@@ -32,8 +32,8 @@ class ChapterRepositoryImpl(
     override suspend fun addAll(chapters: List<Chapter>): List<Chapter> {
         return try {
             database.transactionWithResult {
-                chapters.map { chapter ->
-                    val lastInsertId = database.chapterQueries.insertReturningId(
+                chapters.mapNotNull { chapter ->
+                    database.chapterQueries.insertReturningId(
                         mangaId = chapter.mangaId,
                         remoteUrl = chapter.url,
                         remoteName = chapter.name,
@@ -48,8 +48,7 @@ class ChapterRepositoryImpl(
                         stateDateFetch = chapter.dateFetch,
                         remoteThumbnail = chapter.thumbnail,
                         version = chapter.version,
-                    ).awaitAsOne()
-                    chapter.copy(id = lastInsertId)
+                    ).awaitAsOneOrNull()?.let { id -> chapter.copy(id = id) }
                 }
             }
         } catch (e: Exception) {

@@ -222,8 +222,13 @@ class AnilistApi(
     }
 
     private fun createFuzzyDate(dateValue: Long): FuzzyDateInput {
-        // all absent/null
-        if (dateValue == 0L) return FuzzyDateInput()
+        if (dateValue == 0L) {
+            return FuzzyDateInput(
+                year = Optional.present(null),
+                month = Optional.present(null),
+                day = Optional.present(null),
+            )
+        }
 
         val dateTime = Instant.fromEpochMilliseconds(dateValue).toLocalDateTime(TimeZone.currentSystemDefault())
         return FuzzyDateInput(

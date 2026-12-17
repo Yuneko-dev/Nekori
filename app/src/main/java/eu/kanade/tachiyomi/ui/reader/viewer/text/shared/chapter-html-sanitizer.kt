@@ -117,17 +117,18 @@ internal object ChapterHtmlSanitizer {
                 changed = true
             }
 
+            // Lazy-load scripts never run here, so their real url is moved into place
+            // before unsafe-attribute stripping inspects the resulting src.
+            if (element.normalName() == "img" && ChapterHtmlBaseAndSafelist.promoteLazySource(element)) {
+                changed = true
+            }
+
             if (stripJs) {
                 val unsafe = element.attributes().asList().filter {
                     isUnsafeAttribute(element.normalName(), it.key, it.value)
                 }
                 unsafe.forEach { element.removeAttr(it.key) }
                 if (unsafe.isNotEmpty()) changed = true
-            }
-
-            // Lazy-load scripts never run here, so their real url is moved into place.
-            if (element.normalName() == "img" && ChapterHtmlBaseAndSafelist.promoteLazySource(element)) {
-                changed = true
             }
 
             // Native loading="lazy" never fires inside the custom scroll/paged-transform containers.

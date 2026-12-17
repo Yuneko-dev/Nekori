@@ -9,7 +9,9 @@ import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Chapter
@@ -25,6 +27,7 @@ import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.data.category.CategoryRepositoryImpl
 import tachiyomi.data.chapter.ChapterRepositoryImpl
+import tachiyomi.data.manga.MangaMapper
 import tachiyomi.data.manga.MangaRepositoryImpl
 import tachiyomi.data.track.TrackRepositoryImpl
 import tachiyomi.domain.category.interactor.GetCategories
@@ -54,6 +57,10 @@ class MangaRestorerHistoryTrackingTest {
             novelStructureRepository = mockk(relaxed = true),
             fetchInterval = FetchInterval(chapters),
         )
+
+        suspend fun clearFavoriteModifiedAt(mangaId: Long) {
+            driver.execute(null, "UPDATE manga SET favorite_modified_at = NULL WHERE id = $mangaId", 0).await()
+        }
 
         override fun close() = driver.close()
 
@@ -273,4 +280,55 @@ class MangaRestorerHistoryTrackingTest {
         assertEquals(Instant.fromEpochMilliseconds(1_700_000_000_000L), stamped.readAt)
         assertEquals(12_000L, stamped.readDuration)
     }
+
+    @Test
+    fun `restore sets non-null favorite_modified_at for new and existing favorites so cloud sync includes them`() =
+        runBlocking {
+            Fixture.create().use { fixture ->
+                val newId = fixture.restorer.restore(
+                    BackupManga(
+                        source = 91L,
+                        url = "/sync-favorite-new",
+                        title = "Sync Favorite New",
+                        favorite = true,
+                        isNovel = true,
+                    ),
+                    emptyList(),
+                )
+
+                val syncedAfterInsert = fixture.database.mangaQueries
+                    .getMangasWithFavoriteTimestamp(MangaMapper::mapManga)
+                    .awaitAsList()
+                val inserted = syncedAfterInsert.single { it.id == newId }
+                assertNotNull(inserted.favoriteModifiedAt)
+                assertTrue(inserted.favorite)
+
+                // Simulate a pre-fix favorite row whose favorite_modified_at was left NULL
+                fixture.clearFavoriteModifiedAt(newId)
+                assertTrue(
+                    fixture.database.mangaQueries
+                        .getMangasWithFavoriteTimestamp(MangaMapper::mapManga)
+                        .awaitAsList()
+                        .none { it.id == newId },
+                )
+
+                fixture.restorer.restore(
+                    BackupManga(
+                        source = 91L,
+                        url = "/sync-favorite-new",
+                        title = "Sync Favorite New",
+                        favorite = true,
+                        isNovel = true,
+                    ),
+                    emptyList(),
+                )
+
+                val syncedAfterRestore = fixture.database.mangaQueries
+                    .getMangasWithFavoriteTimestamp(MangaMapper::mapManga)
+                    .awaitAsList()
+                val restored = syncedAfterRestore.single { it.id == newId }
+                assertNotNull(restored.favoriteModifiedAt)
+                assertTrue(restored.favorite)
+            }
+        }
 }

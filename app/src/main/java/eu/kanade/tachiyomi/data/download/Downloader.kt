@@ -76,6 +76,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * This class is the one in charge of downloading chapters.
@@ -126,16 +127,25 @@ class Downloader @Inject internal constructor(
     @Volatile
     private var downloaderJob: Job? = null
 
+    @Volatile
+    private var editingQueue = false
+
+    private val nextRunId = AtomicLong(0L)
+    private var activeRunId: Long = 0L
+
     // Used to avoid spamming warning notifications during bulk queueing.
     private val hasShownQueueSizeWarning = AtomicBoolean(false)
 
     private val novelChapterTotals = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
+    private val isJobActive: Boolean
+        get() = downloaderJob?.isActive == true
+
     /**
      * Whether the downloader is running.
      */
     val isRunning: Boolean
-        get() = downloaderJob?.isActive ?: false
+        get() = editingQueue || isJobActive
 
     /**
      * Whether the downloader is paused
@@ -156,14 +166,19 @@ class Downloader @Inject internal constructor(
      * Starts the downloader. It doesn't do anything if it's already running or there isn't anything
      * to download.
      *
-     * @return true if the downloader is started, false otherwise.
+     * @return a run ID if the downloader is started, null otherwise.
      */
-    suspend fun start(): Boolean = lock.withLock { startLocked() }
+    suspend fun start(): Long? = lock.withLock {
+        if (startLocked()) nextRunId.incrementAndGet().also { activeRunId = it } else null
+    }
 
     /**
-     * Stops the downloader.
+     * Stops the downloader. When [runId] is provided, only stops if that run is still active.
      */
-    suspend fun stop(reason: String? = null) = lock.withLock { stopLocked(reason) }
+    suspend fun stop(reason: String? = null, runId: Long? = null) = lock.withLock {
+        if (runId != null && runId != activeRunId) return@withLock
+        stopLocked(reason)
+    }
 
     // Download jobs check this under the lock: by the time they get it, chapters may have been queued or the
     // downloader stopped and started again, and that newer run must not be stopped
@@ -186,6 +201,7 @@ class Downloader @Inject internal constructor(
      */
     suspend fun clearQueue() = lock.withLock {
         cancelDownloaderJob()
+        activeRunId = 0L
 
         internalClearQueue()
         isPaused = false
@@ -212,7 +228,7 @@ class Downloader @Inject internal constructor(
     }
 
     private fun startLocked(): Boolean {
-        if (isRunning || queueState.value.isEmpty()) {
+        if (isJobActive || queueState.value.isEmpty()) {
             return false
         }
 
@@ -232,6 +248,7 @@ class Downloader @Inject internal constructor(
 
     private fun stopLocked(reason: String? = null) {
         cancelDownloaderJob()
+        activeRunId = 0L
         queueState.value
             .filter { it.status == Download.State.DOWNLOADING }
             .forEach { it.status = Download.State.ERROR }
@@ -262,7 +279,7 @@ class Downloader @Inject internal constructor(
      * Runs one chapter per novel, up to the configured number of parallel novels.
      */
     private fun launchDownloaderJob() {
-        if (isRunning) return
+        if (isJobActive) return
 
         val previousJob = downloaderJob
         downloaderJob = scope.launch {
@@ -399,7 +416,6 @@ class Downloader @Inject internal constructor(
         }
         logcat { "queueChapters: Source is ${source.name}" }
 
-        val wasEmpty = queueState.value.isEmpty()
         // Use a background thread for the heavy lifting of checking file existence
         val chaptersToQueue = withContext(Dispatchers.IO) {
             val downloadedChapterIds = provider.findChapterDirs(chapters, manga, source).second.keys
@@ -443,6 +459,7 @@ class Downloader @Inject internal constructor(
 
         if (chaptersToQueue.isEmpty()) return false
 
+        val wasEmpty = queueState.value.isEmpty()
         addAllToQueue(chaptersToQueue)
 
         // Start downloader if needed
@@ -978,13 +995,18 @@ class Downloader @Inject internal constructor(
     }
 
     private suspend inline fun editQueue(edit: () -> Unit) = lock.withLock {
-        val wasRunning = isRunning
-        if (wasRunning) pauseLocked()
+        val wasRunning = isJobActive
+        if (wasRunning) editingQueue = true
+        try {
+            if (wasRunning) pauseLocked()
 
-        edit()
+            edit()
 
-        if (wasRunning) {
-            if (queueState.value.isEmpty()) stopLocked() else startLocked()
+            if (wasRunning) {
+                if (queueState.value.isEmpty()) stopLocked() else startLocked()
+            }
+        } finally {
+            editingQueue = false
         }
     }
 

@@ -154,12 +154,36 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 
 class ReaderActivity : BaseActivity() {
 
-    private data class DiscordReaderActivity(
+    private class DiscordReaderActivity(
+        val mangaId: Long,
         val sourceId: Long,
         val novelName: String,
         val chapter: Chapter,
         val cover: String?,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is DiscordReaderActivity) return false
+            return mangaId == other.mangaId &&
+                sourceId == other.sourceId &&
+                novelName == other.novelName &&
+                chapter.id == other.chapter.id &&
+                chapter.url == other.chapter.url &&
+                chapter.name == other.chapter.name &&
+                cover == other.cover
+        }
+
+        override fun hashCode(): Int {
+            var result = mangaId.hashCode()
+            result = 31 * result + sourceId.hashCode()
+            result = 31 * result + novelName.hashCode()
+            result = 31 * result + chapter.id.hashCode()
+            result = 31 * result + chapter.url.hashCode()
+            result = 31 * result + chapter.name.hashCode()
+            result = 31 * result + (cover?.hashCode() ?: 0)
+            return result
+        }
+    }
 
     companion object {
         fun newPreviewIntent(context: Context): Intent =
@@ -440,6 +464,7 @@ class ReaderActivity : BaseActivity() {
                     ?: state.currentChapter?.chapter
                     ?: return@map null
                 DiscordReaderActivity(
+                    mangaId = manga.id,
                     sourceId = manga.source,
                     novelName = manga.title,
                     chapter = chapter,

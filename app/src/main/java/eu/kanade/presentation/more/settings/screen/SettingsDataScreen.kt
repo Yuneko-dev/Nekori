@@ -278,7 +278,11 @@ object SettingsDataScreen : SearchableSettings {
                                                 if (DeviceUtil.isMiui && DeviceUtil.isMiuiOptimizationDisabled()) {
                                                     context.toast(MR.strings.restore_miui_warning)
                                                 }
-                                                chooseBackup.launch(arrayOf("*/*"))
+                                                try {
+                                                    chooseBackup.launch(arrayOf("*/*"))
+                                                } catch (_: ActivityNotFoundException) {
+                                                    context.toast(MR.strings.file_picker_error)
+                                                }
                                             } else {
                                                 context.toast(MR.strings.restore_in_progress)
                                             }

@@ -83,8 +83,8 @@ class DownloadManager(
         get() = downloader.queueState
 
     // For use by DownloadService only
-    suspend fun downloaderStart() = downloader.start()
-    suspend fun downloaderStop(reason: String? = null) = downloader.stop(reason)
+    suspend fun downloaderStart(): Long? = downloader.start()
+    suspend fun downloaderStop(reason: String? = null, runId: Long? = null) = downloader.stop(reason, runId)
 
     val isDownloaderRunning
         get() = DownloadJob.isRunningFlow(context)

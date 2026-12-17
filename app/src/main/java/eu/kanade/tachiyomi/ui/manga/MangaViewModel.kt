@@ -21,6 +21,7 @@ import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
@@ -140,6 +141,7 @@ class MangaViewModel(
     private val context: Context,
     @Assisted private val mangaId: Long,
     @Assisted private val isFromSource: Boolean,
+    private val basePreferences: BasePreferences,
     private val libraryPreferences: LibraryPreferences,
     trackPreferences: TrackPreferences,
     readerPreferences: ReaderPreferences,
@@ -188,6 +190,7 @@ class MangaViewModel(
         context: Context,
         mangaId: Long,
         isFromSource: Boolean,
+        basePreferences: BasePreferences,
         libraryPreferences: LibraryPreferences,
         trackPreferences: TrackPreferences,
         readerPreferences: ReaderPreferences,
@@ -235,6 +238,7 @@ class MangaViewModel(
         context = context,
         mangaId = mangaId,
         isFromSource = isFromSource,
+        basePreferences = basePreferences,
         libraryPreferences = libraryPreferences,
         trackPreferences = trackPreferences,
         readerPreferences = readerPreferences,
@@ -423,6 +427,14 @@ class MangaViewModel(
                 }
         }
 
+        viewModelScope.launchIO {
+            basePreferences.downloadedOnly.changes()
+                .distinctUntilChanged()
+                .collectLatest { downloadedOnly ->
+                    updateSuccessState { it.copy(downloadedOnly = downloadedOnly) }
+                }
+        }
+
         observeDownloads()
 
         viewModelScope.launchIO {
@@ -462,6 +474,7 @@ class MangaViewModel(
                     categories = categoriesDeferred.await(),
                     isRefreshingData = needRefreshInfo || needRefreshChapter,
                     dialog = null,
+                    downloadedOnly = basePreferences.downloadedOnly.get(),
                     hideMissingChapters = libraryPreferences.hideMissingChapters.get(),
                     isNovel = manga.isNovel,
                     showSourceName = libraryPreferences.showMangaSourceName.get(),
@@ -2332,6 +2345,7 @@ class MangaViewModel(
             val hasLoggedInTrackers: Boolean = false,
             val isRefreshingData: Boolean = false,
             val dialog: Dialog? = null,
+            val downloadedOnly: Boolean = false,
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
             val isNovel: Boolean = false,
@@ -2378,11 +2392,11 @@ class MangaViewModel(
             }
 
             val selectedChapters by lazy {
-                chapters.filter { it.selected }
+                displayedChapters.filter { it.selected }
             }
 
             val hasUnreadChapters by lazy {
-                chapters.fastAny { !it.chapter.read }
+                displayedChapters.fastAny { !it.chapter.read }
             }
 
             val hasReadChapters by lazy {
@@ -2391,7 +2405,7 @@ class MangaViewModel(
 
             val missingChapterCount by lazy {
                 if (hideMissingChapters) return@lazy 0
-                processedChapters.fastMap { it.chapter.chapterNumber }.missingChaptersCount()
+                displayedChapters.fastMap { it.chapter.chapterNumber }.missingChaptersCount()
             }
 
             val chapterListItems by lazy {
@@ -2429,7 +2443,7 @@ class MangaViewModel(
                 get() = excludedScanlators.intersect(availableScanlators).isNotEmpty()
 
             val filterActive: Boolean
-                get() = scanlatorFilterActive || manga.chaptersFiltered()
+                get() = scanlatorFilterActive || manga.chaptersFiltered(downloadedOnly)
 
             /**
              * Applies the view filters to the list of chapters obtained from the database.
@@ -2437,7 +2451,7 @@ class MangaViewModel(
              */
             private fun List<ChapterList.Item>.applyFilters(manga: Manga): Sequence<ChapterList.Item> {
                 val unreadFilter = manga.unreadFilter
-                val downloadedFilter = manga.downloadedFilter()
+                val downloadedFilter = manga.downloadedFilter(downloadedOnly)
                 val bookmarkedFilter = manga.bookmarkedFilter
                 return asSequence()
                     .filter { (chapter) -> applyFilter(unreadFilter) { !chapter.read } }

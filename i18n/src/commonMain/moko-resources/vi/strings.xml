@@ -580,6 +580,11 @@
     <string name="pref_app_language">Ngôn ngữ ứng dụng</string>
     <string name="ext_info_version">Phiên bản</string>
     <string name="ext_info_language">Ngôn ngữ</string>
+    <string name="ext_info_warning">Cảnh báo</string>
+    <string name="ext_content_warning_mixed">Hỗn hợp</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">Các nguồn từ tiện ích mở rộng này có thể chứa cả nội dung an toàn và nội dung 18+.</string>
+    <string name="ext_content_warning_nsfw_description">Các nguồn từ tiện ích mở rộng này chủ yếu tập trung vào nội dung 18+.</string>
     <string name="pref_reset_viewer_flags_summary">Đặt lại chế độ đọc và điều hướng của tất cả các bộ truyện</string>
     <string name="pref_reset_viewer_flags">Đặt lại cài đặt trình đọc của từng bộ truyện</string>
     <string name="empty_screen">Ờ thì, nó lạ lắm</string>

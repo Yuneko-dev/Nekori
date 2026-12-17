@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.network
 
+import eu.kanade.tachiyomi.network.interceptor.ForwardedOriginHost
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -59,7 +60,8 @@ object CrossSiteRedirectInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.call().request()
         val request = chain.request()
-        if (isSourceHost(request.url.host, original.url.host)) return chain.proceed(request)
+        val expectedHost = request.tag(ForwardedOriginHost::class.java)?.host ?: original.url.host
+        if (isSourceHost(request.url.host, expectedHost)) return chain.proceed(request)
         val builder = request.newBuilder()
         original.headers.names()
             .filter { it.lowercase() !in PLAIN_REQUEST_HEADERS && request.header(it) == original.header(it) }

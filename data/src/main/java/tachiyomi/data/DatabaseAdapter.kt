@@ -52,7 +52,7 @@ object StringListColumnAdapter : ColumnAdapter<List<String>, String> {
 // Alternative titles frequently contain ", " (e.g. "Vol. 1, Part 2"), which the
 // legacy ", " separator would wrongly split into multiple entries. Use the
 // non-printable unit separator so any punctuation inside a title is preserved.
-private const val ALT_TITLES_SEPARATOR = " "
+private const val ALT_TITLES_SEPARATOR = "\u001F"
 object AlternativeTitlesColumnAdapter : ColumnAdapter<List<String>, String> {
     override fun decode(databaseValue: String): List<String> {
         if (databaseValue.isEmpty()) return emptyList()

@@ -34,9 +34,8 @@ class QuoteManager(
         ignoreUnknownKeys = true
     }
 
-    private val quotesDir: UniFile? by lazy {
-        storageManager.getQuotesDirectory()
-    }
+    private val quotesDir: UniFile?
+        get() = storageManager.getQuotesDirectory()
 
     // A fresh QuoteManager is handed out per Context access, so the write lock has to be
     // process-wide, not per-instance. Serialize load-modify-save mutators on a per-novel monitor

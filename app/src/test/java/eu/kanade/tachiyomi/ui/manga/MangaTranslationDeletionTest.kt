@@ -6,6 +6,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.track.service.TrackPreferences
@@ -279,6 +280,7 @@ class MangaTranslationDeletionTest {
                 context = storage.context,
                 mangaId = manga.id,
                 isFromSource = false,
+                basePreferences = BasePreferences(preferences),
                 libraryPreferences = LibraryPreferences(preferences),
                 trackPreferences = TrackPreferences(preferences),
                 readerPreferences = ReaderPreferences(preferences),

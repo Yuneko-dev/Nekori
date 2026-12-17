@@ -235,8 +235,12 @@ class BrowseSourceViewModel(
         if (pluginLoadJob?.isActive == true) return
         val loadedStamp = loadedContextStamp
         val currentStamp = runCatching { plugin.contextStamp(sessionId) }.getOrNull()
-        if (state.value.pluginLoadError || loadedStamp == null || currentStamp != loadedStamp) {
-            reloadPluginInputs()
+        val currentState = state.value
+        val retryFilters = currentState.pluginFilterError &&
+            currentStamp != null &&
+            currentStamp == failedFilterStamp
+        if (currentState.pluginLoadError || retryFilters || loadedStamp == null || currentStamp != loadedStamp) {
+            reloadPluginInputs(retryFilters = retryFilters)
         }
     }
 
@@ -1395,18 +1399,22 @@ class BrowseSourceViewModel(
 
     fun toggleSelection(manga: Manga) {
         state.update { state ->
-            val newSelection = state.selection.toMutableSet()
-            if (manga in newSelection) {
-                newSelection.remove(manga)
+            val newSelection = if (state.selection.any { it.id == manga.id }) {
+                state.selection.filterNot { it.id == manga.id }.toSet()
             } else {
-                newSelection.add(manga)
+                state.selection + manga
             }
             state.copy(selection = newSelection)
         }
     }
 
     fun selectAll(mangaList: List<Manga>) {
-        updateSelection(mangaList) { selection, candidates -> selection + candidates }
+        updateSelection(mangaList) { selection, candidates ->
+            val byId = LinkedHashMap<Long, Manga>(selection.size + candidates.size)
+            selection.forEach { byId[it.id] = it }
+            candidates.forEach { byId[it.id] = it }
+            byId.values.toSet()
+        }
     }
 
     fun invertSelection(mangaList: List<Manga>) {
@@ -1428,10 +1436,12 @@ class BrowseSourceViewModel(
                 mangaList
             } else {
                 // Off-screen rows stop updating, so their favorite state can be out of date
-                val favoriteIds = mangaRepository.getMangasByIds(mangaList.map { it.id })
-                    .filter { it.favorite }
-                    .mapTo(HashSet()) { it.id }
-                mangaList.filter { it.id !in favoriteIds }
+                val dbMangasById = mangaRepository.getMangasByIds(mangaList.map { it.id })
+                    .associateBy { it.id }
+                mangaList.mapNotNull { item ->
+                    val current = dbMangasById[item.id] ?: item
+                    current.takeUnless { it.favorite }
+                }
             }
             state.update {
                 if (it.selectionMode) it.copy(selection = transform(it.selection, candidates)) else it

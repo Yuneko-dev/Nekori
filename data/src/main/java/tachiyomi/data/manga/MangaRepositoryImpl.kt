@@ -849,6 +849,7 @@ class MangaRepositoryImpl private constructor(
                 remoteMemo = value.memo,
                 userFavoriteAtSet = value.isSet(MangaUpdate::favoriteAt),
                 userFavoriteAt = value.favoriteAt,
+                favoriteModifiedAt = null,
                 userNotes = value.notes,
                 userReaderFlags = value.viewerFlags,
                 userChapterFlags = value.chapterFlags,

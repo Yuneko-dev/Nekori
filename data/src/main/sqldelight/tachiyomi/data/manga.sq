@@ -275,7 +275,7 @@ INSERT INTO manga(
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
     state_cover_last_modified, state_initialized, remote_alternative_titles, state_is_novel,
-    last_modified_at, version
+    last_modified_at, favorite_modified_at, version
 )
 VALUES (
     :sourceId, :remoteUrl, :remoteTitle, :remoteAuthor, :remoteArtist, :remoteDescription,
@@ -283,7 +283,12 @@ VALUES (
     :userFavoriteAt, :userNotes, :userReaderFlags, :userChapterFlags,
     :stateChapterLastUpdate, :stateChapterNextUpdate, :stateChapterFetchInterval,
     :stateCoverLastModified, :stateInitialized, :remoteAlternativeTitles, :stateIsNovel,
-    0, :version
+    0,
+    CASE WHEN :userFavoriteAt IS NOT NULL
+        THEN coalesce(:favoriteModifiedAt, CAST(strftime('%s', 'now') AS INTEGER))
+        ELSE :favoriteModifiedAt
+    END,
+    :version
 )
 RETURNING id;
 
@@ -303,6 +308,12 @@ UPDATE manga SET
     remote_memo = coalesce(:remoteMemo, remote_memo),
     -- NULL is a real value here (not in the library), which coalesce cannot write
     user_favorite_at = CASE WHEN :userFavoriteAtSet THEN :userFavoriteAt ELSE user_favorite_at END,
+    favorite_modified_at = CASE
+        WHEN :favoriteModifiedAt IS NOT NULL THEN :favoriteModifiedAt
+        WHEN :userFavoriteAtSet AND :userFavoriteAt IS NOT NULL AND favorite_modified_at IS NULL
+            THEN CAST(strftime('%s', 'now') AS INTEGER)
+        ELSE favorite_modified_at
+    END,
     user_notes = coalesce(:userNotes, user_notes),
     user_reader_flags = coalesce(:userReaderFlags, user_reader_flags),
     user_chapter_flags = coalesce(:userChapterFlags, user_chapter_flags),

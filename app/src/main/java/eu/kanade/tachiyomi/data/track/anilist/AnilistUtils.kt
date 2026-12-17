@@ -49,21 +49,25 @@ internal fun AniListGetLibMangaQuery.MediaList.toTrack(trackId: Long): Track {
 
             started_reading_date = mediaList.startedAt.let {
                 if (it == null || it.year == null || it.month == null || it.day == null) {
-                    0
+                    0L
                 } else {
-                    LocalDate(it.year, it.month, it.day)
-                        .atStartOfDayIn(TimeZone.currentSystemDefault())
-                        .toEpochMilliseconds()
+                    runCatching {
+                        LocalDate(it.year, it.month, it.day)
+                            .atStartOfDayIn(TimeZone.currentSystemDefault())
+                            .toEpochMilliseconds()
+                    }.getOrDefault(0L)
                 }
             }
 
             finished_reading_date = mediaList.completedAt.let {
                 if (it == null || it.year == null || it.month == null || it.day == null) {
-                    0
+                    0L
                 } else {
-                    LocalDate(it.year, it.month, it.day)
-                        .atStartOfDayIn(TimeZone.currentSystemDefault())
-                        .toEpochMilliseconds()
+                    runCatching {
+                        LocalDate(it.year, it.month, it.day)
+                            .atStartOfDayIn(TimeZone.currentSystemDefault())
+                            .toEpochMilliseconds()
+                    }.getOrDefault(0L)
                 }
             }
 

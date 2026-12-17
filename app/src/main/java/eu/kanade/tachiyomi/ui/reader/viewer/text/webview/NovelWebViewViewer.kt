@@ -1881,7 +1881,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         cancelTtsChapterPreparation()
-        if (!keepPausedTtsOnReload) ttsController.stop()
+        if (!keepPausedTtsOnReload) {
+            ++ttsStartGeneration
+            pendingImageModeRestart = null
+            ttsChunksImageMode = null
+            ttsController.stop()
+        }
 
         if (!isInfiniteScrollEnabled() || loadedChapterIds.isEmpty()) {
             chapterQueue.clear()

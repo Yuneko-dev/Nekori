@@ -8,6 +8,9 @@
     java.lang.Object writeReplace();
     java.lang.Object readResolve();
 }
+-keepclassmembers class * implements java.io.Externalizable {
+    public <init>();
+}
 -keepclassmembers class tachiyomi.domain.manga.model.Manga$JavaToKotlinXSerializable {
     java.lang.String data;
 }

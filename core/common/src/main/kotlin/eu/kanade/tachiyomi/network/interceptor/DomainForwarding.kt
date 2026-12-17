@@ -89,12 +89,19 @@ class DomainForwarding(
     }
 }
 
+internal data class ForwardedOriginHost(val host: String)
+
 internal class DomainForwardingInterceptor(
     private val domainForwarding: DomainForwarding,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val url = domainForwarding.rewrite(request.url, request.isJsPluginOrigin)
-        return chain.proceed(request.newBuilder().url(url).build())
+        if (url == request.url) return chain.proceed(request)
+        val rewritten = request.newBuilder()
+            .url(url)
+            .tag(ForwardedOriginHost::class.java, ForwardedOriginHost(url.host))
+            .build()
+        return chain.proceed(rewritten)
     }
 }

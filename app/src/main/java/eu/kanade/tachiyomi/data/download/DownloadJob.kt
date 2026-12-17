@@ -59,7 +59,7 @@ class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineW
             return Result.failure()
         }
 
-        if (!downloadManager.downloaderStart()) return Result.failure()
+        val runId = downloadManager.downloaderStart() ?: return Result.failure()
 
         try {
             setForegroundSafely()
@@ -71,7 +71,7 @@ class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineW
         } finally {
             // Stopped by WorkManager means already canceled, and taking the lock would then throw instead of stopping
             if (downloadManager.isRunning && (networkIssue != null || isStopped)) {
-                withContext(NonCancellable) { downloadManager.downloaderStop(networkIssue) }
+                withContext(NonCancellable) { downloadManager.downloaderStop(networkIssue, runId) }
             }
         }
 
