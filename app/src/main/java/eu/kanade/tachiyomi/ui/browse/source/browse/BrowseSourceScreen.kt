@@ -134,7 +134,7 @@ data class BrowseSourceScreen(
         val pluginSuggestions by (viewModel.pluginSuggestions?.state ?: emptySuggestions)
             .collectAsState()
         LaunchedEffect(viewModel) {
-            if (source is JsSource && viewModel.state.value.filtersInitialized) viewModel.reloadPluginInputs()
+            if (source is JsSource) viewModel.reloadPluginInputsIfContextChanged()
         }
         val appGraph = LocalContext.current.appGraph
         val discordRpc = remember { appGraph.discordRpcManager }

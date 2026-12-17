@@ -456,4 +456,45 @@ class PluginBrowseInitializationTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    fun `returning to browse screen skips reload when context stamp is unchanged and reloads when stamp changes`() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val initialHomepage = PluginHomepage(persistentListOf(PluginHomepageEntry.Popular))
+            val updatedHomepage = PluginHomepage(persistentListOf(PluginHomepageEntry.Latest))
+            coEvery { source.readHomepage("workflow") } returns initialHomepage
+            coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+            val model = model()
+            try {
+                val loaded = awaitIo { model.state.first { it.filtersInitialized } }
+                assertFalse(loaded.pluginLoading)
+                assertEquals(
+                    SubmittedPluginListing.Homepage(PluginHomepageAction.Popular),
+                    loaded.pluginBrowse!!.request,
+                )
+
+                // Returning from a novel screen (unchanged contextStamp) must not reload or flip pluginLoading.
+                model.reloadPluginInputsIfContextChanged()
+                assertFalse(model.state.value.pluginLoading)
+                assertTrue(model.state.value.filtersInitialized)
+                coVerify(exactly = 1) { source.readHomepage("workflow") }
+                coVerify(exactly = 1) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
+
+                // Returning from SourcePreferencesScreen after changing a setting (contextStamp changed) reloads.
+                every { source.contextStamp("workflow") } returns 2L
+                coEvery { source.readHomepage("workflow") } returns updatedHomepage
+                model.reloadPluginInputsIfContextChanged()
+                val refreshed = awaitIo {
+                    model.state.first { it.filtersInitialized && it.pluginBrowse?.homepage == updatedHomepage }
+                }
+                assertFalse(refreshed.pluginLoading)
+                assertEquals(updatedHomepage, refreshed.pluginBrowse!!.homepage)
+                coVerify(exactly = 2) { source.readHomepage("workflow") }
+                coVerify(exactly = 2) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
+            } finally {
+                model.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
 }

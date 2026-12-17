@@ -159,6 +159,9 @@ class BrowseSourceViewModel(
     private var pluginLoadJob: Job? = null
     private var failedFilterStamp: Long? = null
 
+    @Volatile
+    private var loadedContextStamp: Long? = null
+
     // Current page number from paging source
     val currentPage: StateFlow<Int> = tachiyomi.data.source.BaseSourcePagingSource.currentPage
 
@@ -223,6 +226,19 @@ class BrowseSourceViewModel(
     // Remember last selected category IDs for re-use
     private var lastSelectedCategoryIds: List<Long> = emptyList()
 
+    /**
+     * Reloads plugin inputs only when the source context stamp changed (e.g. after editing plugin
+     * settings), preventing full list reloads and scroll resets when returning from a novel screen.
+     */
+    fun reloadPluginInputsIfContextChanged() {
+        val plugin = source as? JsSource ?: return
+        val loadedStamp = loadedContextStamp ?: return
+        val currentStamp = runCatching { plugin.contextStamp(sessionId) }.getOrNull()
+        if (currentStamp != loadedStamp) {
+            reloadPluginInputs()
+        }
+    }
+
     /** Explicit reload after returning from settings; old requests/suggestions cannot acquire the new context. */
     fun reloadPluginInputs(retryFilters: Boolean = false) {
         val plugin = source as? JsSource ?: return
@@ -260,6 +276,7 @@ class BrowseSourceViewModel(
                     )
                 }
                 val stamp = plugin.contextStamp(sessionId)
+                loadedContextStamp = stamp
                 // A filter-only retry must not restart an unfiltered pager or reuse a stale homepage.
                 val homepage = if (retry != null && stamp == failedFilterStamp) {
                     retry.homepage

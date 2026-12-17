@@ -1,6 +1,7 @@
 package eu.kanade.presentation.util
 
 import android.content.Context
+import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.util.system.isOnline
 import tachiyomi.core.common.i18n.stringResource
@@ -24,6 +25,8 @@ val Throwable.formattedMessage: String
 
             is NoResultsException -> return context.stringResource(MR.strings.no_results_found)
             is SourceNotInstalledException -> return context.stringResource(MR.strings.loader_not_implemented_error)
+            is JsRuntimeException -> return message?.takeIf { it.isNotBlank() }
+                ?: context.stringResource(MR.strings.unknown_error)
         }
         return when (val className = this::class.simpleName) {
             "Exception", "IOException" -> message ?: className
