@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -82,13 +83,13 @@ class NovelImageCacheLeaseTest {
             assertEquals(0, recycled.get(), "Copy still owns the archive resource")
             release.countDown()
             if (foreground != null) assertNotNull(foreground.await())
-            job.children.toList().joinAll()
+            withTimeout(10_000) { job.children.toList().joinAll() }
             assertEquals(1, closed.get())
             assertEquals(1, recycled.get())
         } finally {
             release.countDown()
             scope.cancel()
-            job.children.toList().joinAll()
+            withTimeout(10_000) { job.children.toList().joinAll() }
             cache.clear()
         }
     }

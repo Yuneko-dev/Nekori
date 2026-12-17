@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -68,7 +69,7 @@ class NovelImageCacheRaceTest {
             if (clear) cache.clear()
             assertNotNull(cache.interceptAndClose(reference, 1, source))
             release.countDown()
-            owner.children.toList().joinAll()
+            withTimeout(10_000) { owner.children.toList().joinAll() }
             assertNotNull(cache.interceptAndClose(reference, 1, source))
             assertEquals(2, calls.get(), "Successor must remain cached after old writer exits")
             val complete = directory.listFiles().orEmpty().filter { it.extension == "jpg" }
@@ -78,7 +79,7 @@ class NovelImageCacheRaceTest {
         } finally {
             release.countDown()
             scope.cancel()
-            owner.children.toList().joinAll()
+            withTimeout(10_000) { owner.children.toList().joinAll() }
             cache.clear()
         }
     }

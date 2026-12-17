@@ -154,7 +154,7 @@ class TranslationQueueRunnerTest {
     }
 
     @Test
-    fun `enqueue admission cannot publish work inside a retiring owners final empty observation`() = runTest {
+    fun `enqueue admission cannot publish work inside a retiring owners final empty observation`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val pending = AtomicBoolean(true)
         val checks = AtomicInteger()
@@ -167,7 +167,7 @@ class TranslationQueueRunnerTest {
             val observed = pending.get()
             if (checks.incrementAndGet() == 2) {
                 finalEmptyObserved.countDown()
-                check(releaseRetirement.await(10, TimeUnit.SECONDS))
+                check(releaseRetirement.await(30, TimeUnit.SECONDS))
             }
             observed
         }, { running -> if (!running) terminalWithWork += pending.get() }) {

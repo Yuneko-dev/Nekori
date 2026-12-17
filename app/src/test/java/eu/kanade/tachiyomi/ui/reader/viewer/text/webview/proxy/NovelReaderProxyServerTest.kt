@@ -319,9 +319,9 @@ class NovelReaderProxyServerTest {
 
     @Test
     fun `only one concurrent write is accepted`(@TempDir tempDir: Path) {
-        useSink(tempDir)
+        val serverEnteredFirstWrite = CountDownLatch(1)
+        useSink(tempDir) { serverEnteredFirstWrite.countDown() }
         ready()
-        val firstByteSent = CountDownLatch(1)
         val releaseFirstWrite = CountDownLatch(1)
         val slowBody = object : RequestBody() {
             override fun contentType() = OCTET_STREAM
@@ -330,19 +330,20 @@ class NovelReaderProxyServerTest {
             override fun writeTo(sink: BufferedSink) {
                 sink.writeByte(1)
                 sink.flush()
-                firstByteSent.countDown()
                 releaseFirstWrite.await(5, TimeUnit.SECONDS)
                 sink.writeByte(2)
             }
         }
         val first = CompletableFuture.supplyAsync { put(slowBody) }
-        assertTrue(firstByteSent.await(2, TimeUnit.SECONDS))
-
-        val second = put(byteArrayOf(3))
-        releaseFirstWrite.countDown()
-        val statuses = listOf(first.get(2, TimeUnit.SECONDS), second).sorted()
-
-        assertEquals(listOf(200, 409), statuses)
+        try {
+            assertTrue(serverEnteredFirstWrite.await(2, TimeUnit.SECONDS))
+            val second = put(byteArrayOf(3))
+            releaseFirstWrite.countDown()
+            val statuses = listOf(first.get(2, TimeUnit.SECONDS), second).sorted()
+            assertEquals(listOf(200, 409), statuses)
+        } finally {
+            releaseFirstWrite.countDown()
+        }
     }
 
     @Test
@@ -360,20 +361,24 @@ class NovelReaderProxyServerTest {
             }
             .build()
         val localProxy = NovelReaderProxyServer(blockingClient, flushCookies = {}).also { it.start() }
-        val target = "http://127.0.0.1:${upstream.address.port}/echo"
-        val request = Request.Builder()
-            .url("${localProxy.endpoint}?url=${URLEncoder.encode(target, StandardCharsets.UTF_8)}")
-            .build()
+        try {
+            val target = "http://127.0.0.1:${upstream.address.port}/echo"
+            val request = Request.Builder()
+                .url("${localProxy.endpoint}?url=${URLEncoder.encode(target, StandardCharsets.UTF_8)}")
+                .build()
 
-        val result = CompletableFuture.supplyAsync {
-            runCatching { client.newCall(request).execute().use { it.code } }
+            val result = CompletableFuture.supplyAsync {
+                runCatching { client.newCall(request).execute().use { it.code } }
+            }
+            assertTrue(upstreamStarted.await(2, TimeUnit.SECONDS))
+
+            localProxy.close()
+
+            assertTrue(upstreamCanceled.await(2, TimeUnit.SECONDS))
+            result.get(2, TimeUnit.SECONDS)
+        } finally {
+            localProxy.close()
         }
-        assertTrue(upstreamStarted.await(2, TimeUnit.SECONDS))
-
-        localProxy.close()
-
-        assertTrue(upstreamCanceled.await(2, TimeUnit.SECONDS))
-        result.get(2, TimeUnit.SECONDS)
     }
 
     @Test

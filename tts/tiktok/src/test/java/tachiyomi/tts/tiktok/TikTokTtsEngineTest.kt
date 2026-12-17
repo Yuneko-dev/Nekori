@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 class TikTokTtsEngineTest {
     @Test
@@ -184,10 +185,12 @@ class TikTokTtsEngineTest {
         fun awaitConnections(count: Int) = await { connections.size >= count }
 
         fun await(condition: () -> Boolean) {
-            repeat(200) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline) {
                 if (condition()) return
                 Thread.sleep(5)
             }
+            if (condition()) return
             error("Condition was not met")
         }
 

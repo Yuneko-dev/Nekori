@@ -1,3 +1,4 @@
+import mihon.gradle.extensions.configureOfflineRobolectricSdk
 import java.util.Properties
 
 plugins {
@@ -10,6 +11,8 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "eu.kanade.tachiyomi.jsruntime"
 }
+
+configureOfflineRobolectricSdk()
 
 /**
  * React Native's Android artifacts are versioned by the installed npm package, not by anything in

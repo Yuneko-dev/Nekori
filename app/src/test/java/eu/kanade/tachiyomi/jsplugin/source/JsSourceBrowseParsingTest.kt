@@ -2,8 +2,8 @@ package eu.kanade.tachiyomi.jsplugin.source
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -66,16 +66,15 @@ class JsSourceBrowseParsingTest {
     @Test
     fun `plugin timeout becomes ordinary failure but caller cancellation propagates`() {
         assertThrows(TimeoutException::class.java) {
-            runBlocking {
+            runTest {
                 JsSource.callPluginWithTimeout(timeoutMillis = 25) {
-                    delay(200)
-                    "[]"
+                    awaitCancellation()
                 }
             }
         }
 
         assertThrows(CancellationException::class.java) {
-            runBlocking {
+            runTest {
                 JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
                     throw CancellationException("caller cancelled")
                 }
@@ -83,11 +82,10 @@ class JsSourceBrowseParsingTest {
         }
 
         assertThrows(CancellationException::class.java) {
-            runBlocking {
+            runTest {
                 withTimeout(25) {
                     JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
-                        delay(200)
-                        "[]"
+                        awaitCancellation()
                     }
                 }
             }
@@ -97,11 +95,10 @@ class JsSourceBrowseParsingTest {
     @Test
     fun `a nested deadline is not mistaken for the plugin call's own timeout`() {
         assertThrows(TimeoutCancellationException::class.java) {
-            runBlocking {
+            runTest {
                 JsSource.callPluginWithTimeout(timeoutMillis = 1_000) {
                     withTimeout(25) {
-                        delay(200)
-                        "[]"
+                        awaitCancellation()
                     }
                 }
             }

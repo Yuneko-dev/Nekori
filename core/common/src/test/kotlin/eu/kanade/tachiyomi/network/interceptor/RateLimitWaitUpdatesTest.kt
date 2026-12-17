@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.network.interceptor
 
 import io.kotest.matchers.shouldBe
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
@@ -21,14 +21,22 @@ class RateLimitWaitUpdatesTest {
     fun `polls while the block runs and always finishes with a null update`() = runBlocking<Unit> {
         val host = "example-${System.nanoTime()}.com"
         val updates = mutableListOf<Long?>()
+        val firstPoll = CompletableDeferred<Unit>()
 
-        val result = withRateLimitWaitUpdates(host = host, pollMillis = 20, onWaitChanged = { updates.add(it) }) {
-            delay(60)
+        val result = withRateLimitWaitUpdates(
+            host = host,
+            pollMillis = 20,
+            onWaitChanged = {
+                updates.add(it)
+                firstPoll.complete(Unit)
+            },
+        ) {
+            firstPoll.await()
             "done"
         }
 
         result shouldBe "done"
-        updates.isNotEmpty() shouldBe true
+        (updates.size >= 2) shouldBe true
         // Guaranteed final call reports no wait, regardless of how many polls happened.
         updates.last() shouldBe null
     }

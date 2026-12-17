@@ -294,7 +294,7 @@ class KitsuApiTest {
                         accessToken = "test-token",
                         tokenType = "Bearer",
                         createdAt = System.currentTimeMillis() / 1000,
-                        expiresIn = 3600L,
+                        expiresIn = 86_400L,
                         refreshToken = "refresh-token",
                     ),
                 )

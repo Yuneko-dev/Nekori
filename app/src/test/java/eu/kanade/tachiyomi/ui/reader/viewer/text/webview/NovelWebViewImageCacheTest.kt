@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -22,6 +21,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 class NovelWebViewImageCacheTest {
 
@@ -240,7 +240,8 @@ class NovelWebViewImageCacheTest {
     fun `schedulePrefetch populates cache so intercept is a hit`(@TempDir tempDir: Path) = runBlocking {
         val imageBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
         val loader = fakeLoader("hero.jpg" to imageBytes)
-        val scope = CoroutineScope(Dispatchers.IO)
+        val owner = SupervisorJob()
+        val scope = CoroutineScope(owner + Dispatchers.IO)
         val cache = makeCache(tempDir.toFile(), scope)
 
         cache.schedulePrefetch(
@@ -249,7 +250,9 @@ class NovelWebViewImageCacheTest {
             loader = loader,
         )
 
-        delay(300)
+        withTimeout(10_000) {
+            owner.children.toList().joinAll()
+        }
 
         var loadCount = 0
         val countingLoader = object : PageLoader() {
@@ -282,16 +285,17 @@ class NovelWebViewImageCacheTest {
 
     @Test
     fun `schedulePrefetch ignores parent path traversal`(@TempDir tempDir: Path) = runBlocking {
-        var loaded = 0
+        val loaded = AtomicInteger(0)
         val loader = object : PageLoader() {
             override var isLocal = true
             override suspend fun getPages(): List<ReaderPage> = emptyList()
             override suspend fun getPageDataStream(url: String): java.io.InputStream? {
-                loaded++
+                loaded.incrementAndGet()
                 return ByteArrayInputStream(byteArrayOf(1))
             }
         }
-        val scope = CoroutineScope(Dispatchers.IO)
+        val owner = SupervisorJob()
+        val scope = CoroutineScope(owner + Dispatchers.IO)
         val cache = makeCache(tempDir.toFile(), scope)
 
         cache.schedulePrefetch(
@@ -299,14 +303,16 @@ class NovelWebViewImageCacheTest {
             chapterId = 1L,
             loader = loader,
         )
-        delay(200)
-        assertEquals(0, loaded)
+        withTimeout(10_000) {
+            owner.children.toList().joinAll()
+        }
+        assertEquals(0, loaded.get())
     }
 
     @Test
     fun `schedulePrefetch stops url matching at css parens, entities, and srcset commas`(@TempDir tempDir: Path) =
         runBlocking {
-            val requested = mutableListOf<String>()
+            val requested = CopyOnWriteArrayList<String>()
             val loader = object : PageLoader() {
                 override var isLocal = true
                 override suspend fun getPages(): List<ReaderPage> = emptyList()
@@ -315,7 +321,8 @@ class NovelWebViewImageCacheTest {
                     return ByteArrayInputStream(byteArrayOf(1))
                 }
             }
-            val scope = CoroutineScope(Dispatchers.IO)
+            val owner = SupervisorJob()
+            val scope = CoroutineScope(owner + Dispatchers.IO)
             val cache = makeCache(tempDir.toFile(), scope)
             val scheme = NovelWebViewImageCache.URL_SCHEME_NOVEL_IMAGE
             cache.schedulePrefetch(
@@ -325,7 +332,9 @@ class NovelWebViewImageCacheTest {
                 chapterId = 9L,
                 loader = loader,
             )
-            delay(300)
+            withTimeout(10_000) {
+                owner.children.toList().joinAll()
+            }
             assertEquals(setOf("bg.png", "q.png", "a.jpg", "b.jpg"), requested.toSet())
         }
 

@@ -50,13 +50,14 @@ import tachiyomi.domain.storage.service.StorageManager
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class DownloadCacheTest {
 
-    private val fileUris = mutableMapOf<String, Uri>()
+    private val fileUris = ConcurrentHashMap<String, Uri>()
 
     @BeforeEach
     fun installTestApplication() {
@@ -74,7 +75,7 @@ class DownloadCacheTest {
 
     private fun fileUri(file: File): Uri {
         val text = file.toURI().toASCIIString()
-        return fileUris.getOrPut(text) {
+        return fileUris.computeIfAbsent(text) {
             mockk<Uri>().also { uri ->
                 every { uri.toString() } returns text
                 every { uri.scheme } returns "file"

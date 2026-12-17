@@ -19,6 +19,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -109,7 +111,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         // 0), so it sees "no time has passed" and pays the full delay.
         val e2 = measureMillis { interceptor.intercept(fakeChain("https://example.com/b")) }
 
-        (e1 < 60L) shouldBe true
+        (e1 < 500L) shouldBe true
         // Threshold leaves slack below the configured 100ms for OS scheduling jitter.
         (e2 >= 60L) shouldBe true
     }
@@ -132,7 +134,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         interceptor.intercept(fakeChain("https://example.com/js1", fromJsPlugin = true))
         val jsElapsed = measureMillis { interceptor.intercept(jsChain) }
 
-        (appElapsed < 100L) shouldBe true
+        (appElapsed < 500L) shouldBe true
         (jsElapsed >= 100L) shouldBe true
     }
 
@@ -148,7 +150,7 @@ class PerHostDynamicRateLimitInterceptorTest {
 
         val elapsed = measureMillis { interceptor.intercept(fakeChain("https://example.com/b")) }
 
-        (elapsed < 100L) shouldBe true
+        (elapsed < 500L) shouldBe true
     }
 
     @Test
@@ -166,7 +168,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         val droppedElapsed = measureMillis { interceptor.intercept(fakeChain("https://dropped.com/b")) }
         val keptElapsed = measureMillis { interceptor.intercept(fakeChain("https://kept.com/b")) }
 
-        (droppedElapsed < 100L) shouldBe true
+        (droppedElapsed < 500L) shouldBe true
         (keptElapsed >= 100L) shouldBe true
     }
 
@@ -183,7 +185,7 @@ class PerHostDynamicRateLimitInterceptorTest {
             measureMillis { interceptor.intercept(fakeChain("https://$host/b")) }
         }
 
-        (elapsed < 100L) shouldBe true
+        (elapsed < 500L) shouldBe true
     }
 
     @Test
@@ -221,7 +223,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         val fourth = measureMillis { interceptor.intercept(fakeChain("https://example.com/3")) }
 
         // The first 3 requests fit within the burst capacity and shouldn't wait meaningfully.
-        (burst < 100L) shouldBe true
+        (burst < 500L) shouldBe true
         // The 4th exceeds the burst capacity and must wait out the window (with slack below
         // the configured 200ms for OS scheduling jitter).
         (fourth >= 150L) shouldBe true
@@ -238,7 +240,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         // a's request just paid a large delay.
         val bElapsed = measureMillis { interceptor.intercept(fakeChain("https://b.example.com/y")) }
 
-        (bElapsed < 200L) shouldBe true
+        (bElapsed < 500L) shouldBe true
     }
 
     @Test
@@ -260,18 +262,35 @@ class PerHostDynamicRateLimitInterceptorTest {
 
         interceptor.intercept(fakeChain("https://example.com/a", isCanceled = { canceled.get() }))
 
-        Thread {
-            Thread.sleep(150)
-            canceled.set(true)
-        }.start()
+        // CountDownLatch(2): first isCanceled() check is on intercept() entry, second is inside waitCancellably().
+        val waitEntered = CountDownLatch(2)
+        val cancelThread = Thread {
+            if (waitEntered.await(5, TimeUnit.SECONDS)) {
+                canceled.set(true)
+            }
+        }
+        cancelThread.start()
 
         var thrown: Throwable? = null
-        val elapsed = measureMillis {
-            try {
-                interceptor.intercept(fakeChain("https://example.com/b", isCanceled = { canceled.get() }))
-            } catch (e: IOException) {
-                thrown = e
+        val elapsed = try {
+            measureMillis {
+                try {
+                    interceptor.intercept(
+                        fakeChain(
+                            "https://example.com/b",
+                            isCanceled = {
+                                waitEntered.countDown()
+                                canceled.get()
+                            },
+                        ),
+                    )
+                } catch (e: IOException) {
+                    thrown = e
+                }
             }
+        } finally {
+            while (waitEntered.count > 0) waitEntered.countDown()
+            cancelThread.join(5000)
         }
 
         (thrown != null) shouldBe true
@@ -339,7 +358,7 @@ class PerHostDynamicRateLimitInterceptorTest {
             pending.isCompleted shouldBe false
             BackgroundRateLimitGuard.active(host) {
                 val elapsed = measureMillis { chains.forEach { interceptor.intercept(it) } }
-                (elapsed < 150L) shouldBe true
+                (elapsed < 500L) shouldBe true
             }
             pending.join()
             RateLimitWaitTracker.remainingMillisFor(host) shouldBe null

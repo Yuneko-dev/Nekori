@@ -1,3 +1,5 @@
+import mihon.gradle.extensions.configureOfflineRobolectricSdk
+
 plugins {
     alias(mihonx.plugins.android.library)
     alias(mihonx.plugins.compose)
@@ -10,6 +12,8 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "tachiyomi.presentation.widget"
 }
+
+configureOfflineRobolectricSdk()
 
 dependencies {
     implementation(projects.core.common)

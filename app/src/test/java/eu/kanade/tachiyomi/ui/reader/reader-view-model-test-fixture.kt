@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -76,6 +77,7 @@ internal class ReaderViewModelTestFixture(
     val chapter = ReaderChapter(domainChapter)
     val manga = Manga.create().copy(id = 2, source = 3, title = "Novel", url = "/novel", isNovel = true)
     private val store = ViewModelStore()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val model: ReaderViewModel
 
     init {
@@ -122,7 +124,7 @@ internal class ReaderViewModelTestFixture(
             novelStructureRepository = novelStructure,
             syncChaptersWithSource = mockk(relaxed = true),
             sensitiveContentPolicy = policy,
-            appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            appScope = appScope,
             jsPluginManager = mockk(relaxed = true),
             pluginWorkflowSessions = mockk(relaxed = true),
             syncPreferences = mockk(relaxed = true),
@@ -158,9 +160,11 @@ internal class ReaderViewModelTestFixture(
             runBlocking {
                 withTimeoutOrNull(5_000) {
                     model.viewModelScope.coroutineContext[Job]?.children?.toList()?.forEach { it.cancelAndJoin() }
+                    appScope.coroutineContext[Job]?.cancelAndJoin()
                 }
             }
         } finally {
+            appScope.cancel()
             Dispatchers.resetMain()
         }
     }
