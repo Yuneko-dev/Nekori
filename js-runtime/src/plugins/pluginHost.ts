@@ -9,6 +9,40 @@ import { getUserAgent } from './helpers/nativeHost';
 import { pluginStorageBindings } from './helpers/storage';
 import { nativeWebViewBackend } from './helpers/webview';
 
+const DEFAULT_FETCH_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ['Accept', '*/*'],
+  ['Accept-Language', '*'],
+  ['Cache-Control', 'max-age=0'],
+];
+
+export function createPluginFetch(
+  baseFetch: typeof fetch,
+  readUserAgent: () => string,
+): typeof fetch {
+  return (input, requestInit) => {
+    const baseHeaders =
+      requestInit?.headers !== undefined
+        ? requestInit.headers
+        : typeof Request !== 'undefined' && input instanceof Request
+        ? input.headers
+        : undefined;
+    const headers = new Headers(baseHeaders);
+    if (!headers.has('User-Agent')) {
+      const userAgent = readUserAgent();
+      if (userAgent.trim()) {
+        headers.set('User-Agent', userAgent);
+      }
+    }
+    for (const [name, value] of DEFAULT_FETCH_HEADERS) {
+      if (!headers.has(name)) {
+        headers.set(name, value);
+      }
+    }
+    // Omit Accept-Encoding so OkHttp handles transparent gzip; RN NetworkingModule does not decode deflate.
+    return baseFetch(input, { ...requestInit, headers });
+  };
+}
+
 // Platform capabilities are provided here; evaluator, SDK, module surface and adapters live in @nekori/api.
 export const pluginRuntime = init({
   webview: nativeWebViewBackend,
@@ -19,7 +53,7 @@ export const pluginRuntime = init({
     // Ordinary fetch/browser networking is not sandboxed by this policy.
     enforceHostPermissions: false,
   },
-  fetch: (...args) => fetch(...args),
+  fetch: createPluginFetch((...args) => fetch(...args), getUserAgent),
   getUserAgent,
   modules: scope =>
     createReactNativeModules({

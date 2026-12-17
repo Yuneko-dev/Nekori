@@ -19,7 +19,11 @@ internal class JsRuntimePackage(
         when (name) {
             NativeHostApiModule.NAME -> NativeHostApiModule(reactContext, userAgentProvider)
             CookieManagerModule.NAME -> CookieManagerModule(reactContext)
-            NetworkingModule.NAME -> NetworkingModule(reactContext)
+            // RN 0.89.1 synthesizes "Nekori/<version>" when defaultUserAgent is null, bypassing
+            // OkHttp's UserAgentInterceptor and breaking Cloudflare cf_clearance bound to the
+            // Chrome WebView UA. Passing "" leaves User-Agent empty so UserAgentInterceptor
+            // dynamically applies defaultUserAgentProvider().
+            NetworkingModule.NAME -> NetworkingModule(reactContext, "")
             BlobModule.NAME -> BlobModule(reactContext)
             FileReaderModule.NAME -> FileReaderModule(reactContext)
             else -> null
