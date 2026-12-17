@@ -17,6 +17,28 @@ class NovelReaderEditPolicyTest {
         assertEquals(TDMR.strings.error_cant_edit_while_loading, novelEditBlockedReason(false, false, true))
         assertEquals(TDMR.strings.error_cant_edit_no_chapter, novelEditBlockedReason(false, true, false))
         assertNull(novelEditBlockedReason(false, true, true))
+        for (workType in listOf("mixed", "image", "video")) {
+            assertEquals(
+                TDMR.strings.error_cant_edit_no_chapter,
+                novelEditBlockedReason(false, true, true, workContentType = workType),
+            )
+        }
+        assertEquals(
+            TDMR.strings.error_cant_edit_no_chapter,
+            novelEditBlockedReason(false, true, true, isCheckpoint = true),
+        )
+        assertEquals(
+            TDMR.strings.error_cant_edit_no_chapter,
+            novelEditBlockedReason(false, true, true, isVideo = true),
+        )
+        assertEquals(
+            TDMR.strings.error_cant_edit_no_chapter,
+            novelEditBlockedReason(false, true, true, hasLocalVideo = true),
+        )
+        assertEquals(
+            TDMR.strings.error_cant_edit_no_chapter,
+            novelEditBlockedReason(false, true, true, hasDocumentProducer = true),
+        )
     }
 
     @Test

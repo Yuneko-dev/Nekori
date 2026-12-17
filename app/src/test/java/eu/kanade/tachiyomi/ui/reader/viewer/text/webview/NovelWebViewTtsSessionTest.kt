@@ -570,6 +570,7 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("readerBridge", bridge)
         viewer.setField("ttsController", controller)
         viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("docState", readyDocState())
         viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
 
         viewer.resumeTts()
@@ -672,6 +673,7 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("readerBridge", bridge)
         viewer.setField("ttsController", controller)
         viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("docState", readyDocState())
         viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
 
         viewer.ttsNextParagraph()
@@ -713,11 +715,13 @@ class NovelWebViewTtsSessionTest {
         for (offlineOnly in listOf(false, true)) {
             val activity = mockk<ReaderActivity>(relaxed = true)
             val viewModel = mockk<ReaderViewModel>(relaxed = true)
+            every { viewModel.state } returns MutableStateFlow(ReaderViewModel.State())
             every { activity.viewModel } returns viewModel
             val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
             viewer.setField("activity", activity)
             viewer.setField("docState", readyDocState())
             viewer.setField("loadedDocumentHasChapter", true)
+            viewer.setField("editTargets", mutableMapOf<Long, ChapterEditTarget>())
             viewer.setField("currentDocumentIsVideo", !offlineOnly)
             if (offlineOnly) {
                 viewer.setField("currentLocalVideo", 10L to mockk<UniFile>(relaxed = true))
@@ -766,6 +770,7 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("readerBridge", bridge)
         viewer.setField("ttsController", controller)
         viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("docState", readyDocState())
         viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
 
         // Step while mismatched must query hasImages first without speaking stale chunks.

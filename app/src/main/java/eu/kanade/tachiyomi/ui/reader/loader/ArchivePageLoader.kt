@@ -11,7 +11,10 @@ import tachiyomi.core.common.util.system.ImageUtil
 /**
  * Loader used to load a chapter from an archive file.
  */
-internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader() {
+internal class ArchivePageLoader(
+    private val reader: ArchiveReader,
+    private val defaultContentType: String? = null,
+) : PageLoader() {
     override var isLocal: Boolean = true
 
     override suspend fun getPages(): List<ReaderPage> = reader.useEntries { entries ->
@@ -45,7 +48,12 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
 
                 ReaderPage(i).apply {
                     if (textContent != null) {
-                        chapterContent = ChapterPolicySidecar.content(entry.name, textContent, policies)
+                        chapterContent = ChapterPolicySidecar.content(
+                            entry.name,
+                            textContent,
+                            policies,
+                            defaultContentType,
+                        )
                     }
                     stream = { reader.getInputStream(entry.name)!! }
                     status = Page.State.Ready

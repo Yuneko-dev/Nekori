@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 
 /**
  * [TEXT_VIEW]: TextView renders scripts/styles as visible text, so they are always stripped.
@@ -19,7 +20,12 @@ data class ContentConfig(
     val keepEmbeddedCss: Boolean = true,
     val keepEmbeddedJs: Boolean = false,
     val replacementTarget: ReplacementTarget? = null,
+    val contentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+    val isCheckpoint: Boolean = false,
 ) {
+    val allowsNovelTextTransforms: Boolean
+        get() = !isCheckpoint && ContentTypeCapabilities.allowsNovelTextTransforms(contentType)
+
     companion object {
         fun from(
             preferences: ReaderPreferences,
@@ -27,18 +33,25 @@ data class ContentConfig(
             chapterUrl: String?,
             chapterName: String,
             replacementTarget: ReplacementTarget? = null,
-        ): ContentConfig = ContentConfig(
-            chapterUrl = chapterUrl,
-            chapterName = chapterName,
-            replacementTarget = replacementTarget,
-            target = target,
-            hideTitle = preferences.novelHideChapterTitle.get(),
-            forceLowercase = preferences.novelForceTextLowercase.get(),
-            blockMedia = preferences.novelBlockMedia.get(),
-            // Note: preferences are named "epub" for historical reasons but apply
-            // to all HTML-format chapters, not only EPUB sources.
-            keepEmbeddedCss = preferences.enableEpubStyles.get(),
-            keepEmbeddedJs = preferences.enableEpubJs.get(),
-        )
+            contentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+            isCheckpoint: Boolean = false,
+        ): ContentConfig {
+            val allowTransforms = !isCheckpoint && ContentTypeCapabilities.allowsNovelTextTransforms(contentType)
+            return ContentConfig(
+                chapterUrl = chapterUrl,
+                chapterName = chapterName,
+                replacementTarget = replacementTarget,
+                target = target,
+                hideTitle = allowTransforms && preferences.novelHideChapterTitle.get(),
+                forceLowercase = allowTransforms && preferences.novelForceTextLowercase.get(),
+                blockMedia = allowTransforms && preferences.novelBlockMedia.get(),
+                // Note: preferences are named "epub" for historical reasons but apply
+                // to all HTML-format chapters, not only EPUB sources.
+                keepEmbeddedCss = preferences.enableEpubStyles.get(),
+                keepEmbeddedJs = preferences.enableEpubJs.get(),
+                contentType = contentType,
+                isCheckpoint = isCheckpoint,
+            )
+        }
     }
 }

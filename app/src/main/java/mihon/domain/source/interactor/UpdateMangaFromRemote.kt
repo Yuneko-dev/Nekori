@@ -7,6 +7,7 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import kotlinx.coroutines.CancellationException
@@ -18,10 +19,12 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.source.model.SourceMetadata
 import kotlin.time.Instant
 
 @Inject
@@ -102,6 +105,23 @@ class UpdateMangaFromRemote(
                     downloadManager,
                     onLibraryCacheUpdate,
                 )
+            } else if (fetchChapters && source is JsSource) {
+                // getChapterList already fetched plugin.details; backfill work.contentType at zero extra network cost.
+                val remoteContentType = source.cachedWorkContentType(manga.url)
+                if (remoteContentType != null) {
+                    mangaRepository.updateWithMemo(manga.id) { baseMemo ->
+                        if (SourceMetadata.workContentType(baseMemo) == remoteContentType) {
+                            null
+                        } else {
+                            MangaUpdate(manga.id) {
+                                memo = SourceMetadata.mergeWork(
+                                    baseMemo,
+                                    SourceMetadata.Work(contentType = remoteContentType),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             val newChapters = if (fetchChapters) {
                 syncChaptersWithSource.await(

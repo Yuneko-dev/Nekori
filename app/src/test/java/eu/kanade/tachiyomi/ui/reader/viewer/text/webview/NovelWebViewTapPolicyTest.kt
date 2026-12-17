@@ -44,6 +44,18 @@ class NovelWebViewTapPolicyTest {
     }
 
     @Test
+    fun `video chapters disallow chapter swipe navigation in both scroll and paged modes`() {
+        for (isPaged in listOf(false, true)) {
+            assertFalse(ReaderGestureTarget.SURFACE.allowsChapterSwipe(isPaged = isPaged, contentType = "video"))
+            assertFalse(ReaderGestureTarget.IMAGE.allowsChapterSwipe(isPaged = isPaged, contentType = "video"))
+        }
+        for (contentType in listOf("novel", "mixed", "image")) {
+            assertTrue(ReaderGestureTarget.SURFACE.allowsChapterSwipe(isPaged = false, contentType = contentType))
+            assertTrue(ReaderGestureTarget.IMAGE.allowsChapterSwipe(isPaged = true, contentType = contentType))
+        }
+    }
+
+    @Test
     fun `unknown and missing claims fail closed`() {
         assertEquals(ReaderGestureTarget.SURFACE, ReaderGestureTarget.fromWire("surface"))
         assertEquals(ReaderGestureTarget.IMAGE, ReaderGestureTarget.fromWire("image"))

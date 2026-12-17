@@ -27,6 +27,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.epub.EpubExportNaming
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notificationBuilder
@@ -253,6 +254,14 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                         skippedCount++
                         continue
                     }
+                    val workContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
+                    if (!ContentTypeCapabilities.allowsEpubExport(workContentType)) {
+                        logcat(LogPriority.WARN) {
+                            "${manga.title}: Content type '$workContentType' does not allow EPUB export"
+                        }
+                        skippedCount++
+                        continue
+                    }
 
                     val chapters = sortChaptersForEpubExport(getChaptersByMangaId.await(manga.id))
 
@@ -440,6 +449,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                                 source = source,
                                                 reader = chapterReader,
                                                 isLocalSource = isLocalSource,
+                                                defaultContentType = workContentType,
                                             )
                                         } else {
                                             candidate.translatedContent?.let {
@@ -1101,6 +1111,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         source: Source,
         reader: ChapterContentReader,
         isLocalSource: Boolean,
+        defaultContentType: String? = null,
     ): EpubWriter.Chapter? {
         if (!isLocalSource && content.resolvedDownload == null) return null
 
@@ -1116,13 +1127,20 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 content = localExport.html,
                 images = localExport.images,
             )
-            isLocalSource -> ChapterContentReader.ExportContent(
-                content = source.fetchChapterContent(Page(0, content.chapter.url)).also {
+            isLocalSource -> {
+                val fetched = source.fetchChapterContent(Page(0, content.chapter.url)).also {
                     it.requireDownloadable()
-                }.html,
-                images = emptyMap(),
-            )
-            else -> content.resolvedDownload?.let(reader::readExportContent)
+                }
+                ChapterContentReader.ExportContent(
+                    content = fetched.html,
+                    images = emptyMap(),
+                    policy = fetched.policy,
+                )
+            }
+            else -> content.resolvedDownload?.let { reader.readExportContent(it, defaultContentType) }
+        }
+        if (exportContent != null && exportContent.policy.type != ContentTypeCapabilities.CONTENT_TYPE_NOVEL) {
+            return null
         }
         val body = exportContent?.content.orEmpty()
         if (body.isBlank() && !isLocalSource) return null

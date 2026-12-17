@@ -92,6 +92,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.curl.finishAfterVisualS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.proxy.NovelReaderProxyServer
 import eu.kanade.tachiyomi.util.chapter.ChapterRequestDeniedException
 import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy
 import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -145,6 +146,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     val pagePosition: StateFlow<NovelPagePosition?>
         get() = pagedController.position
 
+    val isPagedModeFlow: StateFlow<Boolean>
+        get() = pagedController.enabledFlow
+
+    private val _isAutoScrollingFlow = MutableStateFlow(false)
+    val isAutoScrollingFlow: StateFlow<Boolean> = _isAutoScrollingFlow.asStateFlow()
+
     enum class TtsPlaybackState(val wireValue: String) {
         STOPPED("stopped"),
         PLAYING("playing"),
@@ -195,7 +202,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val contentPipeline by lazy { ContentPipeline(preferences, ::onReplacementRuleSkipped) }
     private val assetLoader = NovelWebViewAssetLoader(activity.assets)
     private var proxyServer: NovelReaderProxyServer? = null
-    private var pluginAllowsInfiniteScroll = true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -217,8 +223,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     // Jobs launched in `scope`, so destroy()'s scope.cancel() already stops any request in flight.
-    private val summaryController by lazy {
-        NovelWebViewSummaryController(
+    private var summaryControllerInstance: NovelWebViewSummaryController? = null
+    private val summaryController: NovelWebViewSummaryController
+        get() = summaryControllerInstance ?: NovelWebViewSummaryController(
             scope = scope,
             service = chapterSummaryService,
             target = {
@@ -244,8 +251,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             onUnavailable = {
                 activity.toast(activity.stringResource(TDMR.strings.chapter_summary_unavailable))
             },
-        )
-    }
+        ).also { summaryControllerInstance = it }
 
     private var loadJob: Job? = null
     private var contentJob: Job? = null
@@ -257,6 +263,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
+    private var storedDocumentContentType: String? = null
+    private var currentDocumentContentType: String
+        get() = storedDocumentContentType ?: ContentTypeCapabilities.CONTENT_TYPE_NOVEL
+        set(value) {
+            storedDocumentContentType = value
+        }
+    private var currentDocumentIsCheckpoint = false
     private var currentDocumentIsVideo = false
     internal var currentDocumentNoPrefetch = false
         private set
@@ -376,18 +389,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var activeFindQuery = ""
 
-    private var isAutoScrolling = false
+    private var isAutoScrolling: Boolean
+        get() = _isAutoScrollingFlow.value
+        set(value) {
+            _isAutoScrollingFlow.value = value
+        }
     private var autoScrollStartAttempt = 0
 
     // Never reset (unlike autoScrollStartAttempt, which restarts at 0 each session), so a verify
     // callback from a stopped/superseded session can't collide with a same-numbered attempt from a
     // fresh one started within the same AUTO_SCROLL_START_VERIFY_MS window.
     private var autoScrollSession = 0
-
-    // The error page is a fresh document that drops the autoscroll rAF loop; re-arm it once its
-    // onPageFinished lands, since that load never enters DocState.LOADING_REAL so the re-arm path
-    // in the real-chapter gate is skipped.
-    private var rearmAutoScrollOnErrorPage = false
 
     // Tracked so a JS dialog still on screen at teardown is dismissed instead of leaking the window.
     private var activeJsDialog: AlertDialog? = null
@@ -421,22 +433,44 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
     private var docState = DocState.LOADING
 
-    // Real content or an error placeholder is committed. Error counts as ready so a failed load
-    // can't block infinite-scroll appends forever; webChapterIsError then suppresses the append.
-    private val webChapterContentReady get() = docState == DocState.READY || docState == DocState.ERROR
+    private val webChapterContentReady get() = docState == DocState.READY
 
     // Current DOM is an error placeholder, so there is no valid base to append the next chapter onto.
     private val webChapterIsError get() = docState == DocState.ERROR
 
+    private fun currentWorkContentType(): String =
+        activity.viewModel.state.value.workContentType
+
+    private fun allowsNovelTextTransformsForCurrentDocument(): Boolean =
+        ContentTypeCapabilities.allowsNovelTextTransforms(currentDocumentContentType) &&
+            !currentDocumentIsCheckpoint
+
+    private fun allowsTtsForCurrentDocument(): Boolean =
+        ContentTypeCapabilities.allowsTts(currentDocumentContentType) &&
+            !currentDocumentIsCheckpoint
+
+    private fun isTtsAllowedForCurrentDocument(): Boolean =
+        ContentTypeCapabilities.allowsTts(currentDocumentContentType) &&
+            !currentDocumentIsCheckpoint &&
+            docState == DocState.READY
+
+    private fun allowsAutoScrollForCurrentDocument(): Boolean =
+        ContentTypeCapabilities.allowsAutoScroll(currentWorkContentType()) &&
+            !isVideoChapter() &&
+            !currentDocumentIsCheckpoint &&
+            docState == DocState.READY
+
     internal fun isInfiniteScrollEnabled(): Boolean =
-        preferences.novelInfiniteScroll.get() && pluginAllowsInfiniteScroll &&
-            !currentDocumentNoPrefetch && !currentDocumentIsVideo
+        preferences.novelInfiniteScroll.get() &&
+            ContentTypeCapabilities.allowsInfiniteScroll(currentWorkContentType()) &&
+            !currentDocumentNoPrefetch &&
+            !isVideoChapter()
 
     private fun isVideoChapter(): Boolean = currentDocumentIsVideo
 
     private fun isPagedLayoutEnabled(): Boolean =
-        preferences.novelReadingLayout.get().isPaged && !currentDocumentIsVideo &&
-            ((activity.viewModel.getSource() as? JsSource)?.allowsPagedReading ?: true)
+        preferences.novelReadingLayout.get().isPaged &&
+            ContentTypeCapabilities.allowsPagination(currentDocumentContentType)
 
     private val ttsController: TtsController
 
@@ -472,7 +506,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 velocityX: Float,
                 velocityY: Float,
             ): Boolean {
-                if (!gestureTarget.allowsChapterSwipe(isPaged = pagedController.enabled)) return true
+                if (!ContentTypeCapabilities.allowsSwipeNavigation(currentDocumentContentType)) return false
+                if (!gestureTarget.allowsChapterSwipe(
+                        isPaged = pagedController.enabled,
+                        contentType = currentDocumentContentType,
+                    )
+                ) {
+                    return true
+                }
                 if (isEditingMode) return false
                 val swipeEnabled = if (pagedController.enabled) {
                     preferences.novelPagedSwipeNavigation.get()
@@ -576,7 +617,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             scope = scope,
             callbacks = object : TtsController.Callbacks {
                 override fun onInitialized(pendingRequest: TtsController.StartRequest?) {
-                    if (!isTtsEnabled) {
+                    if (!isTtsEnabled || !allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
                         ttsController.pendingStartRequest = null
                         pendingTtsParagraphIndex = null
                         return
@@ -605,7 +646,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
 
                 override fun onLastChunkDone() {
-                    if (!isTtsEnabled) return
+                    if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
                     loadNextChapterForTts()
                 }
 
@@ -753,14 +794,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     object : ActionMode.Callback2() {
                         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                             val result = callback.onCreateActionMode(mode, menu)
-                            menu.add(
-                                Menu.NONE,
-                                REMEMBER_MENU_ITEM_ID,
-                                Menu.NONE,
-                                activity.stringResource(TDMR.strings.action_remember),
-                            )
-                                .setIcon(android.R.drawable.ic_menu_save)
-                                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                            if (ContentTypeCapabilities.allowsQuotes(currentDocumentContentType) &&
+                                !currentDocumentIsCheckpoint
+                            ) {
+                                menu.add(
+                                    Menu.NONE,
+                                    REMEMBER_MENU_ITEM_ID,
+                                    Menu.NONE,
+                                    activity.stringResource(TDMR.strings.action_remember),
+                                )
+                                    .setIcon(android.R.drawable.ic_menu_save)
+                                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                            }
                             return result
                         }
                         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean =
@@ -783,14 +828,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     object : ActionMode.Callback {
                         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                             val result = callback.onCreateActionMode(mode, menu)
-                            menu.add(
-                                Menu.NONE,
-                                REMEMBER_MENU_ITEM_ID,
-                                Menu.NONE,
-                                activity.stringResource(TDMR.strings.action_remember),
-                            )
-                                .setIcon(android.R.drawable.ic_menu_save)
-                                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                            if (ContentTypeCapabilities.allowsQuotes(currentDocumentContentType) &&
+                                !currentDocumentIsCheckpoint
+                            ) {
+                                menu.add(
+                                    Menu.NONE,
+                                    REMEMBER_MENU_ITEM_ID,
+                                    Menu.NONE,
+                                    activity.stringResource(TDMR.strings.action_remember),
+                                )
+                                    .setIcon(android.R.drawable.ic_menu_save)
+                                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                            }
                             return result
                         }
                         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean =
@@ -827,7 +876,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                val shouldBlock = preferences.novelBlockMedia.get()
+                val shouldBlock = preferences.novelBlockMedia.get() &&
+                    ContentTypeCapabilities.allowsNovelTextTransforms(currentWorkContentType())
                 blockNetworkImage = shouldBlock
                 loadsImagesAutomatically = !shouldBlock
             }
@@ -931,13 +981,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-
-                    // The error page is a fresh document; re-arm autoscroll before the real-chapter
-                    // gate below, which the error load (docState=ERROR, not LOADING_REAL) would skip.
-                    if (rearmAutoScrollOnErrorPage) {
-                        rearmAutoScrollOnErrorPage = false
-                        if (isAutoScrolling) startAutoScroll()
-                    }
 
                     // The loading skeleton uses loadDataWithBaseURL too. Its callback can arrive
                     // after loadHtmlContent has already switched the state to LOADING_REAL, so the
@@ -1088,7 +1131,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     canStart = pageTurnEnabled &&
                         (
                             event.actionMasked == MotionEvent.ACTION_DOWN ||
-                                gestureTarget.allowsChapterSwipe(isPaged = pagedController.enabled)
+                                gestureTarget.allowsChapterSwipe(
+                                    isPaged = pagedController.enabled,
+                                    contentType = currentDocumentContentType,
+                                )
                             ),
                     readingDirection = curlReadingDirection(),
                     doubleSpread = pagedController.isDoubleSpread(),
@@ -1202,9 +1248,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
                 "layout.positionChanged" -> onLayoutPositionChanged(payload)
                 "summary.action" -> {
-                    val id = payload.long("chapterId")
-                    val action = payload.string("action")
-                    if (id != null && action in SUMMARY_ACTIONS) summaryController.onAction(id, action.orEmpty())
+                    if (
+                        ContentTypeCapabilities.allowsSummary(currentDocumentContentType) &&
+                        !currentDocumentIsCheckpoint &&
+                        docState == DocState.READY
+                    ) {
+                        val id = payload.long("chapterId")
+                        val action = payload.string("action")
+                        if (id != null && action in SUMMARY_ACTIONS) summaryController.onAction(id, action.orEmpty())
+                    }
                 }
                 "scroll.restoreComplete" -> payload.int("token")?.let(::onScrollRestoreComplete)
                 "chapter.appended" -> {
@@ -1212,12 +1264,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
                 "gesture.claim" -> payload.string("owner")?.let {
                     gestureTarget = ReaderGestureTarget.fromWire(it)
-                    if (gestureTarget.allowsChapterSwipe(isPaged = pagedController.enabled)) noteReadingInteraction()
+                    if (gestureTarget.allowsChapterSwipe(
+                            isPaged = pagedController.enabled,
+                            contentType = currentDocumentContentType,
+                        )
+                    ) {
+                        noteReadingInteraction()
+                    }
                 }
                 "gesture.ready" -> pageOwnsGestures = true
-                "tts.toggle" -> toggleTtsFromPage()
-                "tts.startAtParagraph" -> payload.int("index")?.let(::startTtsAtPageParagraph)
-                "tts.startAtTaggedParagraph" -> startTtsAtTaggedPageParagraph()
+                "tts.toggle" -> if (isTtsAllowedForCurrentDocument()) toggleTtsFromPage()
+                "tts.startAtParagraph" -> if (isTtsAllowedForCurrentDocument()) {
+                    payload.int("index")?.let(::startTtsAtPageParagraph)
+                }
+                "tts.startAtTaggedParagraph" -> if (isTtsAllowedForCurrentDocument()) startTtsAtTaggedPageParagraph()
                 "chapter.markShort" -> markCurrentChapterShort()
                 "chapter.retry" -> retryCurrentChapter()
                 "feedback.retry" -> if (!isDestroyed) {
@@ -1229,11 +1289,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 "media.playLocalVideo" -> launchLocalVideo(force = true)
                 "navigation.openNext" -> activity.loadNextChapter()
                 "navigation.previous" -> activity.loadPreviousChapter()
-                "tts.start" -> startTts()
+                "tts.start" -> if (isTtsAllowedForCurrentDocument()) startTts()
                 "tts.pause" -> pauseTts()
-                "tts.resume" -> resumeTts()
+                "tts.resume" -> if (isTtsAllowedForCurrentDocument()) resumeTts()
                 "tts.stop" -> stopTts()
-                "scroll.seekPercent" -> payload.int("percent")?.let(::setProgressPercent)
+                "scroll.seekPercent" -> if (
+                    ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) &&
+                    !currentDocumentIsCheckpoint
+                ) {
+                    payload.int("percent")?.let(::setProgressPercent)
+                }
             }
         }
     }
@@ -1294,7 +1359,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun onScrollProgress(progress: Float, atEnd: Boolean) {
-        if (isVideoChapter() || isRestoringScroll || !progress.isFinite()) return
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            isVideoChapter() ||
+            isRestoringScroll ||
+            !progress.isFinite()
+        ) {
+            return
+        }
         awaitingFirstScrollSample = false
         lastSavedProgress = progress.coerceIn(0f, 1f)
         geometricEndChapterId = currentPage?.chapter?.chapter?.id?.takeIf { atEnd }
@@ -1308,7 +1381,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun onScrollPreview(progress: Float) {
-        if (isVideoChapter() || isRestoringScroll || !progress.isFinite() ||
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            isVideoChapter() ||
+            isRestoringScroll ||
+            !progress.isFinite() ||
             System.currentTimeMillis() - lastUserSeekAt < SEEK_ECHO_SUPPRESS_MS
         ) {
             return
@@ -1320,7 +1398,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun onChapterVisible(id: Long, progress: Float) {
-        if (isRestoringScroll || !progress.isFinite()) return
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            isRestoringScroll ||
+            !progress.isFinite()
+        ) {
+            return
+        }
         val chapterIndex = loadedChapters.indexOfFirst { it.chapter.id == id }
         val chapter = loadedChapters.getOrNull(chapterIndex) ?: return
         val newPage = chapter.pages?.firstOrNull()
@@ -1393,7 +1478,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun toggleTtsFromPage() {
-        if (!isTtsEnabled) return
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         when {
             ttsController.isPaused() -> resumeTts()
             ttsController.isSpeaking() -> pauseTts()
@@ -1403,11 +1488,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun startTtsAtPageParagraph(index: Int) {
-        if (isTtsEnabled) startTtsAtParagraph(index.coerceAtLeast(0))
+        if (isTtsEnabled && isTtsAllowedForCurrentDocument()) startTtsAtParagraph(index.coerceAtLeast(0))
     }
 
     private fun startTtsAtTaggedPageParagraph() {
-        if (isTtsEnabled) startTtsAtTaggedParagraph()
+        if (isTtsEnabled && isTtsAllowedForCurrentDocument()) startTtsAtTaggedParagraph()
     }
 
     private fun loadNextChapterFromPage() {
@@ -1426,7 +1511,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun markCurrentChapterShort() {
-        if (isVideoChapter() || currentLocalVideo != null) return
+        if (!ContentTypeCapabilities.allowsShortChapterMarkRead(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            isVideoChapter() ||
+            currentLocalVideo != null
+        ) {
+            return
+        }
         shortChapterFitId = currentPage?.chapter?.chapter?.id
         if (activity.viewModel.isSearchJumpGuarded(currentPage?.chapter?.chapter?.id)) {
             startNextChapterAppend()
@@ -1475,8 +1566,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun readerCommand(method: String, payload: JsonObject = JsonObject(emptyMap())) =
         ReaderCommand(method, payload)
 
+    private fun applyWebViewBlockMedia(block: Boolean) {
+        if (!::webView.isInitialized || isDestroyed) return
+        webView.settings.apply {
+            blockNetworkImage = block
+            loadsImagesAutomatically = !block
+        }
+    }
+
     fun onContentInsetsChanged() {
-        styler.injectStyles()
+        styler.injectStyles(
+            infiniteScrollEnabled = isInfiniteScrollEnabled(),
+            allowTextTransforms = allowsNovelTextTransformsForCurrentDocument(),
+        )
         pagedController.reflow()
     }
 
@@ -1484,9 +1586,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         NovelWebViewPreferenceObserver(
             preferences = preferences,
             scope = scope,
+            allowsNovelTextTransforms = ::allowsNovelTextTransformsForCurrentDocument,
+            allowsInfiniteScroll = { ContentTypeCapabilities.allowsInfiniteScroll(currentWorkContentType()) },
+            allowsPagination = { ContentTypeCapabilities.allowsPagination(currentDocumentContentType) },
             onStyleChanged = {
-                styler.injectStyles()
-                styler.setBionicReading(preferences.novelBionicReading.get())
+                styler.injectStyles(
+                    infiniteScrollEnabled = isInfiniteScrollEnabled(),
+                    allowTextTransforms = allowsNovelTextTransformsForCurrentDocument(),
+                )
+                styler.setBionicReading(
+                    preferences.novelBionicReading.get() && allowsNovelTextTransformsForCurrentDocument(),
+                )
                 pagedController.reflow()
             },
             onScriptChanged = {
@@ -1500,10 +1610,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 reloadChapter()
             },
             onBlockMediaChanged = { blockMedia ->
-                webView.settings.apply {
-                    blockNetworkImage = blockMedia
-                    loadsImagesAutomatically = !blockMedia
-                }
+                if (!allowsNovelTextTransformsForCurrentDocument()) return@NovelWebViewPreferenceObserver
+                applyWebViewBlockMedia(blockMedia)
                 flushProgress()
                 // A plain WebView reload never reaches the real-chapter path that installs the reader
                 // scripts, sanitizes media policy, and restores the saved position.
@@ -1710,6 +1818,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (isVideoChapter()) {
             pagedController.disable()
             stopTts()
+            if (isAutoScrolling) stopAutoScroll()
             val progress = currentPage?.chapter?.chapter?.lastPageRead?.coerceIn(0, 100) ?: 0
             lastSavedProgress = progress / 100f
             lastPersistedPercent = progress
@@ -1718,6 +1827,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             resumeTtsIfPending()
             activity.onNovelProgressChanged(lastSavedProgress)
         } else {
+            if (!isTtsAllowedForCurrentDocument()) {
+                stopTts()
+            }
             pagedController.install(
                 enabled = isPagedLayoutEnabled(),
                 direction = currentDocumentDirection,
@@ -1726,7 +1838,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             )
             styler.injectScopedChapterAnchors()
             styler.injectScrollTracking(isInfiniteScrollEnabled())
-            styler.injectReaderUi()
+            styler.injectReaderUi(
+                bionicEnabled = preferences.novelBionicReading.get() && allowsNovelTextTransformsForCurrentDocument(),
+                ttsEnabled = isTtsEnabled && allowsTtsForCurrentDocument(),
+            )
             restoreScrollPosition()
             if (!isRestoringScroll) resumeTtsIfPending()
             if (isEditingMode) toggleEditMode(true)
@@ -1737,25 +1852,37 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         // Real content rendered (docState = READY above); TTS may now read the body.
         dispatchLoadingChapter(false)
-        if (pendingTtsAutoStartOnLoad && !isVideoChapter()) {
+        if (pendingTtsAutoStartOnLoad && isTtsAllowedForCurrentDocument()) {
             pendingTtsAutoStartOnLoad = false
             startTts()
+        } else if (pendingTtsAutoStartOnLoad) {
+            pendingTtsAutoStartOnLoad = false
+            stopTts()
         }
-        ttsController.pendingStartRequest?.takeUnless { isVideoChapter() }?.let { request ->
+        ttsController.pendingStartRequest?.let { request ->
             ttsController.pendingStartRequest = null
-            when (request) {
-                TtsController.StartRequest.NORMAL -> startTts()
-                TtsController.StartRequest.VIEWPORT -> {
-                    pendingTtsParagraphIndex?.let {
-                        pendingTtsParagraphIndex = null
-                        startTtsAtParagraph(it)
-                    } ?: startTtsFromViewport()
+            if (isTtsAllowedForCurrentDocument()) {
+                when (request) {
+                    TtsController.StartRequest.NORMAL -> startTts()
+                    TtsController.StartRequest.VIEWPORT -> {
+                        pendingTtsParagraphIndex?.let {
+                            pendingTtsParagraphIndex = null
+                            startTtsAtParagraph(it)
+                        } ?: startTtsFromViewport()
+                    }
                 }
+            } else {
+                pendingTtsParagraphIndex = null
+                stopTts()
             }
         }
         // A full reload replaces window, dropping the autoscroll rAF loop; re-arm it
         // on the new document so autoscroll survives a non-inf-scroll chapter change.
-        if (isAutoScrolling && !isVideoChapter()) startAutoScroll()
+        if (!allowsAutoScrollForCurrentDocument()) {
+            if (isAutoScrolling) stopAutoScroll()
+        } else if (isAutoScrolling) {
+            startAutoScroll()
+        }
     }
 
     /**
@@ -1763,7 +1890,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * the WebView is backgrounded, so the activity's onPause calls this to avoid losing the tail.
      */
     fun flushProgress() {
-        if (awaitingFirstScrollSample) return
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            awaitingFirstScrollSample
+        ) {
+            return
+        }
         if (lastSavedProgress > 0f &&
             (NovelProgress.progressToPercent(lastSavedProgress) != lastPersistedPercent || readingEndProof)
         ) {
@@ -1773,6 +1906,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private var lastPersistedPercent = -1
     private fun saveProgress() {
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint
+        ) {
+            return
+        }
         currentPage?.let { page ->
             val progressValue = NovelProgress.progressToPercent(lastSavedProgress)
             lastPersistedPercent = progressValue
@@ -1960,8 +2099,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         docState = DocState.LOADING
         val job = scope.launch {
             try {
-                if (showTranslationLoading && activity.isTranslationEnabled()) {
-                    val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(page.chapterPolicy)
+                val pagePolicy = page.chapterPolicy
+                val chapterTypeForLabel = pagePolicy?.type ?: currentWorkContentType()
+                val isCheckpointForLabel = pagePolicy?.isCheckpoint == true
+                if (
+                    showTranslationLoading &&
+                    activity.isTranslationEnabled() &&
+                    ContentTypeCapabilities.allowsChapterTranslate(chapterTypeForLabel) &&
+                    !isCheckpointForLabel
+                ) {
+                    val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(pagePolicy)
                     val labelRes = if (activity.hasCachedTranslation(chapterId, cacheAllowed)) {
                         TDMR.strings.novel_chapter_translating_from_cache
                     } else {
@@ -2015,13 +2162,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     ): PreparedChapterContent {
         chapter.wordCount.value = null
         val chapterId = chapter.chapter.id ?: -1L
-        val cfg = ContentConfig.from(
-            preferences,
-            RenderTarget.WEB_VIEW,
-            chapter.chapter.url,
-            chapter.chapter.name,
-            replacementTarget = activity.viewModel.manga?.let { ReplacementTarget(it.source, it.url) },
-        )
+        val replacementTarget = activity.viewModel.manga?.let { ReplacementTarget(it.source, it.url) }
         val chapterPolicy = requireNotNull(page.chapterPolicy) { "Missing typed chapter policy" }
         // Snapshot the original payload before translation, script execution or page recycling.
         val isDocumentProducer = chapterPolicy.withHtml(rawContent).isDocumentProducer
@@ -2077,20 +2218,32 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             } else {
                 null
             }
-        val contentLanguage = if (activity.isTranslationEnabled()) {
-            translationPreferences.targetLanguage().get()
-        } else {
-            activity.viewModel.getSource()?.lang.orEmpty()
-        }
+        val workContentType = currentWorkContentType()
         val prepared = withContext(Dispatchers.Default) {
             val directives = page.chapterContent?.let(NovelWebViewChapterDirectives::fromContent)
                 ?: NovelWebViewChapterDirectives.parse(rawContent)
             chapter.isCheckpoint = directives.checkpoint
+            val cfg = ContentConfig.from(
+                preferences,
+                RenderTarget.WEB_VIEW,
+                chapter.chapter.url,
+                chapter.chapter.name,
+                replacementTarget = replacementTarget,
+                contentType = directives.contentType,
+                isCheckpoint = directives.checkpoint,
+            )
+            val canTranslate = !directives.checkpoint &&
+                ContentTypeCapabilities.allowsChapterTranslate(directives.contentType)
+            val contentLanguage = if (canTranslate && activity.isTranslationEnabled()) {
+                translationPreferences.targetLanguage().get()
+            } else {
+                activity.viewModel.getSource()?.lang.orEmpty()
+            }
             val loadedHtml = directives.adaptLoadedHtml(rawContent)
-            var processed = contentPipeline.process(loadedHtml, cfg, if (directives.checkpoint) null else translator)
+            var processed = contentPipeline.process(loadedHtml, cfg, if (canTranslate) translator else null)
             // Keep only the count so enabling the bar later never refetches no-cache content.
             // TODO: Skip counting when disabled and avoid delaying chapter preparation, while preserving no-cache behavior.
-            val wordCount = if (directives.checkpoint) {
+            val wordCount = if (directives.checkpoint || !ContentTypeCapabilities.allowsWordCount(workContentType)) {
                 null
             } else {
                 WordDensity.countWordsAsync(processed.text)
@@ -2196,9 +2349,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             scriptsAllowed = directives.localVideo == null,
             offlineSource = (activity.viewModel.getSource() as? JsSource).takeIf { sourceContext == null },
         )
-        val stylePayload = styler.buildPayload()
-        webView.setBackgroundColor(stylePayload.backgroundColor)
-        container.setBackgroundColor(stylePayload.backgroundColor)
 
         val preparedPolicy = documentPolicy ?: NovelReaderDocumentPolicy.prepare(
             resolveWebViewBaseUrl(chapterPath, sourceContext) ?: NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL,
@@ -2229,11 +2379,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         chapter?.let(chapterQueue::reset)
         readerBridge.updateChapters(loadedChapterIds)
         currentChapterIndex = 0
-        // A cold offline reader may have started with a stub. Bind capabilities to the new document.
-        pluginAllowsInfiniteScroll = (sourceContext?.source ?: activity.viewModel.getSource() as? JsSource)
-            ?.allowsInfiniteScroll ?: true
+        currentDocumentContentType = directives.contentType
+        currentDocumentIsCheckpoint = directives.checkpoint
         currentDocumentIsVideo = directives.isVideo
         currentDocumentNoPrefetch = directives.noPrefetch
+        activity.viewModel.updateCurrentChapterDocumentState(
+            contentType = currentDocumentContentType,
+            isCheckpoint = currentDocumentIsCheckpoint,
+        )
+        if (!isPagedLayoutEnabled()) {
+            pagedController.disable()
+        }
+        val shouldBlockMedia = preferences.novelBlockMedia.get() && allowsNovelTextTransformsForCurrentDocument()
+        applyWebViewBlockMedia(shouldBlockMedia)
         reachedNovelEnd = false
         nextRequiresDocumentNavigation = false
         currentDocumentDirection = direction
@@ -2241,6 +2399,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val loader = chapter?.pageLoader as? DownloadPageLoader
             loader?.findDownloadedFile(fileName)?.let { chapterId to it }
         }
+
+        val stylePayload = styler.buildPayload(
+            infiniteScrollEnabled = isInfiniteScrollEnabled(),
+            allowTextTransforms = allowsNovelTextTransformsForCurrentDocument(),
+        )
+        webView.setBackgroundColor(stylePayload.backgroundColor)
+        container.setBackgroundColor(stylePayload.backgroundColor)
 
         // Bootstrap must describe this document, including its media/layout policy and chapter list.
         val readerConfig = buildReaderConfig(documentId, "reader", chapter, processed)
@@ -2260,7 +2425,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             pagedLayoutEnabled = isPagedLayoutEnabled(),
             chapterDirection = direction,
             chapterLanguage = language,
-            blockMedia = preferences.novelBlockMedia.get(),
+            blockMedia = shouldBlockMedia,
             chapterDirectives = directives,
         )
         val html = withContext(Dispatchers.Default) {
@@ -2487,6 +2652,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         return buildJsonObject {
             put("documentId", documentId)
             put("mode", mode)
+            put("contentType", currentDocumentContentType)
             put(
                 "novel",
                 NovelWebViewChapterMeta.buildNovelJson(
@@ -2548,7 +2714,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     put("editing", mode == "reader" && isEditingMode)
                     put("infinite", mode == "reader" && isInfiniteScrollEnabled())
                     put("textSelectionBlocked", !preferences.novelTextSelectable.get())
-                    put("forcedLowercase", preferences.novelForceTextLowercase.get())
+                    put(
+                        "forcedLowercase",
+                        preferences.novelForceTextLowercase.get() && allowsNovelTextTransformsForCurrentDocument(),
+                    )
                     put("menuVisible", visible)
                     put("immersive", !visible)
                     put(
@@ -2566,12 +2735,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     put("noMoreChapters", mode != "reader" || reachedNovelEnd || nextRequiresDocumentNavigation)
                 },
             )
-            put("markShortChapterAsRead", preferences.novelMarkShortChapterAsRead.get())
+            put(
+                "markShortChapterAsRead",
+                preferences.novelMarkShortChapterAsRead.get() &&
+                    ContentTypeCapabilities.allowsShortChapterMarkRead(currentDocumentContentType) &&
+                    !currentDocumentIsCheckpoint,
+            )
             put(
                 "ui",
                 buildJsonObject {
-                    put("bionicEnabled", mode == "reader" && preferences.novelBionicReading.get())
-                    put("ttsEnabled", mode == "reader" && isTtsEnabled)
+                    put(
+                        "bionicEnabled",
+                        mode == "reader" &&
+                            preferences.novelBionicReading.get() &&
+                            allowsNovelTextTransformsForCurrentDocument(),
+                    )
+                    put("ttsEnabled", mode == "reader" && isTtsEnabled && allowsTtsForCurrentDocument())
                     put(
                         "labels",
                         buildJsonObject {
@@ -2581,7 +2760,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     )
                 },
             )
-            val style = styler.buildPayload()
+            val style = styler.buildPayload(
+                infiniteScrollEnabled = isInfiniteScrollEnabled(),
+                allowTextTransforms = allowsNovelTextTransformsForCurrentDocument(),
+            )
             put(
                 "style",
                 buildJsonObject {
@@ -2681,6 +2863,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     /** A normal tap focuses an existing summary; the menu can explicitly regenerate it. */
     fun requestChapterSummary(regenerate: Boolean = false) {
+        if (
+            !ContentTypeCapabilities.allowsSummary(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint ||
+            docState != DocState.READY
+        ) {
+            return
+        }
         val chapterId = getCurrentReaderChapter()?.chapter?.id ?: return
         if (regenerate) summaryController.onAction(chapterId, "regenerate") else summaryController.request(chapterId)
     }
@@ -2946,6 +3135,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         activity.closeFindInPage(this)
         inlineFeedback.clear()
         pagedController.disable()
+        stopAutoScroll()
+        currentDocumentIsVideo = false
+        currentLocalVideo = null
+        currentDocumentIsCheckpoint = false
+        currentDocumentContentType = currentWorkContentType()
+        activity.viewModel.updateCurrentChapterDocumentState(
+            contentType = currentDocumentContentType,
+            isCheckpoint = false,
+        )
+        applyWebViewBlockMedia(false)
         val formatted = ErrorFormatter.format(error)
         logcat(LogPriority.ERROR) { "NovelWebViewViewer: Chapter load failed\n${formatted.stackTrace}" }
         docState = DocState.ERROR
@@ -2991,7 +3190,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val (backgroundColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(backgroundColor)
         container.setBackgroundColor(backgroundColor)
-        rearmAutoScrollOnErrorPage = isAutoScrolling
         expectingBridgeDocumentStart = true
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
     }
@@ -3018,15 +3216,26 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     override fun moveToPage(page: ReaderPage) {
     }
 
-    fun openFindInPage(onResult: (Int, Int, Boolean) -> Unit) {
+    fun isFindInPageAllowed(): Boolean =
+        ContentTypeCapabilities.allowsFindInChapter(currentDocumentContentType) &&
+            !currentDocumentIsCheckpoint &&
+            docState == DocState.READY
+
+    fun openFindInPage(onResult: (Int, Int, Boolean) -> Unit): Boolean {
+        if (!isFindInPageAllowed()) return false
         webView.setFindListener(
             WebView.FindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
                 onResult(activeMatchOrdinal, numberOfMatches, isDoneCounting)
             },
         )
+        return true
     }
 
     fun findInPage(query: String) {
+        if (!isFindInPageAllowed()) {
+            closeFindInPage()
+            return
+        }
         activeFindQuery = query
         if (query.isEmpty()) {
             webView.clearMatches()
@@ -3054,6 +3263,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     override fun handleKeyEvent(event: KeyEvent): Boolean {
+        if (!ContentTypeCapabilities.allowsVolumeKeyNavigation(currentDocumentContentType) || isVideoFullscreen) {
+            return false
+        }
         val isUp = event.action == KeyEvent.ACTION_UP
 
         when (event.keyCode) {
@@ -3109,6 +3321,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun beginDocumentTransition(hasChapter: Boolean) {
+        hideFullscreenVideo()
+        summaryControllerInstance?.cancelAll()
         retireDocumentPolicy()
         resetReadingEndProof()
         geometricEndChapterId = null
@@ -3190,10 +3404,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val reason = novelEditBlockedReason(
                 isError = docState == DocState.ERROR,
                 isReady = docState == DocState.READY,
-                hasChapter = loadedDocumentHasChapter &&
-                    !isVideoChapter() &&
-                    currentLocalVideo == null &&
-                    (activity.viewModel.isPreview || editTargets.values.none { it.isDocumentProducer }),
+                hasChapter = loadedDocumentHasChapter,
+                workContentType = currentWorkContentType(),
+                isCheckpoint = currentDocumentIsCheckpoint,
+                isVideo = isVideoChapter(),
+                hasLocalVideo = currentLocalVideo != null,
+                hasDocumentProducer = !activity.viewModel.isPreview &&
+                    editTargets.values.any { it.isDocumentProducer },
             )
             if (reason != null) {
                 activity.toast(activity.stringResource(reason))
@@ -3216,7 +3433,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 styler.setBionicReading(false)
                 patchReaderState(buildJsonObject { put("editing", true) })
                 updateChapterMetaJs()
-                styler.injectReaderUi()
+                styler.injectReaderUi(
+                    bionicEnabled = false,
+                    ttsEnabled = isTtsEnabled && allowsTtsForCurrentDocument(),
+                )
                 showEditKeyboard(request, documentId)
             }
             return isEditingMode
@@ -3245,7 +3465,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         updateChapterMetaJs()
         executeReaderCommand(NovelWebViewReadingCommands.blurSelection())
         hideEditKeyboard()
-        styler.setBionicReading(preferences.novelBionicReading.get())
+        styler.setBionicReading(preferences.novelBionicReading.get() && allowsNovelTextTransformsForCurrentDocument())
     }
 
     private fun showEditKeyboard(request: Long, documentId: String?) {
@@ -3310,7 +3530,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun resumeTtsIfPending() {
         if (!resumeTtsAfterRestore) return
         resumeTtsAfterRestore = false
-        if (!isVideoChapter()) startTtsFromViewport() else dispatchTtsState()
+        if (isTtsAllowedForCurrentDocument()) startTtsFromViewport() else stopTts()
     }
 
     private fun resetChapterTracking() {
@@ -3349,7 +3569,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val prepared = prepareChapterContent(chapter, page, rawContent, isAppend = true)
         return withContext(Dispatchers.Main) {
             if (isDestroyed || currentDocumentPolicy !== owner || !isInfiniteScrollEnabled()) return@withContext false
-            if (prepared.requiresDocumentNavigation || prepared.directives.isVideo || prepared.directives.noPrefetch) {
+            if (
+                prepared.requiresDocumentNavigation ||
+                prepared.directives.isVideo ||
+                prepared.directives.noPrefetch ||
+                !ContentTypeCapabilities.allowsInfiniteScroll(prepared.directives.contentType)
+            ) {
                 markNextDocumentNavigationBoundary(chapter)
                 return@withContext false
             }
@@ -3593,6 +3818,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun scrollToTop() {
+        if (!ContentTypeCapabilities.allowsScrollToTop(currentDocumentContentType)) return
         if (pagedController.enabled) {
             pagedController.seekUnit(0)
             return
@@ -3669,12 +3895,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (isAutoScrolling) {
             stopAutoScroll()
         } else {
+            if (!allowsAutoScrollForCurrentDocument()) return
             noteReadingInteraction()
             startAutoScroll()
         }
     }
 
     private fun startAutoScroll() {
+        if (!allowsAutoScrollForCurrentDocument()) {
+            stopAutoScroll()
+            return
+        }
         isAutoScrolling = true
         autoScrollStartAttempt = 0
         issueAutoScrollStart(++autoScrollSession)
@@ -3738,12 +3969,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun isPagedMode(): Boolean = pagedController.enabled
 
     fun setPagedUnit(unitIndex: Int) {
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint
+        ) {
+            return
+        }
         noteReadingInteraction()
         stopAutoScroll()
         pagedController.seekUnit(unitIndex)
     }
 
     fun setProgressPercent(percent: Int) {
+        if (
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
+            currentDocumentIsCheckpoint
+        ) {
+            return
+        }
         noteReadingInteraction()
         readingEndProof = false
         val progress = percent.coerceIn(0, 100)
@@ -3784,14 +4027,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun setTtsEnabled(enabled: Boolean) {
-        if (!enabled && isTtsActive()) stopTts()
-        styler.setTtsEnabled(enabled)
+        val effectiveEnabled = enabled && allowsTtsForCurrentDocument()
+        if (!effectiveEnabled && isTtsActive()) stopTts()
+        styler.setTtsEnabled(effectiveEnabled)
     }
 
     fun startTts() {
         if (!isTtsEnabled) return
         resetReadingEndProof()
-        if (isVideoChapter()) {
+        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
             stopTts()
             return
         }
@@ -3816,7 +4060,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         pendingImageModeRestart = null
         val imageMode = currentTtsImageMode()
         executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId, imageMode)) { result ->
-            if (generation != ttsStartGeneration || !isTtsEnabled || !ttsController.isTtsAutoPlay ||
+            if (generation != ttsStartGeneration || !isTtsEnabled || !isTtsAllowedForCurrentDocument() ||
+                !ttsController.isTtsAutoPlay ||
                 getTtsChapterContext().second != chapterId
             ) {
                 return@executeReaderCommand
@@ -3875,7 +4120,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun resumeTts() {
-        if (!isTtsEnabled) return
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         resetReadingEndProof()
         if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
             // A pause during an in-flight image-mode restart leaves chunks from the previous mode.
@@ -3895,15 +4140,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun ttsNextParagraph() {
+        if (!isTtsAllowedForCurrentDocument()) return
         stepTtsParagraph(1)
     }
 
     fun ttsPreviousParagraph() {
+        if (!isTtsAllowedForCurrentDocument()) return
         stepTtsParagraph(-1)
     }
 
     private fun stepTtsParagraph(delta: Int) {
-        if (!isTtsEnabled) return
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         resetReadingEndProof()
         if (ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
             val (currentParagraph, paragraphCount) = ttsController.getParagraphProgress()
@@ -3973,7 +4220,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
     fun seekTtsToParagraph(paragraphIndex: Int) {
-        if (!isTtsEnabled) return
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         if (ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
             startImageModeRestart(
                 paragraphIndex = paragraphIndex,
@@ -3991,7 +4238,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     fun startTtsFromViewport() {
         if (!isTtsEnabled) return
-        if (isVideoChapter()) {
+        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
             stopTts()
             return
         }
@@ -4019,7 +4266,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         executeReaderCommand(
             NovelWebViewTtsDomScripts.firstVisibleParagraph(chapterId),
         ) { rawIndex ->
-            if (generation != ttsStartGeneration || rawIndex == null) return@executeReaderCommand
+            if (generation != ttsStartGeneration || !isTtsAllowedForCurrentDocument() || rawIndex == null) {
+                return@executeReaderCommand
+            }
             val firstVisibleParagraphIndex = rawIndex.trim('"').toIntOrNull() ?: 0
             startTtsAtParagraph(firstVisibleParagraphIndex)
         }
@@ -4034,11 +4283,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * up to the nearest block that TTS does count, which is the one that will be spoken.
      */
     private fun startTtsAtTaggedParagraph() {
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         val chapterId = getTtsChapterContext().second
         val generation = ++ttsStartGeneration
         pendingImageModeRestart = null
         executeReaderCommand(NovelWebViewTtsDomScripts.taggedParagraph(chapterId)) { result ->
-            if (generation != ttsStartGeneration || result == null) return@executeReaderCommand
+            if (generation != ttsStartGeneration || !isTtsAllowedForCurrentDocument() || result == null) {
+                return@executeReaderCommand
+            }
             val index = result.trim().trim('"').toIntOrNull() ?: -1
             if (index >= 0) startTtsAtParagraph(index)
         }
@@ -4047,7 +4299,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun startTtsAtParagraph(index: Int) {
         resetReadingEndProof()
         if (!isTtsEnabled) return
-        if (isVideoChapter()) {
+        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
             stopTts()
             return
         }
@@ -4090,9 +4342,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         generation: Int,
         stayPaused: Boolean = false,
     ) {
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         val imageMode = currentTtsImageMode()
         executeReaderCommand(NovelWebViewTtsDomScripts.extractText(chapterId, imageMode)) { result ->
-            if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
+            if (generation != ttsStartGeneration || !isTtsEnabled || !isTtsAllowedForCurrentDocument()) {
+                return@executeReaderCommand
+            }
             pendingImageModeRestart = null
             if (chapterId != null && loadedChapters.none { it.chapter.id == chapterId } &&
                 currentPage?.chapter?.chapter?.id != chapterId
@@ -4122,7 +4377,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun restartTtsForImageModeChange() {
-        if (!isTtsEnabled || !webChapterContentReady) return
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
         startImageModeRestart(ttsController.getParagraphProgress().first)
@@ -4133,6 +4388,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         stayPaused: Boolean? = null,
         onNoImages: (() -> Unit)? = null,
     ) {
+        if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
         val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: run {
             onNoImages?.invoke()
             return
@@ -4140,7 +4396,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val generation = ++ttsStartGeneration
         pendingImageModeRestart = paragraphIndex to generation
         executeReaderCommand(NovelWebViewTtsDomScripts.hasImages(chapterId)) { result ->
-            if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
+            if (generation != ttsStartGeneration || !isTtsEnabled || !isTtsAllowedForCurrentDocument()) {
+                return@executeReaderCommand
+            }
             when (result) {
                 "true" -> speakFromParagraph(
                     paragraphIndex = paragraphIndex,
@@ -4188,6 +4446,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * Handle the "Remember" action from text selection menu
      */
     private fun onRememberSelectedText(actionMode: ActionMode? = null) {
+        if (!ContentTypeCapabilities.allowsQuotes(currentDocumentContentType) || currentDocumentIsCheckpoint) {
+            actionMode?.finish()
+            return
+        }
         executeReaderCommand(NovelWebViewReadingCommands.readSelectionAnchor()) { result ->
             actionMode?.finish()
             val value = result?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
@@ -4244,8 +4506,11 @@ internal fun ReaderGestureTarget.tapAction(isVideoChapter: Boolean): ReaderTapAc
     }
 
 /** Inline images can turn pages; image modals and interactive controls are classified as BLOCKED. */
-internal fun ReaderGestureTarget.allowsChapterSwipe(isPaged: Boolean): Boolean =
-    this == ReaderGestureTarget.SURFACE || (isPaged && this == ReaderGestureTarget.IMAGE)
+internal fun ReaderGestureTarget.allowsChapterSwipe(
+    isPaged: Boolean,
+    contentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+): Boolean = ContentTypeCapabilities.allowsSwipeNavigation(contentType) &&
+    (this == ReaderGestureTarget.SURFACE || (isPaged && this == ReaderGestureTarget.IMAGE))
 
 internal fun formatImageRequestError(error: Throwable): String = when (error) {
     is ChapterRequestDeniedException -> "HTTP 403"

@@ -5,12 +5,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 internal class NovelWebViewPreferenceObserver(
     private val preferences: ReaderPreferences,
     private val scope: CoroutineScope,
+    private val allowsNovelTextTransforms: () -> Boolean = { true },
+    private val allowsInfiniteScroll: () -> Boolean = { true },
+    private val allowsPagination: () -> Boolean = { true },
     private val onStyleChanged: () -> Unit,
     private val onScriptChanged: () -> Unit,
     private val onChapterReloadRequested: () -> Unit,
@@ -41,7 +45,7 @@ internal class NovelWebViewPreferenceObserver(
                 preferences.novelMarginRight.changes().drop(1),
                 preferences.novelMarginTop.changes().drop(1),
                 preferences.novelMarginBottom.changes().drop(1),
-                preferences.novelAllowLonelyLines.changes().drop(1),
+                preferences.novelAllowLonelyLines.changes().drop(1).filter { allowsPagination() },
                 preferences.novelFontColor.changes().drop(1),
                 preferences.novelBackgroundColor.changes().drop(1),
                 preferences.novelBackground.changes().drop(1),
@@ -49,9 +53,9 @@ internal class NovelWebViewPreferenceObserver(
                 preferences.novelParagraphSpacing.changes().drop(1),
                 preferences.novelCustomCss.changes().drop(1),
                 preferences.novelCustomCssSnippets.changes().drop(1),
-                preferences.novelHideChapterTitle.changes().drop(1),
+                preferences.novelHideChapterTitle.changes().drop(1).filter { allowsNovelTextTransforms() },
                 preferences.novelTextSelectable.changes().drop(1),
-                preferences.novelBionicReading.changes().drop(1),
+                preferences.novelBionicReading.changes().drop(1).filter { allowsNovelTextTransforms() },
             ).debounce(STYLE_DEBOUNCE_MS).collect { onStyleChanged() }
         }
 
@@ -66,9 +70,10 @@ internal class NovelWebViewPreferenceObserver(
             merge(
                 preferences.enableEpubStyles.changes().drop(1),
                 preferences.enableEpubJs.changes().drop(1),
-                preferences.novelForceTextLowercase.changes().drop(1),
-                preferences.novelRegexReplacements.changes().drop(1),
-                preferences.novelRegexReplacementsAfterTranslation.changes().drop(1),
+                preferences.novelForceTextLowercase.changes().drop(1).filter { allowsNovelTextTransforms() },
+                preferences.novelRegexReplacements.changes().drop(1).filter { allowsNovelTextTransforms() },
+                preferences.novelRegexReplacementsAfterTranslation.changes().drop(1)
+                    .filter { allowsNovelTextTransforms() },
                 preferences.novelSourceCssPriority.changes().drop(1),
                 preferences.novelPluginUseCustomCss.changes().drop(1),
                 preferences.novelPluginUseCustomJs.changes().drop(1),
@@ -79,6 +84,7 @@ internal class NovelWebViewPreferenceObserver(
         scope.launch {
             preferences.novelBlockMedia.changes()
                 .drop(1)
+                .filter { allowsNovelTextTransforms() }
                 .collect { blockMedia -> onBlockMediaChanged(blockMedia) }
         }
 
@@ -86,10 +92,10 @@ internal class NovelWebViewPreferenceObserver(
             // Infinite scroll is a structural change (single document vs. multi-chapter appends),
             // so reload the whole view for a consistent state instead of patching it live.
             merge(
-                preferences.novelInfiniteScroll.changes().drop(1),
-                preferences.novelHideChapterSeparator.changes().drop(1),
-                preferences.novelReadingLayout.changes().drop(1),
-                preferences.novelPageSpread.changes().drop(1),
+                preferences.novelInfiniteScroll.changes().drop(1).filter { allowsInfiniteScroll() },
+                preferences.novelHideChapterSeparator.changes().drop(1).filter { allowsInfiniteScroll() },
+                preferences.novelReadingLayout.changes().drop(1).filter { allowsPagination() },
+                preferences.novelPageSpread.changes().drop(1).filter { allowsPagination() },
             ).collect { onChapterReloadRequested() }
         }
 

@@ -42,9 +42,11 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.category.failureMessage
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -876,24 +878,81 @@ class LibraryViewModel(
         }
     }
 
+    /** Fast O(1)-per-item UI check: true unless every selected work comes from an image/video plugin. */
+    fun hasPotentiallyNovelSelection(selectedManga: List<Manga>): Boolean =
+        selectedManga.any { manga ->
+            if (!manga.isNovel) return@any false
+            if (manga.isLocal()) return@any true
+            val pluginType = ContentTypeCapabilities.resolvePluginContentType(sourceManager.get(manga.source))
+            pluginType != ContentTypeCapabilities.CONTENT_TYPE_IMAGE &&
+                pluginType != ContentTypeCapabilities.CONTENT_TYPE_VIDEO
+        }
+
+    /**
+     * Resolves selected novel works for batch actions without scanning chapters.
+     * Only mixed-plugin selections hit the database via [MangaRepository.getMangasByIds] to read `memo`.
+     */
+    private suspend fun filterNovelWorksForBatchAction(selected: List<Manga>): List<Manga> {
+        val novelCandidates = selected.filter { it.isNovel }
+        if (novelCandidates.isEmpty()) return emptyList()
+
+        val mixedIds = mutableListOf<Long>()
+        val definiteNovels = mutableListOf<Manga>()
+        for (manga in novelCandidates) {
+            val source = sourceManager.get(manga.source)
+            if (manga.isLocal() || source?.isLocal() == true) {
+                definiteNovels += manga
+                continue
+            }
+            when (ContentTypeCapabilities.resolvePluginContentType(source)) {
+                ContentTypeCapabilities.CONTENT_TYPE_NOVEL -> definiteNovels += manga
+                ContentTypeCapabilities.CONTENT_TYPE_MIXED -> mixedIds += manga.id
+            }
+        }
+        if (mixedIds.isEmpty()) return definiteNovels
+
+        val hydratedById = mangaRepository.getMangasByIds(mixedIds).associateBy(Manga::id)
+        val allowedMixedIds = mixedIds.filterTo(HashSet()) { id ->
+            val fullManga = hydratedById[id] ?: return@filterTo false
+            val workType = ContentTypeCapabilities.resolveWorkContentType(
+                sourceManager.get(fullManga.source),
+                fullManga.memo,
+            )
+            ContentTypeCapabilities.isNovelWork(workType)
+        }
+        if (allowedMixedIds.isEmpty()) return definiteNovels
+        return novelCandidates.mapNotNull { manga ->
+            when {
+                manga.id in allowedMixedIds -> hydratedById[manga.id]
+                manga.isLocal() || sourceManager.get(manga.source)?.isLocal() == true -> manga
+                ContentTypeCapabilities.resolvePluginContentType(sourceManager.get(manga.source)) ==
+                    ContentTypeCapabilities.CONTENT_TYPE_NOVEL -> manga
+                else -> null
+            }
+        }
+    }
+
     /**
      * Queues all downloaded chapters from the selected novels for translation.
      * Only processes chapters that haven't been translated yet.
      */
     fun translateSelectedNovels() {
         if (!translationPreferences.translationEnabled().get()) return
-        val mangas = state.value.selectedManga.filter { manga ->
-            manga.isNovel
-        }
+        val selected = state.value.selectedManga
         clearSelection()
         viewModelScope.launchNonCancellable {
+            val mangas = filterNovelWorksForBatchAction(selected)
+            if (mangas.isEmpty()) return@launchNonCancellable
+            var queued = 0
             mangas.forEach { manga ->
                 val chapters = getChaptersByMangaId.await(manga.id)
                 // Queue all chapters for translation (TranslationService will skip already translated ones)
-                translationService.enqueueAll(manga, chapters)
+                queued += translationService.enqueueAll(manga, chapters)
             }
             // Start background worker with notification
-            TranslationJob.start(context)
+            if (queued > 0) {
+                TranslationJob.start(context)
+            }
         }
     }
 
@@ -1532,20 +1591,17 @@ class LibraryViewModel(
     }
 
     fun openExportEpubDialog() {
-        val selectedNovels = state.value.selectedManga.filter { manga ->
-            manga.isNovel
-        }
-        if (selectedNovels.isEmpty()) {
-            viewModelScope.launchIO {
+        val selected = state.value.selectedManga
+        viewModelScope.launchIO {
+            val selectedNovels = filterNovelWorksForBatchAction(selected)
+            if (selectedNovels.isEmpty()) {
                 withUIContext {
-                    snackbarHostState.showSnackbar(
-                        context.stringResource(TDMR.strings.library_export_epub_no_selection),
-                    )
+                    context.toast(TDMR.strings.library_export_epub_no_selection)
                 }
+                return@launchIO
             }
-            return
+            state.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
         }
-        state.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
     }
 
     @Suppress("ktlint:standard:max-line-length")

@@ -41,19 +41,20 @@ data class ChapterContent(
 
     companion object {
         /** Legacy HTML and offline content enter the same contract at this boundary. */
-        fun fromLegacy(html: String): ChapterContent {
+        fun fromLegacy(html: String, defaultContentType: String? = null): ChapterContent {
             val document = Jsoup.parse(html)
+            val hasVideoMeta = document.selectFirst(
+                "meta[name=nekori-chapter-type], meta[name=lnreader-chapter-type]",
+            )?.attr("content") == "video"
+            val type = when (defaultContentType) {
+                "image" -> "image"
+                "video" -> "video"
+                "mixed" -> if (hasVideoMeta) "video" else "mixed"
+                else -> if (hasVideoMeta) "video" else "novel"
+            }
             return ChapterContent(
                 html = html,
-                type = if (document.selectFirst(
-                        "meta[name=nekori-chapter-type], meta[name=lnreader-chapter-type]",
-                    )?.attr("content") ==
-                    "video"
-                ) {
-                    "video"
-                } else {
-                    "novel"
-                },
+                type = type,
                 noCache = document.selectFirst("meta#no-cache-marker") != null,
                 noPrefetch = document.selectFirst("meta#no-prefetch-marker") != null,
             )

@@ -69,6 +69,11 @@ internal class NovelWebViewSummaryController(
         jobs.remove(chapterId)?.cancel()
     }
 
+    fun cancelAll() {
+        jobs.values.forEach(Job::cancel)
+        jobs.clear()
+    }
+
     private fun start(chapterId: Long) {
         jobs.remove(chapterId)?.cancel()
         val novel = target()

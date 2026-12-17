@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -35,6 +36,7 @@ import eu.kanade.presentation.components.toTabTitles
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import soup.compose.material.motion.animation.materialSharedAxisX
 import soup.compose.material.motion.animation.rememberSlideDistance
 import tachiyomi.i18n.MR
@@ -50,12 +52,16 @@ fun ReaderSettingsDialog(
     onHideMenus: () -> Unit,
     screenModel: ReaderSettingsViewModel,
     isNovelMode: Boolean = false,
+    workContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
 ) {
     if (isNovelMode) {
         NovelReaderSettingsDialog(
             onDismissRequest = onDismissRequest,
             onShowMenus = onShowMenus,
             screenModel = screenModel,
+            workContentType = workContentType,
+            chapterContentType = chapterContentType,
         )
     } else {
         MangaReaderSettingsDialog(
@@ -123,19 +129,48 @@ private fun NovelReaderSettingsDialog(
     onDismissRequest: () -> Unit,
     onShowMenus: () -> Unit,
     screenModel: ReaderSettingsViewModel,
+    workContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
 ) {
     var selectedPage by rememberSaveable { mutableStateOf(NovelSettingsPage.Settings) }
     val slideDistance = rememberSlideDistance()
     val manga by screenModel.mangaFlow.collectAsState()
-    val tabTitles = listOf(
-        TabTitle.Icon(imageVector = Icons.Outlined.TextFields), // Reading
-        TabTitle.Icon(imageVector = Icons.Outlined.Palette), // Appearance
-        TabTitle.Icon(imageVector = Icons.Outlined.Swipe), // Controls
-        TabTitle.Icon(imageVector = Icons.Outlined.RecordVoiceOver), // TTS
-        TabTitle.Icon(imageVector = Icons.Outlined.Code), // Advanced
-    )
+    val showTtsTab = ContentTypeCapabilities.allowsTts(chapterContentType)
+    val allowTextTransforms = ContentTypeCapabilities.allowsNovelTextTransforms(chapterContentType)
+    LaunchedEffect(allowTextTransforms) {
+        if (!allowTextTransforms && selectedPage == NovelSettingsPage.Rules) {
+            selectedPage = NovelSettingsPage.Settings
+        }
+    }
+    val tabs = remember(showTtsTab) {
+        buildList {
+            add(NovelSettingsTab.READING)
+            add(NovelSettingsTab.APPEARANCE)
+            add(NovelSettingsTab.CONTROLS)
+            if (showTtsTab) add(NovelSettingsTab.TTS)
+            add(NovelSettingsTab.ADVANCED)
+        }
+    }
+    val tabTitles = remember(tabs) {
+        tabs.map { tab ->
+            TabTitle.Icon(
+                imageVector = when (tab) {
+                    NovelSettingsTab.READING -> Icons.Outlined.TextFields
+                    NovelSettingsTab.APPEARANCE -> Icons.Outlined.Palette
+                    NovelSettingsTab.CONTROLS -> Icons.Outlined.Swipe
+                    NovelSettingsTab.TTS -> Icons.Outlined.RecordVoiceOver
+                    NovelSettingsTab.ADVANCED -> Icons.Outlined.Code
+                },
+            )
+        }
+    }
     val pagerState = rememberPagerState(initialPage = lastNovelSettingsTab.coerceIn(0, tabTitles.lastIndex)) {
         tabTitles.size
+    }
+    LaunchedEffect(tabs.size) {
+        if (pagerState.currentPage >= tabs.size) {
+            pagerState.scrollToPage(tabs.lastIndex)
+        }
     }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { lastNovelSettingsTab = it }
@@ -203,23 +238,33 @@ private fun NovelReaderSettingsDialog(
                                     .padding(vertical = TabbedDialogPaddings.Vertical)
                                     .verticalScroll(rememberScrollState()),
                             ) {
-                                when (page) {
-                                    0 -> NovelReadingTab(screenModel)
-                                    1 -> NovelAppearanceTab(
-                                        screenModel,
+                                when (tabs.getOrNull(page)) {
+                                    NovelSettingsTab.READING -> NovelReadingTab(
+                                        screenModel = screenModel,
+                                        chapterContentType = chapterContentType,
+                                    )
+                                    NovelSettingsTab.APPEARANCE -> NovelAppearanceTab(
+                                        screenModel = screenModel,
+                                        chapterContentType = chapterContentType,
                                         onManageBackgrounds = { selectedPage = NovelSettingsPage.Backgrounds },
                                     )
-                                    2 -> NovelControlsTab(screenModel)
-                                    3 -> NovelTtsTab(screenModel)
-                                    4 -> NovelAdvancedTab(
+                                    NovelSettingsTab.CONTROLS -> NovelControlsTab(
+                                        screenModel = screenModel,
+                                        workContentType = workContentType,
+                                        chapterContentType = chapterContentType,
+                                    )
+                                    NovelSettingsTab.TTS -> NovelTtsTab(screenModel)
+                                    NovelSettingsTab.ADVANCED -> NovelAdvancedTab(
                                         screenModel = screenModel,
                                         target = manga?.let { ReplacementTarget(it.source, it.url) },
+                                        chapterContentType = chapterContentType,
                                         onManageRules = { selectedPage = NovelSettingsPage.Rules },
                                         onManageSnippets = {
                                             selectedPage =
                                                 if (it) NovelSettingsPage.Js else NovelSettingsPage.Css
                                         },
                                     )
+                                    null -> Unit
                                 }
                             }
                         }
@@ -231,3 +276,5 @@ private fun NovelReaderSettingsDialog(
 }
 
 private enum class NovelSettingsPage { Settings, Rules, Backgrounds, Css, Js }
+
+private enum class NovelSettingsTab { READING, APPEARANCE, CONTROLS, TTS, ADVANCED }

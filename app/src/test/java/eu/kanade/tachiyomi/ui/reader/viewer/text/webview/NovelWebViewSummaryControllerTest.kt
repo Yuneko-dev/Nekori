@@ -154,6 +154,35 @@ class NovelWebViewSummaryControllerTest {
         coVerify(exactly = 0) { service.summarize(any(), any(), any()) }
     }
 
+    @Test
+    fun cancelAllCancelsInFlightSummaryRequests() = runTest {
+        val service = mockk<ChapterSummaryService>()
+        val config = AiExecutionConfig(
+            provider = AIProvider("p", "P", AIProviderType.CUSTOM_OPENAI, "https://example.com/v1", "model"),
+            guidelines = "Guidelines",
+        )
+        every { service.resolveConfig(any()) } returns config
+        val content = CompletableDeferred<String>()
+        val commands = mutableListOf<ReaderCommand>()
+        val controller = controller(
+            service = service,
+            executeCommand = { command, callback ->
+                commands += command
+                callback?.invoke("false")
+            },
+            chapterHtml = { content.await() },
+        )
+
+        controller.request(7)
+        controller.request(8)
+        controller.cancelAll()
+        content.complete("<p>Events</p>")
+
+        coVerify(exactly = 0) { service.summarize(any(), any(), any()) }
+        commands.filter { it.method == "summary.render" }.map { it.payload["state"] } shouldBe
+            listOf(JsonPrimitive("loading"), JsonPrimitive("loading"))
+    }
+
     private fun controller(
         executeCommand: (ReaderCommand, ((String?) -> Unit)?) -> Unit,
         chapterHtml: suspend (Long) -> String? = { null },

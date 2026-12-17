@@ -111,6 +111,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.chapterTitleOrNumber
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
@@ -317,12 +318,18 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun openFindInPage() {
-        val viewer = viewModel.state.value.viewer as? NovelWebViewViewer ?: return
+        val currentState = viewModel.state.value
+        if (
+            !ContentTypeCapabilities.allowsFindInChapter(currentState.currentChapterContentType) ||
+            currentState.isCurrentChapterCheckpoint
+        ) {
+            return
+        }
+        val viewer = currentState.viewer as? NovelWebViewViewer ?: return
+        if (!viewer.isFindInPageAllowed()) return
         if (findInPageViewer !== viewer) {
             findInPageViewer?.closeFindInPage()
-            findInPageViewer = viewer
-            findInPageState = NovelFindInPageState(focusRequestId = 1)
-            viewer.openFindInPage { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            val opened = viewer.openFindInPage { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
                 runOnUiThread {
                     if (findInPageViewer === viewer) {
                         findInPageState = findInPageState?.withResult(
@@ -333,6 +340,9 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
             }
+            if (!opened) return
+            findInPageViewer = viewer
+            findInPageState = NovelFindInPageState(focusRequestId = 1)
         } else {
             findInPageState = findInPageState?.let {
                 it.copy(focusRequestId = it.focusRequestId + 1)
@@ -564,11 +574,23 @@ class ReaderActivity : BaseActivity() {
             }
 
             val isNovelViewer = state.viewer is NovelWebViewViewer
-            val isPagedReading = (state.viewer as? NovelWebViewViewer)?.isPagedMode() == true
+            val isPagedReadingFlow = remember(state.viewer) {
+                (state.viewer as? NovelWebViewViewer)?.isPagedModeFlow ?: flowOf(false)
+            }
+            val isPagedReading by isPagedReadingFlow.collectAsState(
+                initial = (state.viewer as? NovelWebViewViewer)?.isPagedMode() == true,
+            )
             val statusPagePositionFlow = remember(state.viewer) {
                 (state.viewer as? NovelWebViewViewer)?.pagePosition ?: flowOf<NovelPagePosition?>(null)
             }
             val statusPagePosition by statusPagePositionFlow.collectAsState(initial = null)
+            val allowsWordCount = ContentTypeCapabilities.allowsWordCount(state.workContentType) &&
+                !state.isCurrentChapterCheckpoint
+            val allowsQuotes = ContentTypeCapabilities.allowsQuotes(state.currentChapterContentType) &&
+                !state.isCurrentChapterCheckpoint
+            LaunchedEffect(allowsQuotes) {
+                if (!allowsQuotes) showQuotesSheet = false
+            }
             val findInPageOpen = findInPageState != null
             val readerChromeVisible = state.menuVisible || findInPageOpen
             val statusBarAtBottomEdge = novelStatusBarPosition != "top"
@@ -739,7 +761,7 @@ class ReaderActivity : BaseActivity() {
                         NovelStatusBar(
                             chapterText = chapterText,
                             progressText = progressText,
-                            wordCountText = wordCount?.takeIf { novelStatusBarShowWordCount }?.let {
+                            wordCountText = wordCount?.takeIf { novelStatusBarShowWordCount && allowsWordCount }?.let {
                                 stringResource(
                                     TDMR.strings.novel_status_bar_word_count,
                                     java.text.NumberFormat.getIntegerInstance().format(it),
@@ -780,6 +802,8 @@ class ReaderActivity : BaseActivity() {
                         onHideMenus = { setMenuVisibility(false) },
                         screenModel = settingsViewModel,
                         isNovelMode = state.viewer is NovelWebViewViewer,
+                        workContentType = state.workContentType,
+                        chapterContentType = state.currentChapterContentType,
                     )
                 }
                 is ReaderViewModel.Dialog.OrientationModeSelect -> {
@@ -796,40 +820,49 @@ class ReaderActivity : BaseActivity() {
                 is ReaderViewModel.Dialog.ChapterSummaryMenu,
                 -> {
                     val translation = dialog is ReaderViewModel.Dialog.TranslationLanguageSelect
-                    ReaderAiTaskSheet(
-                        task = if (translation) NovelAiTask.TRANSLATION else NovelAiTask.CHAPTER_SUMMARY,
-                        target = state.manga?.let { NovelTarget(it.source, it.url) },
-                        onDismissRequest = onDismissRequest,
-                        currentLanguage = viewModel.getTargetTranslationLanguage(),
-                        autoTranslateEnabled = autoTranslateEnabled,
-                        onToggleAutoTranslate = { readerPreferences.autoTranslate.set(it) },
-                        onSelectLanguage = { languageCode ->
-                            viewModel.setTargetTranslationLanguage(languageCode)
-                            if (viewModel.state.value.isTranslating) viewModel.toggleTranslation()
-                            viewModel.toggleTranslation()
-                        },
-                        onRun = {
-                            onDismissRequest()
-                            if (translation) {
-                                viewModel.retranslateCurrentChapter()
-                            } else {
-                                (state.viewer as? NovelWebViewViewer)?.requestChapterSummary(regenerate = true)
-                            }
-                        },
-                        onOpenSettings = {
-                            onDismissRequest()
-                            startActivity(
-                                Intent(this@ReaderActivity, MainActivity::class.java).apply {
-                                    action = Intent.ACTION_APPLICATION_PREFERENCES
-                                    putExtra(
-                                        MainActivity.EXTRA_SETTINGS_DESTINATION,
-                                        eu.kanade.tachiyomi.ui.setting.SettingsScreen.Destination.Translation.id,
-                                    )
-                                    putExtra(MainActivity.EXTRA_FINISH_SETTINGS_ON_EXIT, true)
-                                },
-                            )
-                        },
-                    )
+                    val dialogAllowed = !state.isCurrentChapterCheckpoint && if (translation) {
+                        ContentTypeCapabilities.allowsChapterTranslate(state.currentChapterContentType)
+                    } else {
+                        ContentTypeCapabilities.allowsSummary(state.currentChapterContentType)
+                    }
+                    if (!dialogAllowed) {
+                        LaunchedEffect(dialog) { onDismissRequest() }
+                    } else {
+                        ReaderAiTaskSheet(
+                            task = if (translation) NovelAiTask.TRANSLATION else NovelAiTask.CHAPTER_SUMMARY,
+                            target = state.manga?.let { NovelTarget(it.source, it.url) },
+                            onDismissRequest = onDismissRequest,
+                            currentLanguage = viewModel.getTargetTranslationLanguage(),
+                            autoTranslateEnabled = autoTranslateEnabled,
+                            onToggleAutoTranslate = { readerPreferences.autoTranslate.set(it) },
+                            onSelectLanguage = { languageCode ->
+                                viewModel.setTargetTranslationLanguage(languageCode)
+                                if (viewModel.state.value.isTranslating) viewModel.toggleTranslation()
+                                viewModel.toggleTranslation()
+                            },
+                            onRun = {
+                                onDismissRequest()
+                                if (translation) {
+                                    viewModel.retranslateCurrentChapter()
+                                } else {
+                                    (state.viewer as? NovelWebViewViewer)?.requestChapterSummary(regenerate = true)
+                                }
+                            },
+                            onOpenSettings = {
+                                onDismissRequest()
+                                startActivity(
+                                    Intent(this@ReaderActivity, MainActivity::class.java).apply {
+                                        action = Intent.ACTION_APPLICATION_PREFERENCES
+                                        putExtra(
+                                            MainActivity.EXTRA_SETTINGS_DESTINATION,
+                                            eu.kanade.tachiyomi.ui.setting.SettingsScreen.Destination.Translation.id,
+                                        )
+                                        putExtra(MainActivity.EXTRA_FINISH_SETTINGS_ON_EXIT, true)
+                                    },
+                                )
+                            },
+                        )
+                    }
                 }
                 null -> {}
             }
@@ -1062,6 +1095,12 @@ class ReaderActivity : BaseActivity() {
             else -> null
         } ?: return false
 
+        val currentState = viewModel.state.value
+        val canOpenFind = ContentTypeCapabilities.allowsFindInChapter(currentState.currentChapterContentType) &&
+            !currentState.isCurrentChapterCheckpoint &&
+            (currentState.viewer as? NovelWebViewViewer)?.isFindInPageAllowed() == true
+        if (!isFindInPageOpen() && !canOpenFind) return false
+
         consumedFindShortcutKeys += event.keyCode
         if (event.repeatCount == 0) {
             when (action) {
@@ -1138,12 +1177,31 @@ class ReaderActivity : BaseActivity() {
 
         if (isNovelViewer) {
             val novelViewer = state.viewer
-            var isAutoScrolling by remember { mutableStateOf(false) }
+            val isAutoScrolling by novelViewer.isAutoScrollingFlow.collectAsState()
+            val isPaged by novelViewer.isPagedModeFlow.collectAsState()
+            val workType = state.workContentType
+            val chapterType = state.currentChapterContentType
+            val isCheckpoint = state.isCurrentChapterCheckpoint
 
-            val onScrollToTop: () -> Unit = novelViewer::scrollToTop
-            val onToggleAutoScroll: () -> Unit = {
-                novelViewer.toggleAutoScroll()
-                isAutoScrolling = novelViewer.isAutoScrollActive()
+            val canAutoScroll = ContentTypeCapabilities.allowsAutoScroll(workType) &&
+                !isCheckpoint &&
+                chapterType != ContentTypeCapabilities.CONTENT_TYPE_VIDEO
+            val canEdit = ContentTypeCapabilities.allowsEditChapter(workType) &&
+                !isCheckpoint &&
+                chapterType != ContentTypeCapabilities.CONTENT_TYPE_VIDEO
+            val canTts = ContentTypeCapabilities.allowsTts(chapterType) && !isCheckpoint
+            val canQuotes = ContentTypeCapabilities.allowsQuotes(chapterType) && !isCheckpoint
+            val canTranslate = ContentTypeCapabilities.allowsChapterTranslate(chapterType) && !isCheckpoint
+            val canSummarize = ContentTypeCapabilities.allowsSummary(chapterType) && !isCheckpoint
+            val canFindInChapter = ContentTypeCapabilities.allowsFindInChapter(chapterType) && !isCheckpoint
+            val canScrollToTop = ContentTypeCapabilities.allowsScrollToTop(chapterType)
+            val canShowProgressSlider = ContentTypeCapabilities.allowsProgressSlider(chapterType) && !isCheckpoint
+
+            val onScrollToTop: (() -> Unit)? = if (canScrollToTop) novelViewer::scrollToTop else null
+            val onToggleAutoScroll: (() -> Unit)? = if (canAutoScroll) {
+                { novelViewer.toggleAutoScroll() }
+            } else {
+                null
             }
 
             // Get novel progress for slider - use state from ViewModel for real-time updates
@@ -1165,8 +1223,9 @@ class ReaderActivity : BaseActivity() {
             val isTtsActive = ttsPlaybackState != NovelWebViewViewer.TtsPlaybackState.STOPPED
             val isTtsPaused = ttsPlaybackState == NovelWebViewViewer.TtsPlaybackState.PAUSED
             val ttsEnabled by readerPreferences.novelTtsEnabled.collectAsState()
+            val effectiveTtsEnabled = ttsEnabled && canTts
             val storedTtsControlsVisible by readerPreferences.novelTtsControlsVisible.collectAsState()
-            val ttsControlsVisible = ttsEnabled && storedTtsControlsVisible
+            val ttsControlsVisible = effectiveTtsEnabled && storedTtsControlsVisible
 
             LaunchedEffect(novelViewer, ttsEnabled) {
                 novelViewer.setTtsEnabled(ttsEnabled)
@@ -1175,6 +1234,9 @@ class ReaderActivity : BaseActivity() {
                     stopBackgroundTtsIfRunning()
                     stopTtsNotificationSync()
                 }
+            }
+            LaunchedEffect(novelViewer, canTts) {
+                novelViewer.setTtsEnabled(ttsEnabled)
             }
 
             // Also sync from viewer when menu becomes visible (for initial sync)
@@ -1211,7 +1273,7 @@ class ReaderActivity : BaseActivity() {
             NovelReaderAppBars(
                 visible = state.menuVisible,
                 findInPageState = findInPageState,
-                onFindInPage = ::openFindInPage,
+                onFindInPage = ::openFindInPage.takeIf { canFindInChapter },
                 onFindQueryChange = ::updateFindInPageQuery,
                 onFindPrevious = { navigateFindInPage(forward = false) },
                 onFindNext = { navigateFindInPage(forward = true) },
@@ -1231,7 +1293,7 @@ class ReaderActivity : BaseActivity() {
                 onReloadSource = { viewModel.reloadChapter(fromSource = true) },
                 onEditBottomBar = { showBottomBarEditor = true },
 
-                showProgressSlider = showProgressSlider,
+                showProgressSlider = showProgressSlider && canShowProgressSlider,
                 progressSliderMode = progressSliderMode,
                 verticalProgressSliderSize = verticalProgressSliderSize,
                 currentProgress = novelProgressFromState,
@@ -1241,11 +1303,10 @@ class ReaderActivity : BaseActivity() {
                     // scroll away from it, so stop it first and reflect that in the toggle state.
                     if (novelViewer.isAutoScrollActive()) {
                         novelViewer.stopAutoScroll()
-                        isAutoScrolling = false
                     }
                     novelViewer.setProgressPercent(newProgress)
                 },
-                isPaged = novelViewer.isPagedMode(),
+                isPaged = isPaged,
                 pagedProgress = pagedProgress,
                 onPagedProgressChange = novelViewer::setPagedUnit,
 
@@ -1282,22 +1343,26 @@ class ReaderActivity : BaseActivity() {
                 isAutoScrolling = isAutoScrolling,
                 onToggleAutoScroll = onToggleAutoScroll,
                 isTranslating = state.isTranslating,
-                translationMasterEnabled = state.translationMasterEnabled,
+                translationMasterEnabled = state.translationMasterEnabled && canTranslate,
                 translationStatus = state.translationStatus,
                 translationProgress = state.translationProgress,
                 onToggleTranslation = viewModel::toggleTranslation,
                 onLongPressTranslation = viewModel::openTranslationLanguageDialog,
-                onRetranslate = if (state.isTranslating) viewModel::retranslateCurrentChapter else null,
+                onRetranslate = if (canTranslate && state.isTranslating) viewModel::retranslateCurrentChapter else null,
                 // Only the WebView viewer can host the card, so the action is absent elsewhere
                 // rather than present and inert.
-                onSummarizeChapter = { novelViewer.requestChapterSummary() },
+                onSummarizeChapter = if (canSummarize) {
+                    { novelViewer.requestChapterSummary() }
+                } else {
+                    null
+                },
                 onLongPressSummary = viewModel::openSummaryMenu,
                 isTtsActive = isTtsActive,
                 isTtsPaused = isTtsPaused,
-                ttsEnabled = ttsEnabled,
+                ttsEnabled = effectiveTtsEnabled,
                 ttsControlsVisible = ttsControlsVisible,
                 onToggleTtsControls = toggleTtsControls@{
-                    if (!ttsEnabled) return@toggleTtsControls
+                    if (!effectiveTtsEnabled) return@toggleTtsControls
                     val nowVisible = !ttsControlsVisible
                     readerPreferences.novelTtsControlsVisible.set(nowVisible)
                     if (nowVisible) {
@@ -1312,7 +1377,8 @@ class ReaderActivity : BaseActivity() {
                         stopTtsNotificationSync()
                     }
                 },
-                onToggleTts = {
+                onToggleTts = toggleTts@{
+                    if (!effectiveTtsEnabled) return@toggleTts
                     if (novelViewer.isTtsSpeaking()) {
                         novelViewer.pauseTts()
                         syncBackgroundTtsState()
@@ -1332,7 +1398,8 @@ class ReaderActivity : BaseActivity() {
                     novelViewer.stopTts()
                     stopTtsNotificationSync()
                 },
-                onTtsStartFromViewport = {
+                onTtsStartFromViewport = startViewport@{
+                    if (!effectiveTtsEnabled) return@startViewport
                     startBackgroundTtsIfEnabled()
                     novelViewer.startTtsFromViewport()
                     syncBackgroundTtsState()
@@ -1341,22 +1408,26 @@ class ReaderActivity : BaseActivity() {
                 onTtsNextParagraph = { stepTtsParagraph(isNext = true) },
 
                 isEditing = isEditing,
-                onToggleEdit = {
-                    if (isEditing) {
-                        if (state.hasUnsavedChanges) {
-                            showEditSaveDialog = true
+                onToggleEdit = if (canEdit) {
+                    {
+                        if (isEditing) {
+                            if (state.hasUnsavedChanges) {
+                                showEditSaveDialog = true
+                            } else {
+                                isEditing = false
+                                novelViewer.toggleEditMode(isEditing = false, save = false)
+                            }
                         } else {
-                            isEditing = false
-                            novelViewer.toggleEditMode(isEditing = false, save = false)
+                            isEditing = novelViewer.toggleEditMode(true)
                         }
-                    } else {
-                        isEditing = novelViewer.toggleEditMode(true)
                     }
+                } else {
+                    null
                 },
 
                 isWebView = true,
                 bottomBarItems = bottomBarItems,
-                onQuotes = ::onQuotesClicked,
+                onQuotes = ::onQuotesClicked.takeIf { canQuotes },
                 ttsOverlayBottomPadding = ttsOverlayBottomPadding,
             )
 
@@ -1580,8 +1651,14 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    private fun isCurrentChapterTtsAllowed(): Boolean {
+        val currentState = viewModel.state.value
+        return ContentTypeCapabilities.allowsTts(currentState.currentChapterContentType) &&
+            !currentState.isCurrentChapterCheckpoint
+    }
+
     private fun resumeTtsFromNotification() {
-        if (!readerPreferences.novelTtsEnabled.get()) {
+        if (!readerPreferences.novelTtsEnabled.get() || !isCurrentChapterTtsAllowed()) {
             stopTtsFromNotification()
             return
         }
@@ -1603,7 +1680,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun stepTtsParagraph(isNext: Boolean) {
-        if (!readerPreferences.novelTtsEnabled.get()) return
+        if (!readerPreferences.novelTtsEnabled.get() || !isCurrentChapterTtsAllowed()) return
         val viewer = viewModel.state.value.viewer as? NovelWebViewViewer ?: return
         val step = if (isNext) viewer::ttsNextParagraph else viewer::ttsPreviousParagraph
         startBackgroundTtsIfEnabled()
@@ -1612,7 +1689,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun seekTtsToParagraph(index: Int) {
-        if (!readerPreferences.novelTtsEnabled.get()) return
+        if (!readerPreferences.novelTtsEnabled.get() || !isCurrentChapterTtsAllowed()) return
         val viewer = viewModel.state.value.viewer as? NovelWebViewViewer ?: return
         startBackgroundTtsIfEnabled()
         viewer.seekTtsToParagraph(index)
@@ -1895,8 +1972,9 @@ class ReaderActivity : BaseActivity() {
 
     /** Flashes the existing display-refresh overlay after a settled WebView page turn. */
     fun onNovelVisualPageChanged() {
+        val novelViewer = viewModel.state.value.viewer as? NovelWebViewViewer
         if (
-            readerPreferences.novelReadingLayout.get().isPaged &&
+            novelViewer?.isPagedMode() == true &&
             readerPreferences.flashOnPageChange.get()
         ) {
             displayRefreshHost.flash()
@@ -1956,6 +2034,13 @@ class ReaderActivity : BaseActivity() {
      * Called when the quotes button is clicked.
      */
     fun onQuotesClicked() {
+        val currentState = viewModel.state.value
+        if (
+            !ContentTypeCapabilities.allowsQuotes(currentState.currentChapterContentType) ||
+            currentState.isCurrentChapterCheckpoint
+        ) {
+            return
+        }
         showQuotesSheet = true
     }
 

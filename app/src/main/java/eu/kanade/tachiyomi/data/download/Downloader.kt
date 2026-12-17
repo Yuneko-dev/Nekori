@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterDire
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import eu.kanade.tachiyomi.util.chapter.ChapterRequestScope
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.PluginChapterRequestPolicy
 import eu.kanade.tachiyomi.util.chapter.resolvePluginChapterDocumentBase
 import eu.kanade.tachiyomi.util.storage.DiskUtil
@@ -690,6 +691,7 @@ class Downloader @Inject internal constructor(
 
             // Queue text chapters for translation if enabled.
             if (!isVideoDownload &&
+                chapterPolicies.all { ContentTypeCapabilities.allowsChapterTranslate(it.policy.type) } &&
                 translationPreferences.translationEnabled().get() &&
                 translationPreferences.autoTranslateDownloads().get()
             ) {

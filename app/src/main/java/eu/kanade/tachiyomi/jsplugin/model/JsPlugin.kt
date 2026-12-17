@@ -30,14 +30,13 @@ data class JsPlugin(
         /** Package name prefix for novel JS plugins */
         const val PKG_PREFIX = "app.tsundoku.jsplugin."
 
+        private const val CONTENT_TYPE_NOVEL = "novel"
         private const val CONTENT_TYPE_VIDEO = "video"
-        private const val CONTENT_TYPE_MIXED = "mixed"
     }
 
-    fun allowsInfiniteScroll(): Boolean =
-        defaultContentType != CONTENT_TYPE_VIDEO && defaultContentType != CONTENT_TYPE_MIXED
+    fun allowsInfiniteScroll(): Boolean = defaultContentType == CONTENT_TYPE_NOVEL
 
-    fun allowsPagedReading(): Boolean = defaultContentType == "novel"
+    fun allowsPagedReading(): Boolean = defaultContentType != CONTENT_TYPE_VIDEO
 
     /**
      * Unique identifier combining plugin ID and repository URL for disambiguation

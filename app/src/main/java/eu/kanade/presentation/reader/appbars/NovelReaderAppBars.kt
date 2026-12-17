@@ -125,7 +125,7 @@ private val VERTICAL_PROGRESS_EDGE_INSET = 3.dp
 fun NovelReaderAppBars(
     visible: Boolean,
     findInPageState: NovelFindInPageState?,
-    onFindInPage: () -> Unit,
+    onFindInPage: (() -> Unit)?,
     onFindQueryChange: (String) -> Unit,
     onFindPrevious: () -> Unit,
     onFindNext: () -> Unit,
@@ -167,9 +167,9 @@ fun NovelReaderAppBars(
     orientation: ReaderOrientation,
     onClickOrientation: () -> Unit,
     onClickSettings: () -> Unit,
-    onScrollToTop: () -> Unit,
+    onScrollToTop: (() -> Unit)?,
     isAutoScrolling: Boolean,
-    onToggleAutoScroll: () -> Unit,
+    onToggleAutoScroll: (() -> Unit)?,
     isTranslating: Boolean,
     translationMasterEnabled: Boolean,
     translationStatus: TranslationUiStatus,
@@ -191,9 +191,9 @@ fun NovelReaderAppBars(
     onTtsNextParagraph: () -> Unit = {},
 
     isEditing: Boolean = false,
-    onToggleEdit: () -> Unit = {},
+    onToggleEdit: (() -> Unit)? = {},
     isWebView: Boolean = true,
-    onQuotes: () -> Unit,
+    onQuotes: (() -> Unit)?,
 
     // Toolbar customization
     bottomBarItems: List<BottomBarItemState>,
@@ -489,7 +489,7 @@ private fun NovelReaderTopBar(
     navigateUp: () -> Unit,
     bookmarked: Boolean,
     onToggleBookmarked: () -> Unit,
-    onFindInPage: () -> Unit,
+    onFindInPage: (() -> Unit)?,
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
@@ -527,12 +527,14 @@ private fun NovelReaderTopBar(
                             onClick = onToggleBookmarked,
                         ),
                     )
-                    add(
-                        AppBar.OverflowAction(
-                            title = stringResource(TDMR.strings.action_find_in_chapter),
-                            onClick = onFindInPage,
-                        ),
-                    )
+                    onFindInPage?.let {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(TDMR.strings.action_find_in_chapter),
+                                onClick = it,
+                            ),
+                        )
+                    }
                     add(
                         AppBar.OverflowAction(
                             title = stringResource(TDMR.strings.action_reload_local),
@@ -607,7 +609,7 @@ private fun NovelReaderTopBar(
 @Composable
 private fun NovelReaderBottomBar(
     items: List<BottomBarItemState>,
-    onFindInPage: () -> Unit,
+    onFindInPage: (() -> Unit)?,
     onReloadSource: () -> Unit,
     onSummarizeChapter: (() -> Unit)?,
     onLongPressSummary: () -> Unit,
@@ -619,10 +621,10 @@ private fun NovelReaderBottomBar(
     orientation: ReaderOrientation,
     onClickOrientation: () -> Unit,
     onClickSettings: () -> Unit,
-    onScrollToTop: () -> Unit,
+    onScrollToTop: (() -> Unit)?,
     isPaged: Boolean,
     isAutoScrolling: Boolean,
-    onToggleAutoScroll: () -> Unit,
+    onToggleAutoScroll: (() -> Unit)?,
     isTranslating: Boolean,
     translationMasterEnabled: Boolean,
     translationStatus: TranslationUiStatus,
@@ -636,8 +638,8 @@ private fun NovelReaderBottomBar(
     onLongPressTts: () -> Unit,
     isEditing: Boolean,
     isWebView: Boolean,
-    onToggleEdit: () -> Unit,
-    onQuotes: () -> Unit,
+    onToggleEdit: (() -> Unit)?,
+    onQuotes: (() -> Unit)?,
     onOpenInWebView: (() -> Unit)?,
     onShare: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -650,15 +652,24 @@ private fun NovelReaderBottomBar(
         onOpenInWebView,
         onShare,
         onSummarizeChapter,
+        onFindInPage,
+        onScrollToTop,
+        onToggleAutoScroll,
+        onToggleEdit,
+        onQuotes,
     ) {
         items.filter {
             it.enabled &&
                 it.item.isAvailable(ttsEnabled) &&
-                (isWebView || it.item != BottomBarItem.EDIT) &&
+                ((isWebView && onToggleEdit != null) || it.item != BottomBarItem.EDIT) &&
                 (translationMasterEnabled || it.item != BottomBarItem.TRANSLATE) &&
                 (onOpenInWebView != null || it.item != BottomBarItem.WEBVIEW) &&
                 (onShare != null || it.item != BottomBarItem.SHARE) &&
-                (onSummarizeChapter != null || it.item != BottomBarItem.SUMMARIZE_CHAPTER)
+                (onSummarizeChapter != null || it.item != BottomBarItem.SUMMARIZE_CHAPTER) &&
+                (onFindInPage != null || it.item != BottomBarItem.FIND_IN_CHAPTER) &&
+                (onScrollToTop != null || it.item != BottomBarItem.SCROLL_TO_TOP) &&
+                (onToggleAutoScroll != null || it.item != BottomBarItem.AUTO_SCROLL) &&
+                (onQuotes != null || it.item != BottomBarItem.QUOTES)
         }
     }
 
@@ -712,7 +723,7 @@ private fun NovelReaderBottomBar(
                     }
 
                     BottomBarItem.FIND_IN_CHAPTER -> IconButton(
-                        onClick = onFindInPage,
+                        onClick = { onFindInPage?.invoke() },
                         modifier = Modifier.size(buttonSize),
                     ) {
                         Icon(
@@ -749,7 +760,7 @@ private fun NovelReaderBottomBar(
 
                     // Scroll to top
                     BottomBarItem.SCROLL_TO_TOP -> IconButton(
-                        onClick = onScrollToTop,
+                        onClick = { onScrollToTop?.invoke() },
                         modifier = Modifier.size(buttonSize),
                     ) {
                         Icon(
@@ -816,7 +827,7 @@ private fun NovelReaderBottomBar(
 
                     // Auto-scroll toggle
                     BottomBarItem.AUTO_SCROLL -> IconButton(
-                        onClick = onToggleAutoScroll,
+                        onClick = { onToggleAutoScroll?.invoke() },
                         modifier = Modifier.size(buttonSize),
                     ) {
                         Icon(
@@ -901,7 +912,7 @@ private fun NovelReaderBottomBar(
 
                     // Quotes
                     BottomBarItem.QUOTES -> IconButton(
-                        onClick = onQuotes,
+                        onClick = { onQuotes?.invoke() },
                         modifier = Modifier.size(buttonSize),
                     ) {
                         Icon(
@@ -920,7 +931,7 @@ private fun NovelReaderBottomBar(
                         color = if (isEditing) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                         border = if (isEditing) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                     ) {
-                        IconButton(onClick = onToggleEdit) {
+                        IconButton(onClick = { onToggleEdit?.invoke() }) {
                             Icon(
                                 Icons.Outlined.Edit,
                                 contentDescription = stringResource(MR.strings.action_edit),

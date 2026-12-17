@@ -224,4 +224,53 @@ class NovelWebViewChapterDirectivesTest {
         assertTrue(directives.video?.directIframe == true)
         assertFalse(directives.metadataHtml.contains("lnreader-video-url"))
     }
+
+    @Test
+    fun `checkpoint video chapter does not construct VideoChapter or localVideo`() {
+        val content = eu.kanade.tachiyomi.source.model.ChapterContent(
+            state = "checkpoint",
+            type = "video",
+            html = """
+                <meta name="nekori-video-mode" content="direct">
+                <meta name="nekori-video-type" content="m3u8">
+                <meta name="nekori-video-url" content="https://media.example/video.m3u8">
+                <meta name="nekori-video-local" content="video.mp4">
+                <div>Solve challenge</div>
+            """.trimIndent(),
+            noCache = true,
+            noPrefetch = true,
+            checkpointMessage = "Verify human",
+        )
+        val directives = NovelWebViewChapterDirectives.fromContent(content)
+        assertTrue(directives.checkpoint)
+        assertTrue(directives.noCache)
+        assertTrue(directives.noPrefetch)
+        assertFalse(directives.isVideo)
+        assertNull(directives.video)
+        assertNull(directives.localVideo)
+        assertEquals("video", directives.contentType)
+    }
+
+    @Test
+    fun `fromContent preserves all four canonical content types`() {
+        for (type in listOf("novel", "mixed", "image", "video")) {
+            val content = eu.kanade.tachiyomi.source.model.ChapterContent(type = type, html = "<p>Body</p>")
+            val directives = NovelWebViewChapterDirectives.fromContent(content)
+            assertEquals(type, directives.contentType)
+            assertEquals(type == "video", directives.isVideo)
+        }
+    }
+
+    @Test
+    fun `ready local video promotes contentType to video`() {
+        val content = eu.kanade.tachiyomi.source.model.ChapterContent(
+            type = "novel",
+            html = """<meta name="nekori-video-local" content="clip.mp4"><button>Play</button>""",
+        )
+        val directives = NovelWebViewChapterDirectives.fromContent(content)
+        assertEquals("clip.mp4", directives.localVideo)
+        assertNull(directives.video)
+        assertEquals("video", directives.contentType)
+        assertTrue(directives.isVideo)
+    }
 }

@@ -24,8 +24,11 @@ internal class NovelWebViewPagedController(
     private val _position = MutableStateFlow<NovelPagePosition?>(null)
     val position: StateFlow<NovelPagePosition?> = _position.asStateFlow()
 
-    var enabled: Boolean = false
-        private set
+    private val _enabled = MutableStateFlow(false)
+    val enabledFlow: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    val enabled: Boolean
+        get() = _enabled.value
     private var direction = NovelContentDirection.LTR
     private var infinite = false
     private var chapterId = -1L
@@ -42,7 +45,7 @@ internal class NovelWebViewPagedController(
     }
 
     fun install(direction: NovelContentDirection, infinite: Boolean, chapterId: Long, enabled: Boolean) {
-        this.enabled = enabled
+        _enabled.value = enabled
         this.direction = direction
         this.infinite = infinite
         this.chapterId = chapterId
@@ -52,7 +55,7 @@ internal class NovelWebViewPagedController(
     }
 
     fun disable() {
-        enabled = false
+        _enabled.value = false
         _position.value = null
         applyOverScrollMode()
     }

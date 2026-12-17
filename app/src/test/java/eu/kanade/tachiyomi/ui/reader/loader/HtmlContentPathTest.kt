@@ -42,7 +42,9 @@ class HtmlContentPathTest {
             every { exists() } returns true
             every { listFiles() } returns arrayOf(page, sidecar)
         }
-        val source = mockk<Source>()
+        val source = mockk<Source> {
+            every { id } returns 1L
+        }
         val provider = mockk<DownloadProvider> {
             every { findChapterDir("One", null, "path", "Book", source) } returns directory
         }

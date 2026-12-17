@@ -39,8 +39,13 @@ internal object ChapterPolicySidecar {
         return sidecars.singleOrNull()?.openInputStream()?.use { decode(it.bufferedReader().readText()) }
     }
 
-    fun content(file: String, html: String, policies: Map<String, ChapterContentPolicy>?): ChapterContent {
-        if (policies == null) return ChapterContent.fromLegacy(html)
+    fun content(
+        file: String,
+        html: String,
+        policies: Map<String, ChapterContentPolicy>?,
+        defaultContentType: String? = null,
+    ): ChapterContent {
+        if (policies == null) return ChapterContent.fromLegacy(html, defaultContentType)
         val policy = requireNotNull(policies[file]) { "Missing offline chapter page policy" }
         return policy.withHtml(html)
     }

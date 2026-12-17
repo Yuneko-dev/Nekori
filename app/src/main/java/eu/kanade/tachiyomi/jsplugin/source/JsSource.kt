@@ -21,6 +21,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import eu.kanade.tachiyomi.source.sourcePreferences
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.coroutines.CancellationException
@@ -118,6 +119,7 @@ class JsSource private constructor(
         val metadata = ConcurrentHashMap<Partition, JsRuntimeMetadata>()
         val chapters = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
         val structures = ConcurrentHashMap<CacheKey, NovelStructure>()
+        val workContentTypes = ConcurrentHashMap<CacheKey, String>()
         val details = ConcurrentHashMap<CacheKey, Pair<String, Long>>()
         val pages = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
         val content = ConcurrentHashMap<CacheKey, Pair<ChapterContent, Long>>()
@@ -212,6 +214,7 @@ class JsSource private constructor(
         shared.filters.keys.removeAll { it.sessionId == token }
         shared.chapters.keys.removeAll { it.partition.sessionId == token }
         shared.structures.keys.removeAll { it.partition.sessionId == token }
+        shared.workContentTypes.keys.removeAll { it.partition.sessionId == token }
         shared.details.keys.removeAll { it.partition.sessionId == token }
         shared.pages.keys.removeAll { it.partition.sessionId == token }
         shared.content.keys.removeAll { it.partition.sessionId == token }
@@ -249,15 +252,19 @@ class JsSource private constructor(
             JsImageRequestInit(it.method, it.headers, it.body)
         } ?: JsImageRequestInit()
 
+    val defaultContentType: String
+        get() = shared.metadata[partition()]?.defaultContentType ?: plugin.defaultContentType
+
     val allowsInfiniteScroll: Boolean
-        get() = plugin.allowsInfiniteScroll()
+        get() = ContentTypeCapabilities.allowsInfiniteScroll(defaultContentType)
 
     val allowsPagedReading: Boolean
-        get() = plugin.allowsPagedReading()
+        get() = ContentTypeCapabilities.allowsPagination(defaultContentType)
 
     // Details and chapter list share one canonical response.
     private val chaptersCache get() = shared.chapters
     private val novelStructures get() = shared.structures
+    private val workContentTypes get() = shared.workContentTypes
 
     // Short so a manual details/chapter-list refresh actually refetches.
     private val cacheTimeout = 60_000L
@@ -371,6 +378,7 @@ class JsSource private constructor(
         if (fetchChapters && chapters.isEmpty() && novelStructures[cacheKey(manga.url)]?.layout == NovelLayout.PAGED) {
             chaptersCache.remove(cacheKey(manga.url))
             detailsCache.remove(cacheKey(manga.url))
+            workContentTypes.remove(cacheKey(manga.url))
         }
         return super<CatalogueSource>.getMangaUpdate(
             manga = manga,
@@ -384,6 +392,8 @@ class JsSource private constructor(
     override val isNovelSource: Boolean = true
 
     override fun getNovelStructure(mangaUrl: String): NovelStructure? = novelStructures[cacheKey(mangaUrl)]
+
+    internal fun cachedWorkContentType(mangaUrl: String): String? = workContentTypes[cacheKey(mangaUrl)]
 
     override suspend fun getPage(
         mangaUrl: String,
@@ -541,6 +551,7 @@ class JsSource private constructor(
         shared.details.clear()
         shared.chapters.clear()
         shared.structures.clear()
+        shared.workContentTypes.clear()
         shared.pages.clear()
         shared.content.clear()
     }
@@ -929,6 +940,15 @@ class JsSource private constructor(
             val chapters = prepareSourceChapters(parsed.chapters)
             checkCurrent(key.partition)
             novelStructures[key] = parsed.structure
+            if (parsed.workContentType != null) {
+                workContentTypes[key] = parsed.workContentType
+                while (workContentTypes.size > 8) {
+                    val victim = workContentTypes.keys.firstOrNull { it != key } ?: break
+                    workContentTypes.remove(victim)
+                }
+            } else {
+                workContentTypes.remove(key)
+            }
 
             // Cache the result
             chaptersCache[key] = chapters to now
@@ -1081,11 +1101,17 @@ class JsSource private constructor(
         val path = chapterUrl
         val work = requireNotNull(workPath) { "Chapter content requires its owning work path" }
         ensureLoadedInHermes()
-        val hints = contentHints?.let { hint ->
-            buildJsonObject {
-                hint.workContentType?.let { put("workContentType", it) }
-                hint.chapterContentType?.let { put("chapterContentType", it) }
-            }
+        val hints = if (defaultContentType == ContentTypeCapabilities.CONTENT_TYPE_MIXED) {
+            contentHints
+                ?.takeIf { it.workContentType != null || it.chapterContentType != null }
+                ?.let { hint ->
+                    buildJsonObject {
+                        hint.workContentType?.let { put("workContentType", it) }
+                        hint.chapterContentType?.let { put("chapterContentType", it) }
+                    }
+                }
+        } else {
+            null
         }
         val cacheKey = cacheKey(
             path,
@@ -1231,6 +1257,9 @@ class JsSource private constructor(
             val chaptersArray = obj["chapters"]?.jsonArray
                 ?: throw IllegalArgumentException("[$pluginId] details returned no chapters")
             val parsed = parseChapters(chaptersArray, paged = layout == NovelLayout.PAGED)
+            val workContentType = obj["contentType"]
+                ?.canonicalString()
+                ?.takeIf { it in ContentTypeCapabilities.VALID_CONTENT_TYPES }
             return ParsedChapterList(
                 chapters = parsed.chapters,
                 structure = NovelStructure(
@@ -1238,6 +1267,7 @@ class JsSource private constructor(
                     totalPages = totalPages,
                     chapterPages = parsed.chapterPages,
                 ),
+                workContentType = workContentType,
             )
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Failed to parse chapters (${e::class.simpleName})" }
@@ -1310,6 +1340,7 @@ class JsSource private constructor(
     private data class ParsedChapterList(
         val chapters: List<SChapter>,
         val structure: NovelStructure,
+        val workContentType: String? = null,
     )
 
     private data class ParsedChapters(

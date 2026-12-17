@@ -50,6 +50,7 @@ class JsSourceWorkflowContractTest {
     private val ended = Channel<String>(Channel.UNLIMITED)
     private var serial = 0
     private var value = "before"
+    private var defaultContentType = "novel"
     private var chapter: suspend (Call) -> String = { call ->
         """{"state":"ready","contentType":"novel","html":"${call.session ?: "background"}:$value"}"""
     }
@@ -249,7 +250,25 @@ class JsSourceWorkflowContractTest {
 
     @Test
     fun `typed browse suggestions and hints stay source payload with session only in options`() = runBlocking {
-        val lease = PluginWorkflowSessions(scope).acquire(source)
+        val mixedSource = JsSource(
+            installedPlugin = InstalledJsPlugin(
+                JsPlugin(
+                    "workflow",
+                    "Workflow",
+                    "https://default.invalid/",
+                    version = "1",
+                    defaultContentType = "mixed",
+                ),
+                "code",
+                "1",
+                "",
+            ),
+            hermesRuntime = runtime,
+            applicationScope = scope,
+            domainForwarding = mockk(relaxed = true),
+        )
+        defaultContentType = "mixed"
+        val lease = PluginWorkflowSessions(scope).acquire(mixedSource)
         lease.source.readBrowse(SubmittedPluginListing.Homepage(PluginHomepageAction.Custom("raw//action")), 8)
         lease.source.readSuggestions(PluginInputSchemaKind.SETTING, "key", "query", persistentMapOf())
         val page = Page(0, "raw//chapter").apply {
@@ -269,9 +288,24 @@ class JsSourceWorkflowContractTest {
         )
         val chapters = calls.filter { it.method == "plugin.chapter" }
         assertEquals(2, chapters.size)
-        assertEquals(JsonObject(emptyMap()), chapters.last().args["contentHints"])
+        assertEquals(
+            "image",
+            chapters.first().args["contentHints"]?.jsonObject?.get("chapterContentType")?.jsonPrimitive?.content,
+        )
+        assertFalse("contentHints" in chapters.last().args)
         assertTrue(chapters.all { it.args["work"]?.jsonPrimitive?.content == "raw//work" })
         lease.close()
+    }
+
+    @Test
+    fun `non-mixed plugin omits stale contentHints when fetching chapter`() = runBlocking {
+        val page = Page(0, "raw//chapter").apply {
+            workPath = "raw//work"
+            contentHints = SourceMetadata.ContentHints("mixed", "image")
+        }
+        source.fetchChapterContent(page)
+        val call = calls.single { it.method == "plugin.chapter" }
+        assertFalse("contentHints" in call.args)
     }
 
     @Test
@@ -309,6 +343,6 @@ class JsSourceWorkflowContractTest {
 
     private fun metadata(session: String?) =
         """{"apiVersion":3,"id":"workflow","name":"Workflow","version":"1",""" +
-            """"baseUrl":"https://${session ?: "default"}.invalid/","defaultContentType":"novel",""" +
+            """"baseUrl":"https://${session ?: "default"}.invalid/","defaultContentType":"$defaultContentType",""" +
             """"contentWarning":0,"imageRequestInit":{}}"""
 }

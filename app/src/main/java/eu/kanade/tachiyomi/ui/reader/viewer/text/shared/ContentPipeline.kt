@@ -40,8 +40,9 @@ class ContentPipeline internal constructor(
     fun preTranslate(raw: String, config: ContentConfig): PreTranslated {
         var content = raw
         val plainTextMode = HtmlUtils.isPlainTextChapter(config.chapterUrl)
+        val allowTransforms = config.allowsNovelTextTransforms
 
-        if (config.hideTitle) {
+        if (allowTransforms && config.hideTitle) {
             content = HtmlUtils.stripChapterTitle(content, config.chapterName)
         }
 
@@ -51,12 +52,16 @@ class ContentPipeline internal constructor(
             HtmlUtils.normalizeContentForHtml(content, config.chapterUrl)
         }
 
-        val replacements = applyRules(content, preferences, config.replacementTarget, onRuleSkipped)
+        val replacements = if (allowTransforms) {
+            applyRules(content, preferences, config.replacementTarget, onRuleSkipped)
+        } else {
+            RegexReplacementsProcessor.Applied(content, RegexReplacementsProcessor.SkipSummary())
+        }
         content = replacements.text
 
-        if (config.forceLowercase) content = content.lowercase()
+        if (allowTransforms && config.forceLowercase) content = content.lowercase()
 
-        if (preferences.novelAutoSplitText.get()) {
+        if (allowTransforms && preferences.novelAutoSplitText.get()) {
             content =
                 TextSplitter.splitText(content, preferences.novelAutoSplitWordCount.get(), isHtml = !plainTextMode)
         }
@@ -70,9 +75,14 @@ class ContentPipeline internal constructor(
         translator: (suspend (String) -> String)? = null,
     ): ProcessedContent {
         var content = pre.text
+        val allowTransforms = config.allowsNovelTextTransforms
         if (translator != null) {
             val translated = translator(content)
-            content = if (translated != content && preferences.novelRegexReplacementsAfterTranslation.get()) {
+            content = if (
+                allowTransforms &&
+                translated != content &&
+                preferences.novelRegexReplacementsAfterTranslation.get()
+            ) {
                 runInterruptible(Dispatchers.Default) {
                     applyRules(translated, preferences, config.replacementTarget, onRuleSkipped).text
                 }
@@ -87,7 +97,7 @@ class ContentPipeline internal constructor(
                 target = config.target,
                 keepEmbeddedCss = config.keepEmbeddedCss,
                 keepEmbeddedJs = config.keepEmbeddedJs,
-                blockMedia = config.blockMedia,
+                blockMedia = allowTransforms && config.blockMedia,
             )
         }
 

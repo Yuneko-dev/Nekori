@@ -69,4 +69,18 @@ class ReaderChapterPolicyTest {
         assertFalse(ReaderChapterPolicy.translationCacheAllowed(ready.copy(state = "checkpoint")))
         assertFalse(ReaderChapterPolicy.translationAheadAllowed(ready.copy(state = "checkpoint")))
     }
+
+    @Test
+    fun `translation cache and ahead policy allow novel and mixed while blocking image and video`() {
+        for (type in listOf("novel", "mixed")) {
+            val policy = ChapterContentPolicy(type = type)
+            assertTrue(ReaderChapterPolicy.translationCacheAllowed(policy), "cache allowed for $type")
+            assertTrue(ReaderChapterPolicy.translationAheadAllowed(policy), "ahead allowed for $type")
+        }
+        for (type in listOf("image", "video")) {
+            val policy = ChapterContentPolicy(type = type)
+            assertFalse(ReaderChapterPolicy.translationCacheAllowed(policy), "cache blocked for $type")
+            assertFalse(ReaderChapterPolicy.translationAheadAllowed(policy), "ahead blocked for $type")
+        }
+    }
 }

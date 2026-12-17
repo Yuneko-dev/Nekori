@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import mihon.core.archive.archiveReader
 import mihon.core.archive.rewriteResolvedAssetRefs
 import tachiyomi.core.common.util.system.logcat
@@ -73,7 +74,8 @@ internal class DownloadPageLoader(
             reader.close()
             throw e
         }
-        val loader = ArchivePageLoader(reader).also { archivePageLoader = it }
+        val defaultContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
+        val loader = ArchivePageLoader(reader, defaultContentType = defaultContentType).also { archivePageLoader = it }
         return loader.getPages().onEach { page ->
             page.text = page.text?.let { rewriteAssetRefs(it, entryNames::contains) }
         }
@@ -90,6 +92,7 @@ internal class DownloadPageLoader(
                 .mapNotNull { it.name }.toSet(),
         ) { "Offline chapter policy does not match directory pages" }
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter, files)
+        val defaultContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
         logcat { "DownloadPageLoader.getPagesFromDirectory: Got ${pages.size} pages from buildPageList" }
 
         return pages.map { page ->
@@ -101,8 +104,12 @@ internal class DownloadPageLoader(
             }.apply {
                 if (file != null && name != null && name.isHtmlContentFileName()) {
                     val html = file.openInputStream().bufferedReader().use { it.readText() }
-                    chapterContent =
-                        ChapterPolicySidecar.content(name, rewriteAssetRefs(html, names::contains), policies)
+                    chapterContent = ChapterPolicySidecar.content(
+                        name,
+                        rewriteAssetRefs(html, names::contains),
+                        policies,
+                        defaultContentType,
+                    )
                 }
                 status = Page.State.Ready
             }

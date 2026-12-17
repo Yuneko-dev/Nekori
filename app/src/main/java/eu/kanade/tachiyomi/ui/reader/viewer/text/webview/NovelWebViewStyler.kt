@@ -83,7 +83,15 @@ internal class NovelWebViewStyler(
         target.isHorizontalScrollBarEnabled = false
     }
 
-    fun buildPayload(): CustomStylePayload {
+    fun buildPayload(): CustomStylePayload = buildPayload(
+        infiniteScrollEnabled = preferences.novelInfiniteScroll.get(),
+        allowTextTransforms = true,
+    )
+
+    fun buildPayload(
+        infiniteScrollEnabled: Boolean,
+        allowTextTransforms: Boolean = true,
+    ): CustomStylePayload {
         val fontSize = preferences.novelFontSize.get()
         val fontFamily = preferences.novelFontFamily.get()
         val lineHeight = preferences.novelLineHeight.get()
@@ -97,7 +105,7 @@ internal class NovelWebViewStyler(
         val paragraphSpacing = preferences.novelParagraphSpacing.get()
         val textAlign = preferences.novelTextAlign.get()
         val theme = preferences.novelTheme.get()
-        val hideChapterTitle = preferences.novelHideChapterTitle.get()
+        val hideChapterTitle = allowTextTransforms && preferences.novelHideChapterTitle.get()
         val (finalBgColor, finalTextColor) = ThemeUtils.getThemeColors(context, preferences, theme)
         val bgColorCss = ThemeUtils.colorToCss(finalBgColor)
         val textColorCss = ThemeUtils.colorToCss(finalTextColor)
@@ -154,7 +162,7 @@ internal class NovelWebViewStyler(
             css = css,
             bodyClasses = buildList {
                 if (hideChapterTitle) add("nekori-reader-hide-title")
-                if (preferences.novelInfiniteScroll.get() && preferences.novelHideChapterSeparator.get()) {
+                if (infiniteScrollEnabled && preferences.novelHideChapterSeparator.get()) {
                     add("nekori-reader-hide-chapter-separator")
                 }
                 if (!preferences.novelSourceCssPriority.get()) add("nekori-reader-force-style")
@@ -233,7 +241,20 @@ internal class NovelWebViewStyler(
     }
 
     fun injectStyles() {
-        val payload = buildPayload()
+        injectStyles(
+            infiniteScrollEnabled = preferences.novelInfiniteScroll.get(),
+            allowTextTransforms = true,
+        )
+    }
+
+    fun injectStyles(
+        infiniteScrollEnabled: Boolean,
+        allowTextTransforms: Boolean = true,
+    ) {
+        val payload = buildPayload(
+            infiniteScrollEnabled = infiniteScrollEnabled,
+            allowTextTransforms = allowTextTransforms,
+        )
         webView.setBackgroundColor(payload.backgroundColor)
         container.setBackgroundColor(payload.backgroundColor)
         executeCommand(
@@ -289,13 +310,16 @@ internal class NovelWebViewStyler(
         )
     }
 
-    fun injectReaderUi() {
+    fun injectReaderUi(
+        bionicEnabled: Boolean = preferences.novelBionicReading.get(),
+        ttsEnabled: Boolean = preferences.novelTtsEnabled.get(),
+    ) {
         executeCommand(
             ReaderCommand(
                 "ui.configure",
                 buildJsonObject {
-                    put("bionicEnabled", preferences.novelBionicReading.get())
-                    put("ttsEnabled", preferences.novelTtsEnabled.get())
+                    put("bionicEnabled", bionicEnabled)
+                    put("ttsEnabled", ttsEnabled)
                     put(
                         "labels",
                         buildJsonObject {

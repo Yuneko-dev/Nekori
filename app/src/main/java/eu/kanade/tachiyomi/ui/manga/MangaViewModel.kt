@@ -61,6 +61,7 @@ import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.system.toast
@@ -459,6 +460,7 @@ class MangaViewModel(
 
             // Publish the library and downloads even if the plugin cannot start.
             val rawSource = sourceManager.getOrStub(manga.source)
+            val sourceDefaultContentType = (rawSource as? JsSource)?.defaultContentType
             val source = if (rawSource is JsSource) StubSource.from(rawSource) else rawSource
             val novelStructure = novelStructureDeferred.await()
             state.update {
@@ -477,6 +479,7 @@ class MangaViewModel(
                     downloadedOnly = basePreferences.downloadedOnly.get(),
                     hideMissingChapters = libraryPreferences.hideMissingChapters.get(),
                     isNovel = manga.isNovel,
+                    sourceDefaultContentType = sourceDefaultContentType,
                     showSourceName = libraryPreferences.showMangaSourceName.get(),
                     novelStructure = novelStructure,
                     selectedSection = defaultSection(novelStructure),
@@ -518,7 +521,13 @@ class MangaViewModel(
         if (source !is StubSource) return source
         val registered = sourceManager.awaitSource(source.id) ?: throw SourceNotInstalledException()
         val live = if (registered is JsSource) pluginWorkflow.bind(registered) else registered
-        updateSuccessState { it.copy(source = live) }
+        val defaultContentType = (live as? JsSource)?.defaultContentType
+        updateSuccessState {
+            it.copy(
+                source = live,
+                sourceDefaultContentType = defaultContentType ?: it.sourceDefaultContentType,
+            )
+        }
         return live
     }
 
@@ -2031,8 +2040,10 @@ class MangaViewModel(
     }
 
     fun showExportEpubDialog() {
-        val manga = successState?.manga ?: return
-        val chapterItems = successState?.chapters ?: return
+        val state = successState ?: return
+        if (!ContentTypeCapabilities.allowsEpubExport(state.workContentType)) return
+        val manga = state.manga
+        val chapterItems = state.chapters
         // Only include chapters that are downloaded or have a translation
         val exportableChapters = chapterItems.filter {
             it.downloadState == Download.State.DOWNLOADED || it.hasTranslation
@@ -2048,6 +2059,7 @@ class MangaViewModel(
      */
     fun showWordCountDialog() {
         val state = successState ?: return
+        if (!ContentTypeCapabilities.allowsWordCount(state.workContentType)) return
         val manga = state.manga
         val chapters = state.readableChapters.map { it.chapter }
 
@@ -2175,6 +2187,7 @@ class MangaViewModel(
      */
     fun translateDownloadedChapters(forceRetranslate: Boolean = false) {
         val state = successState ?: return
+        if (!ContentTypeCapabilities.allowsBatchTranslate(state.workContentType)) return
         val manga = state.manga
 
         viewModelScope.launchIO {
@@ -2214,6 +2227,7 @@ class MangaViewModel(
      */
     fun translateSelectedChapters(chapters: List<Chapter>, forceRetranslate: Boolean = false) {
         val state = successState ?: return
+        if (!ContentTypeCapabilities.allowsBatchTranslate(state.workContentType)) return
         val manga = state.manga
 
         viewModelScope.launchIO {
@@ -2349,6 +2363,7 @@ class MangaViewModel(
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
             val isNovel: Boolean = false,
+            val sourceDefaultContentType: String? = null,
             val similarNovels: List<MangaWithChapterCount> = emptyList(),
             val categories: List<Category> = emptyList(),
             val showSourceName: Boolean = true,
@@ -2358,6 +2373,13 @@ class MangaViewModel(
             val loadingSection: String? = null,
             val sectionLoadError: String? = null,
         ) : State {
+            val workContentType: String = ContentTypeCapabilities.resolveWorkContentType(
+                pluginDefaultContentType = sourceDefaultContentType ?: (source as? JsSource)?.defaultContentType,
+                isLocal = manga.isLocal() || manga.isLocalNovel(),
+                workMemo = manga.memo,
+            )
+
+            val isNovelWork: Boolean = ContentTypeCapabilities.isNovelWork(workContentType)
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()
             }

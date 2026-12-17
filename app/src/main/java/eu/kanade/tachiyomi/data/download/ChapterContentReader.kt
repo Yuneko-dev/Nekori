@@ -6,6 +6,7 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
@@ -154,20 +155,33 @@ class ChapterContentReader(
      * throws rather than silently downgrading to legacy HTML or discarding no-cache policy.
      */
     fun readDownloadedChapterContent(manga: Manga, chapter: Chapter, source: Source): ChapterContent? {
+        val defaultContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
         val file = downloadProvider.findChapterDir(
             chapter.name,
             chapter.scanlator,
             chapter.url,
             manga.title,
             source,
-        ) ?: return null
+        ) ?: findMangaDirCbz(manga, chapter, source) ?: return null
         val result = if (file.isFile && file.name.isArchiveFile()) {
             val descriptor = context.contentResolver.openFileDescriptor(file.uri, "r") ?: return null
             descriptor.use {
-                ArchiveReader(it).use { archive -> readExportContentFromArchive(archive, false, forExport = false) }
+                ArchiveReader(it).use { archive ->
+                    readExportContentFromArchive(
+                        archive,
+                        includeImages = false,
+                        forExport = false,
+                        defaultContentType = defaultContentType,
+                    )
+                }
             }
         } else {
-            readExportContentFromDirectory(file, includeImages = false, forExport = false)
+            readExportContentFromDirectory(
+                file,
+                includeImages = false,
+                forExport = false,
+                defaultContentType = defaultContentType,
+            )
         } ?: return null
         return result.policy.withHtml(result.content)
     }
@@ -190,12 +204,12 @@ class ChapterContentReader(
      * archives are enumerated once, avoiding the separate content/image scans
      * used by the legacy APIs.
      */
-    fun readExportContent(resolvedFile: UniFile): ExportContent? {
+    fun readExportContent(resolvedFile: UniFile, defaultContentType: String? = null): ExportContent? {
         return try {
             if (resolvedFile.isFile && resolvedFile.name.isArchiveFile()) {
-                readExportContentFromArchive(resolvedFile)
+                readExportContentFromArchive(resolvedFile, defaultContentType = defaultContentType)
             } else {
-                readExportContentFromDirectory(resolvedFile)
+                readExportContentFromDirectory(resolvedFile, defaultContentType = defaultContentType)
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to read export content from ${resolvedFile.name}" }
@@ -225,11 +239,11 @@ class ChapterContentReader(
      * When `findChapterDir` returns null, fall back to scanning the manga directory
      * for a CBZ whose base name matches the chapter.
      */
-    private fun readFromMangaDirCbz(
+    private fun findMangaDirCbz(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
-    ): String? {
+    ): UniFile? {
         val mangaDir = downloadProvider.findMangaDir(manga.title, source) ?: return null
         val cbzFiles = mangaDir.listFiles()?.filter {
             it.isFile && it.name.isArchiveFile()
@@ -241,11 +255,18 @@ class ChapterContentReader(
             chapter.url,
         )
 
-        val matchingCbz = cbzFiles.find { cbz ->
+        return cbzFiles.find { cbz ->
             val base = cbz.name?.substringBeforeLast(".") ?: ""
             validNames.any { it == base }
-        } ?: return null
+        }
+    }
 
+    private fun readFromMangaDirCbz(
+        manga: Manga,
+        chapter: Chapter,
+        source: eu.kanade.tachiyomi.source.Source,
+    ): String? {
+        val matchingCbz = findMangaDirCbz(manga, chapter, source) ?: return null
         return readContentFromCbz(matchingCbz)
     }
 
@@ -255,10 +276,11 @@ class ChapterContentReader(
         dir: UniFile,
         includeImages: Boolean = true,
         forExport: Boolean = true,
+        defaultContentType: String? = null,
     ): ExportContent? {
         val allFiles = dir.listFiles()?.toList() ?: return null
         val fileNames = allFiles.mapNotNull { it.name }.toSet()
-        val content = readTypedContentFromFiles(allFiles, fileNames::contains) ?: return null
+        val content = readTypedContentFromFiles(allFiles, fileNames::contains, defaultContentType) ?: return null
         if (forExport) content.requireDownloadable()
         val images = if (includeImages && content.html.contains(NOVEL_IMAGE_SCHEME)) {
             readImagesFromFiles(allFiles)
@@ -268,10 +290,15 @@ class ChapterContentReader(
         return ExportContent(content.html, images, content.policy)
     }
 
-    private fun readExportContentFromArchive(cbzFile: UniFile): ExportContent? {
+    private fun readExportContentFromArchive(
+        cbzFile: UniFile,
+        defaultContentType: String? = null,
+    ): ExportContent? {
         val descriptor = context.contentResolver.openFileDescriptor(cbzFile.uri, "r") ?: return null
         return descriptor.use {
-            ArchiveReader(it).use { reader -> readExportContentFromArchive(reader) }
+            ArchiveReader(it).use { reader ->
+                readExportContentFromArchive(reader, defaultContentType = defaultContentType)
+            }
         }
     }
 
@@ -279,6 +306,7 @@ class ChapterContentReader(
         reader: ArchiveReader,
         includeImages: Boolean = true,
         forExport: Boolean = true,
+        defaultContentType: String? = null,
     ): ExportContent? {
         val contentEntries = mutableListOf<Pair<String, String>>()
         val images = linkedMapOf<String, ByteArray>()
@@ -313,7 +341,7 @@ class ChapterContentReader(
         }
         val chapters = contentEntries
             .sortedBy { it.first }
-            .map { (file, html) -> ChapterPolicySidecar.content(file, html, policies) }
+            .map { (file, html) -> ChapterPolicySidecar.content(file, html, policies, defaultContentType) }
         val content = combineTextContent(chapters) ?: return null
         if (forExport) content.requireDownloadable()
         val html = rewriteResolvedAssetRefs(content.html, entryBaseNames::contains)
@@ -365,6 +393,7 @@ class ChapterContentReader(
     private fun readTypedContentFromFiles(
         allFiles: List<UniFile>,
         fileExists: (String) -> Boolean,
+        defaultContentType: String? = null,
     ): ChapterContent? {
         val htmlFiles = allFiles.filter {
             it.isFile && it.name?.lowercase()?.let { name ->
@@ -383,7 +412,7 @@ class ChapterContentReader(
             val html = context.contentResolver.openInputStream(file.uri)?.use {
                 it.bufferedReader().readText()
             }.orEmpty()
-            ChapterPolicySidecar.content(requireNotNull(file.name), html, policies)
+            ChapterPolicySidecar.content(requireNotNull(file.name), html, policies, defaultContentType)
         }
         return combineTextContent(content)?.let { it.copy(html = rewriteResolvedAssetRefs(it.html, fileExists)) }
     }

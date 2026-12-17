@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 
 /** Decisions must be made before HTML is discarded; unknown policy is not cache authorization. */
 internal object ReaderChapterPolicy {
@@ -16,7 +17,10 @@ internal object ReaderChapterPolicy {
         !localVideo && (policy.origin != null || (!isAppend && policy.injectDocumentStartJavaScript != null))
 
     fun translationCacheAllowed(policy: ChapterContentPolicy?): Boolean =
-        policy != null && !policy.noCache && !policy.isCheckpoint
+        policy != null &&
+            !policy.noCache &&
+            !policy.isCheckpoint &&
+            ContentTypeCapabilities.allowsChapterTranslate(policy.type)
 
     /** Ahead translation hands its result over through persistent locator cache only. */
     fun translationAheadAllowed(policy: ChapterContentPolicy?): Boolean =

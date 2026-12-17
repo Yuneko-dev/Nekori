@@ -69,6 +69,14 @@ object SourceMetadata {
         }
     }
 
+    /** Zero-allocation O(1) lookup of stored work contentType without decoding all Work fields. */
+    fun workContentType(memo: JsonObject): String? {
+        val work = memo[WORK_KEY] as? JsonObject ?: return null
+        val primitive = work["contentType"] as? JsonPrimitive ?: return null
+        if (!primitive.isString) return null
+        return primitive.content.takeIf { it in contentTypes }
+    }
+
     /** Reads never repair malformed/unknown stored data or expose authored values in a log. */
     fun work(memo: JsonObject): Work? = try {
         (memo[WORK_KEY] as? JsonObject)?.let { value ->

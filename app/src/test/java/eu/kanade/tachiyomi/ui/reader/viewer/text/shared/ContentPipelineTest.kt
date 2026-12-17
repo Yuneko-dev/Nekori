@@ -413,4 +413,32 @@ class ContentPipelineTest {
             assertFalse(pre.ruleSkips.hasContainmentSkips)
         }
     }
+
+    @Test
+    fun `non-novel and checkpoint chapters skip text transforms and blockMedia while keeping sanitization`() = runBlocking {
+        val rules = """[{"title":"r","pattern":"FOO","replacement":"BAR","isRegex":false,"enabled":true,"caseSensitive":true,"matchWholeWord":false}]"""
+        val pipeline = pipelineWith(rules, autoSplit = true, autoSplitWordCount = 20)
+        val sentence = "word ".repeat(25) + "end."
+        val raw = "<h1>Chapter 1</h1><p>FOO $sentence</p><img src=\"p.jpg\"><!-- comment --><script>bad()</script>"
+
+        for (case in listOf("image" to false, "mixed" to false, "video" to false, "novel" to true)) {
+            val (contentType, isCheckpoint) = case
+            val config = cfg(
+                target = RenderTarget.WEB_VIEW,
+                hideTitle = true,
+                forceLowercase = true,
+                blockMedia = true,
+                keepEmbeddedJs = false,
+            ).copy(contentType = contentType, isCheckpoint = isCheckpoint)
+
+            val result = pipeline.process(raw, config)
+            assertTrue(result.text.contains("<h1>Chapter 1</h1>"), "title preserved for $case")
+            assertTrue(result.text.contains("FOO"), "regex & lowercase skipped for $case")
+            assertFalse(result.text.contains("BAR"), "regex skipped for $case")
+            assertFalse(result.text.contains("<br>"), "autoSplit skipped for $case")
+            assertTrue(result.text.contains("<img"), "blockMedia skipped for $case")
+            assertFalse(result.text.contains("<!--"), "comments still sanitized for $case")
+            assertFalse(result.text.contains("<script"), "scripts still sanitized for $case")
+        }
+    }
 }

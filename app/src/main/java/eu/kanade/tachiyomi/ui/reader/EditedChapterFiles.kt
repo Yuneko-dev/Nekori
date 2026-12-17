@@ -5,6 +5,7 @@ import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.data.download.ChapterPolicySidecar
 import eu.kanade.tachiyomi.data.download.isHtmlContentFileName
 import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import mihon.core.archive.archiveReader
 
 /** Mounted chapters outlive their ReaderPages. Never retain a page, a loader or chapter HTML here. */
@@ -20,11 +21,19 @@ internal data class ChapterEditTarget(
 internal fun preflightChapterEdits(
     targets: Map<Long, ChapterEditTarget>,
     contents: Map<Long, String>,
+    workContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
 ): List<Pair<ChapterEditTarget, String>> {
+    check(ContentTypeCapabilities.allowsEditChapter(workContentType)) {
+        "Editing is only supported for novel works"
+    }
     check(targets.isNotEmpty() && targets.keys == contents.keys) { "Edited chapters no longer match the document" }
     return contents.map { (id, html) ->
         val target = targets.getValue(id)
         check(!target.isDocumentProducer) { "A live document has no offline chapter to edit" }
+        check(!target.policy.isCheckpoint) { target.policy.checkpointMessage ?: "Chapter requires interaction" }
+        check(ContentTypeCapabilities.allowsEditChapter(target.policy.type)) {
+            "Editing is only supported for novel chapters"
+        }
         target.policy.withHtml(html).requireDownloadable()
         target to html
     }

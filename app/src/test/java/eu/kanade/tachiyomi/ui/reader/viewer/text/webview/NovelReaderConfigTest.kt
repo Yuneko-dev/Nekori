@@ -49,6 +49,7 @@ class NovelReaderConfigTest {
             "styler",
             mockk<NovelWebViewStyler> {
                 every { buildPayload() } returns NovelWebViewStyler.CustomStylePayload("", "", 0)
+                every { buildPayload(any(), any()) } returns NovelWebViewStyler.CustomStylePayload("", "", 0)
                 every { initialPluginJavaScript() } returns "plugin();"
             },
         )
@@ -155,6 +156,7 @@ class NovelReaderConfigTest {
                 "styler",
                 mockk<NovelWebViewStyler> {
                     every { buildPayload() } returns NovelWebViewStyler.CustomStylePayload("", "", 0, "{")
+                    every { buildPayload(any(), any()) } returns NovelWebViewStyler.CustomStylePayload("", "", 0, "{")
                     every { initialPluginJavaScript() } returns ""
                 },
             )

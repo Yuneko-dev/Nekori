@@ -32,9 +32,23 @@ class ChapterPolicySidecarTest {
         val content = ChapterPolicySidecar.content("001.html", html, null)
 
         assertEquals(html, content.html)
+        assertEquals("novel", content.type)
         assertEquals(true, content.noCache)
         assertNull(content.origin)
         assertNull(content.injectDocumentStartJavaScript)
+
+        assertEquals("image", ChapterPolicySidecar.content("001.html", "<img src='a.jpg'>", null, "image").type)
+        assertEquals("video", ChapterPolicySidecar.content("001.html", "<p>vid</p>", null, "video").type)
+        assertEquals("mixed", ChapterPolicySidecar.content("001.html", "<p>mix</p>", null, "mixed").type)
+        assertEquals(
+            "video",
+            ChapterPolicySidecar.content(
+                "001.html",
+                """<meta name="nekori-chapter-type" content="video">""",
+                null,
+                "mixed",
+            ).type,
+        )
     }
 
     @Test

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import eu.kanade.tachiyomi.source.model.ChapterContent
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -12,6 +13,7 @@ import org.jsoup.parser.Tag
 internal const val LOCAL_VIDEO_BUTTON_ID = "nekori-play-local-video"
 
 internal data class NovelWebViewChapterDirectives(
+    val contentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
     val checkpoint: Boolean = false,
     val noCache: Boolean = false,
     val noPrefetch: Boolean = false,
@@ -19,7 +21,7 @@ internal data class NovelWebViewChapterDirectives(
     val localVideo: String? = null,
     val metadataHtml: String = "",
 ) {
-    val isVideo: Boolean get() = video != null || localVideo != null
+    val isVideo: Boolean get() = !checkpoint && (video != null || localVideo != null)
 
     /** Adapt persisted control data in memory; downloaded chapter files remain unchanged. */
     fun adaptLoadedHtml(html: String): String {
@@ -34,7 +36,8 @@ internal data class NovelWebViewChapterDirectives(
     companion object {
         fun parse(html: String): NovelWebViewChapterDirectives {
             val legacy = ChapterContent.fromLegacy(html)
-            val type = Jsoup.parse(html).metaContent("nekori-chapter-type").takeIf { it == "video" }
+            val type = Jsoup.parse(html).metaContent("nekori-chapter-type")
+                .takeIf { it in ContentTypeCapabilities.VALID_CONTENT_TYPES }
             return fromContent(if (type == null) legacy else legacy.copy(type = type))
         }
 
@@ -42,10 +45,14 @@ internal data class NovelWebViewChapterDirectives(
             val document = Jsoup.parse(content.html)
             val noCache = content.noCache || content.isCheckpoint
             val noPrefetch = content.noPrefetch || content.isCheckpoint
-            val isVideo = content.type == "video"
-            val localVideo = document.videoMeta("video-local")
-                .takeIf(String::isNotBlank)
-                ?.takeIf { it !in setOf(".", "..") && '/' !in it && '\\' !in it && '\u0000' !in it }
+            val isVideo = !content.isCheckpoint && content.type == ContentTypeCapabilities.CONTENT_TYPE_VIDEO
+            val localVideo = if (content.isCheckpoint) {
+                null
+            } else {
+                document.videoMeta("video-local")
+                    .takeIf(String::isNotBlank)
+                    ?.takeIf { it !in setOf(".", "..") && '/' !in it && '\\' !in it && '\u0000' !in it }
+            }
 
             val video = if (isVideo && localVideo == null) {
                 val direct = document.videoMeta("video-mode").equals("direct", true)
@@ -85,7 +92,14 @@ internal data class NovelWebViewChapterDirectives(
                 }.outerHtml()
             }
 
+            val contentType = if (!content.isCheckpoint && localVideo != null) {
+                ContentTypeCapabilities.CONTENT_TYPE_VIDEO
+            } else {
+                content.type
+            }
+
             return NovelWebViewChapterDirectives(
+                contentType = contentType,
                 checkpoint = content.isCheckpoint,
                 noCache = noCache,
                 noPrefetch = noPrefetch,

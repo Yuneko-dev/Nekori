@@ -89,20 +89,21 @@ class JsPluginModelTest {
     }
 
     @Test
-    fun `mixed and video plugins disable infinite scroll`() {
+    fun `only novel plugins allow infinite scroll`() {
         assertFalse(plugin(defaultContentType = "mixed").allowsInfiniteScroll())
         assertFalse(plugin(defaultContentType = "video").allowsInfiniteScroll())
-        assertTrue(plugin(defaultContentType = "image").allowsInfiniteScroll())
+        assertFalse(plugin(defaultContentType = "image").allowsInfiniteScroll())
+        assertTrue(plugin(defaultContentType = "novel").allowsInfiniteScroll())
         assertTrue(plugin().allowsInfiniteScroll())
     }
 
     @Test
-    fun `only novel plugins allow paged reading`() {
+    fun `non-video plugins allow paged reading`() {
         assertTrue(plugin(defaultContentType = "novel").allowsPagedReading())
+        assertTrue(plugin(defaultContentType = "mixed").allowsPagedReading())
+        assertTrue(plugin(defaultContentType = "image").allowsPagedReading())
         assertTrue(plugin().allowsPagedReading())
-        listOf("mixed", "image", "video", "unknown").forEach { type ->
-            assertFalse(plugin(defaultContentType = type).allowsPagedReading(), type)
-        }
+        assertFalse(plugin(defaultContentType = "video").allowsPagedReading())
     }
 
     private fun plugin(

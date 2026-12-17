@@ -68,6 +68,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
@@ -220,8 +221,7 @@ class ReaderViewModel(
     private val mutableState = MutableStateFlow(
         State(
             translationMasterEnabled = translationPreferences.translationEnabled().get(),
-            isTranslating = !isPreview && translationPreferences.translationEnabled().get() &&
-                translationPreferences.smartAutoTranslate().get(),
+            isTranslating = false,
         ),
     )
     val state = mutableState.asStateFlow()
@@ -551,16 +551,36 @@ class ReaderViewModel(
                 preview?.let {
                     it.load()
                     chapterId = it.chapter.chapter.id!!
-                    mutableState.update { state -> state.copy(manga = it.manga) }
+                    mutableState.update { state ->
+                        state.copy(
+                            manga = it.manga,
+                            workContentType = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+                            currentChapterContentType = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+                            isCurrentChapterCheckpoint = false,
+                            isTranslating = false,
+                        )
+                    }
                     commitViewerChapters(ViewerChapters(it.chapter, null, null), null, false)
                     return@withIOContext
                 }
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
-                mutableState.update { it.copy(manga = manga) }
                 if (chapterId == -1L) chapterId = initialChapterId
 
                 val source = sourceManager.getOrStub(manga.source)
                 capturedSource = source
+                val workContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
+                val shouldArmAutoTranslate = ContentTypeCapabilities.allowsChapterTranslate(workContentType) &&
+                    translationPreferences.translationEnabled().get() &&
+                    translationPreferences.smartAutoTranslate().get()
+                mutableState.update {
+                    it.copy(
+                        manga = manga,
+                        workContentType = workContentType,
+                        currentChapterContentType = workContentType,
+                        isCurrentChapterCheckpoint = false,
+                        isTranslating = shouldArmAutoTranslate,
+                    )
+                }
                 loader =
                     ChapterLoader(
                         context = context,
@@ -570,7 +590,20 @@ class ReaderViewModel(
                         source = source,
                         jsPluginManager = jsPluginManager,
                         sourceManager = sourceManager,
-                        bindPlugin = pluginWorkflow::bind,
+                        bindPlugin = { plugin ->
+                            pluginWorkflow.bind(plugin).also { bound ->
+                                val resolved = ContentTypeCapabilities.resolveWorkContentType(bound, manga.memo)
+                                if (resolved != state.value.workContentType) {
+                                    mutableState.update { current ->
+                                        current.copy(
+                                            workContentType = resolved,
+                                            isTranslating = current.isTranslating &&
+                                                ContentTypeCapabilities.allowsChapterTranslate(resolved),
+                                        )
+                                    }
+                                }
+                            }
+                        },
                     )
 
                 chapterListRef.set(buildReaderChapterList(chapterId))
@@ -942,6 +975,10 @@ class ReaderViewModel(
     private fun enqueueTranslationIfNeeded(chapter: ReaderChapter) {
         if (isPreview) return
         val currentManga = manga ?: return
+        val policy = chapter.pages?.firstOrNull()?.chapterPolicy
+        val chapterContentType = policy?.type ?: state.value.workContentType
+        val isCheckpoint = chapter.isCheckpoint || policy?.isCheckpoint == true
+        if (isCheckpoint || !ContentTypeCapabilities.allowsChapterTranslate(chapterContentType)) return
         if (
             sourceManager.get(currentManga.source)?.isNovelSource() == true &&
             translationPreferences.translationEnabled().get() &&
@@ -1079,9 +1116,12 @@ class ReaderViewModel(
      */
     private fun prefetchNextChapterTranslation() {
         if (isPreview) return
-        val next = state.value.viewerChapters?.nextChapter
+        val currentState = state.value
+        val next = currentState.viewerChapters?.nextChapter
         val nextId = next?.chapter?.id
         if (next == null || nextId == null ||
+            !ContentTypeCapabilities.allowsChapterTranslate(currentState.workContentType) ||
+            currentState.isCurrentChapterCheckpoint ||
             !translationPreferences.translationEnabled().get() ||
             !translationPreferences.autoTranslateNextChapter().get() ||
             // Infinite scroll already translates the next chapter on the way to appending it, and
@@ -1099,8 +1139,15 @@ class ReaderViewModel(
         (state.value.viewer as? NovelWebViewViewer)?.isInfiniteScrollEnabled() == true
 
     internal suspend fun translateChapterAhead(chapter: ReaderChapter, chapterId: Long) {
+        val currentState = state.value
+        if (!ContentTypeCapabilities.allowsChapterTranslate(currentState.workContentType) ||
+            currentState.isCurrentChapterCheckpoint ||
+            chapter.isCheckpoint
+        ) {
+            return
+        }
         // The viewer retains policy after noCache clears the page payload.
-        if ((state.value.viewer as? NovelWebViewViewer)?.currentDocumentNoPrefetch == true ||
+        if ((currentState.viewer as? NovelWebViewViewer)?.currentDocumentNoPrefetch == true ||
             getCurrentChapter()?.pages?.firstOrNull()?.chapterPolicy?.noPrefetch == true
         ) {
             return
@@ -1118,12 +1165,15 @@ class ReaderViewModel(
         // Translate what the reader would have sent, not the raw file: the cache is keyed by chapter,
         // so a translation of un-preprocessed text would be served in place of one that had the
         // chapter title stripped and the user's regex replacements applied.
+        val pagePolicy = page.chapterPolicy
         val config = ContentConfig.from(
             readerPreferences,
             RenderTarget.WEB_VIEW,
             chapter.chapter.url,
             chapter.chapter.name,
             replacementTarget = manga?.let { ReplacementTarget(it.source, it.url) },
+            contentType = pagePolicy?.type ?: currentState.workContentType,
+            isCheckpoint = pagePolicy?.isCheckpoint == true,
         )
         val prepared = contentPipeline.preTranslateCancellable(raw, config)
         if (prepared.ruleSkips.hasContainmentSkips) {
@@ -1346,14 +1396,41 @@ class ReaderViewModel(
         novelScrollProgress = clamped
     }
 
+    fun updateCurrentChapterDocumentState(contentType: String, isCheckpoint: Boolean) {
+        mutableState.update { current ->
+            val dismissDialog = when (current.dialog) {
+                is Dialog.TranslationLanguageSelect ->
+                    isCheckpoint || !ContentTypeCapabilities.allowsChapterTranslate(contentType)
+                is Dialog.ChapterSummaryMenu ->
+                    isCheckpoint || !ContentTypeCapabilities.allowsSummary(contentType)
+                else -> false
+            }
+            current.copy(
+                currentChapterContentType = contentType,
+                isCurrentChapterCheckpoint = isCheckpoint,
+                dialog = if (dismissDialog) null else current.dialog,
+            )
+        }
+    }
+
     private fun downloadNextChapters() {
         if (downloadAheadAmount == 0) return
+        val currentState = state.value
+        if (
+            !ContentTypeCapabilities.allowsAutoDownloadWhileReading(
+                currentState.workContentType,
+                currentState.currentChapterContentType,
+            )
+        ) {
+            return
+        }
         val manga = manga ?: return
         if (manga.isLocalNovel()) return
 
         // Only download ahead if current + next chapter is already downloaded too to avoid jank
         if (getCurrentChapter()?.pageLoader !is DownloadPageLoader) return
-        val nextChapter = state.value.viewerChapters?.nextChapter?.chapter ?: return
+        val nextChapter = currentState.viewerChapters?.nextChapter?.chapter ?: return
+        val allowTranslateAhead = ContentTypeCapabilities.allowsChapterTranslate(currentState.workContentType)
 
         viewModelScope.launchIO {
             val isNextChapterDownloaded = downloadManager.isChapterDownloaded(
@@ -1382,19 +1459,21 @@ class ReaderViewModel(
                 bypassRateLimitChapterIds = setOfNotNull(chaptersToDownload.firstOrNull()?.id),
             )
 
-            chaptersToDownload.forEach { chapter ->
-                val chapterId = chapter.id
-                val isAlreadyDownloaded = downloadManager.isChapterDownloaded(
-                    chapter.name,
-                    chapter.scanlator,
-                    chapter.url,
-                    manga.title,
-                    manga.source,
-                )
-                if (isAlreadyDownloaded) {
-                    enqueueDownloadedChapterForTranslation(chapterId)
-                } else {
-                    pendingTranslationAheadChapterIds.add(chapterId)
+            if (allowTranslateAhead) {
+                chaptersToDownload.forEach { chapter ->
+                    val chapterId = chapter.id
+                    val isAlreadyDownloaded = downloadManager.isChapterDownloaded(
+                        chapter.name,
+                        chapter.scanlator,
+                        chapter.url,
+                        manga.title,
+                        manga.source,
+                    )
+                    if (isAlreadyDownloaded) {
+                        enqueueDownloadedChapterForTranslation(chapterId)
+                    } else {
+                        pendingTranslationAheadChapterIds.add(chapterId)
+                    }
                 }
             }
         }
@@ -1741,8 +1820,15 @@ class ReaderViewModel(
      * When toggled off, triggers reload to show original content.
      */
     fun toggleTranslation() {
-        if (!state.value.translationMasterEnabled) return
-        val newState = !state.value.isTranslating
+        val currentState = state.value
+        if (
+            !currentState.translationMasterEnabled ||
+            currentState.isCurrentChapterCheckpoint ||
+            !ContentTypeCapabilities.allowsChapterTranslate(currentState.currentChapterContentType)
+        ) {
+            return
+        }
+        val newState = !currentState.isTranslating
         translationRequests.invalidate()
         mutableState.update {
             it.copy(
@@ -1783,7 +1869,14 @@ class ReaderViewModel(
      * Deletes existing translation and re-enqueues for translation.
      */
     fun retranslateCurrentChapter() {
-        if (!state.value.translationMasterEnabled) return
+        val currentState = state.value
+        if (
+            !currentState.translationMasterEnabled ||
+            currentState.isCurrentChapterCheckpoint ||
+            !ContentTypeCapabilities.allowsChapterTranslate(currentState.currentChapterContentType)
+        ) {
+            return
+        }
         val chapterId = getCurrentChapter()?.chapter?.id ?: return
         forceRetranslateChapterId.set(chapterId)
         translationRequests.invalidate()
@@ -1805,8 +1898,19 @@ class ReaderViewModel(
 
     private fun enqueueDownloadedChapterForTranslation(chapterId: Long) {
         if (isPreview) return
+        val currentState = state.value
+        if (!ContentTypeCapabilities.allowsChapterTranslate(currentState.workContentType)) return
         val currentManga = manga ?: return
         val chapter = chapterList.firstOrNull { it.chapter.id == chapterId } ?: return
+        val policy = chapter.pages?.firstOrNull()?.chapterPolicy
+        val chapterContentType = policy?.type ?: currentState.workContentType
+        if (
+            chapter.isCheckpoint ||
+            policy?.isCheckpoint == true ||
+            !ContentTypeCapabilities.allowsChapterTranslate(chapterContentType)
+        ) {
+            return
+        }
 
         if (
             sourceManager.get(currentManga.source)?.isNovelSource() == true &&
@@ -1874,8 +1978,18 @@ class ReaderViewModel(
         overrideChapterId: Long? = null,
         cacheAllowed: Boolean = true,
     ): String {
+        val currentState = state.value
         val chapter = getCurrentChapter()
         val chapterId = overrideChapterId ?: chapter?.chapter?.id
+        val targetChapter = overrideChapterId?.let { id -> chapterList.firstOrNull { it.chapter.id == id } } ?: chapter
+        val targetPolicy = targetChapter?.pages?.firstOrNull()?.chapterPolicy
+        val targetContentType = targetPolicy?.type ?: currentState.currentChapterContentType
+        val targetIsCheckpoint = targetPolicy?.isCheckpoint
+            ?: targetChapter?.isCheckpoint
+            ?: currentState.isCurrentChapterCheckpoint
+        if (targetIsCheckpoint || !ContentTypeCapabilities.allowsChapterTranslate(targetContentType)) {
+            return content
+        }
         val mangaId = manga?.id
 
         if (!isPreview && translationPreferences.smartAutoTranslate().get()) {
@@ -2028,10 +2142,24 @@ class ReaderViewModel(
     }
 
     fun openTranslationLanguageDialog() {
+        val currentState = state.value
+        if (
+            currentState.isCurrentChapterCheckpoint ||
+            !ContentTypeCapabilities.allowsChapterTranslate(currentState.currentChapterContentType)
+        ) {
+            return
+        }
         mutableState.update { it.copy(dialog = Dialog.TranslationLanguageSelect) }
     }
 
     fun openSummaryMenu() {
+        val currentState = state.value
+        if (
+            currentState.isCurrentChapterCheckpoint ||
+            !ContentTypeCapabilities.allowsSummary(currentState.currentChapterContentType)
+        ) {
+            return
+        }
         mutableState.update { it.copy(dialog = Dialog.ChapterSummaryMenu) }
     }
 
@@ -2091,6 +2219,9 @@ class ReaderViewModel(
         val viewerChapters: ViewerChapters? = null,
         val bookmarked: Boolean = false,
         val currentPage: Int = -1,
+        val workContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+        val currentChapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+        val isCurrentChapterCheckpoint: Boolean = false,
         /**
          * Chapter currently visible in the novel viewer (for app bar display only).
          */
@@ -2179,12 +2310,19 @@ class ReaderViewModel(
         targets: Map<Long, ChapterEditTarget>,
         sourceContext: JsSource.DocumentContext?,
     ) = withIOContext {
+        val currentState = state.value
+        check(
+            ContentTypeCapabilities.allowsEditChapter(currentState.workContentType) &&
+                !currentState.isCurrentChapterCheckpoint,
+        ) {
+            "Chapter cannot be edited"
+        }
         val contents = decodeEditedChapterContents(json)
         preview?.let { sample ->
             sample.editedText = contents.getValue(checkNotNull(sample.chapter.chapter.id))
             return@withIOContext
         }
-        val edits = preflightChapterEdits(targets, contents)
+        val edits = preflightChapterEdits(targets, contents, currentState.workContentType)
         val m = checkNotNull(manga)
         val source = checkNotNull(getSource())
         val s = if (source is JsSource || (source is StubSource && !m.isLocalNovel())) {

@@ -37,6 +37,24 @@ class NovelWebViewStylerTest {
     }
 
     @Test
+    fun `payload respects explicit infiniteScrollEnabled and allowTextTransforms flags`() {
+        val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply {
+            novelTheme.set("light")
+            novelInfiniteScroll.set(true)
+            novelHideChapterSeparator.set(true)
+            novelHideChapterTitle.set(true)
+        }
+        val styler = styler(preferences)
+        val enabled = styler.buildPayload(infiniteScrollEnabled = true, allowTextTransforms = true)
+        assertTrue("nekori-reader-hide-chapter-separator" in enabled.bodyClasses)
+        assertTrue("nekori-reader-hide-title" in enabled.bodyClasses)
+
+        val gated = styler.buildPayload(infiniteScrollEnabled = false, allowTextTransforms = false)
+        assertFalse("nekori-reader-hide-chapter-separator" in gated.bodyClasses)
+        assertFalse("nekori-reader-hide-title" in gated.bodyClasses)
+    }
+
+    @Test
     fun `low contrast app primary cannot override the reader link fallback`() {
         val preferences = ReaderPreferences(InMemoryPreferenceStore()).apply { novelTheme.set("dark") }
         val css = styler(preferences, primary = 0xFF121212.toInt()).buildPayload().css
@@ -108,6 +126,7 @@ class NovelWebViewStylerTest {
             NovelWebViewStyler::class.java.getDeclaredField(name).apply { isAccessible = true }.set(styler, value)
         }
         every { styler.buildPayload() } answers { callOriginal() }
+        every { styler.buildPayload(any(), any()) } answers { callOriginal() }
         every { styler["resolveFontFace"](any<String>(), any<Boolean>()) } returns ("" to "inherit")
         every { styler["decodedSnippets"](false) } returns emptyList<CodeSnippet>()
         return styler

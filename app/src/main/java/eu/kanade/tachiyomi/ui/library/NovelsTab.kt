@@ -176,6 +176,7 @@ data object NovelsTab : Tab {
                 )
             },
             bottomBar = {
+                val canProcessNovelSelection = viewModel.hasPotentiallyNovelSelection(state.selectedManga)
                 LibraryBottomActionMenu(
                     visible = state.selectionMode,
                     onChangeCategoryClicked = viewModel::openChangeCategoryDialog,
@@ -202,12 +203,12 @@ data object NovelsTab : Tab {
                         }
                     },
                     onUpdateClicked = viewModel::openUpdateSelectedDialog,
-                    onTranslateClicked = if (viewModel.isTranslationEnabled) {
+                    onTranslateClicked = if (viewModel.isTranslationEnabled && canProcessNovelSelection) {
                         viewModel::translateSelectedNovels
                     } else {
                         null
                     },
-                    onExportEpubClicked = viewModel::openExportEpubDialog,
+                    onExportEpubClicked = viewModel::openExportEpubDialog.takeIf { canProcessNovelSelection },
                 )
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },

@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.data.translation.engine.LibreTranslateEngine
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ import tachiyomi.domain.translation.model.contextualAnchoringParagraphs
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocalNovel
+import tachiyomi.source.model.SourceMetadata
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -244,6 +246,11 @@ class TranslationService private constructor(
         forceRetranslate: Boolean = false,
     ): Boolean {
         if (!translationPreferences.translationEnabled().get()) return false
+        val workContentType = ContentTypeCapabilities.resolveWorkContentType(
+            sourceManager.get(manga.source),
+            manga.memo,
+        )
+        if (!ContentTypeCapabilities.allowsChapterTranslate(workContentType)) return false
 
         val task = TranslationTask(
             id = enqueueSequence.incrementAndGet(),
@@ -285,6 +292,11 @@ class TranslationService private constructor(
         forceRetranslate: Boolean = false,
     ): Int {
         if (!translationPreferences.translationEnabled().get()) return 0
+        val workContentType = ContentTypeCapabilities.resolveWorkContentType(
+            sourceManager.get(manga.source),
+            manga.memo,
+        )
+        if (!ContentTypeCapabilities.allowsBatchTranslate(workContentType)) return 0
 
         // Oldest chapters first, same as Downloader.queueChapters
         return chapters.sortedByDescending { it.sourceOrder }.count { chapter ->
@@ -508,6 +520,11 @@ class TranslationService private constructor(
             ?: throw IllegalStateException("No translation engine available")
         val source = sourceManager.awaitSource(manga.source)
             ?: throw IllegalStateException("Source ${manga.source} not found")
+        val workContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
+        if (!ContentTypeCapabilities.allowsChapterTranslate(workContentType)) {
+            logcat(LogPriority.DEBUG) { "Skipping translation for non-translatable work type: $workContentType" }
+            return@withContext
+        }
 
         val locator = TranslationLocator(
             sourceName = sourceManager.getOrStub(manga.source).toString(),
@@ -846,10 +863,18 @@ class TranslationService private constructor(
         manga: Manga,
         source: eu.kanade.tachiyomi.source.Source,
     ): String {
-        // Try downloaded content first via shared reader
-        val downloadedContent = chapterContentReader.readDownloadedContent(manga, chapter, source)
-        if (!downloadedContent.isNullOrBlank()) {
-            return downloadedContent
+        // Try downloaded content first via shared typed reader
+        val downloadedContent = chapterContentReader.readDownloadedChapterContent(manga, chapter, source)
+        if (downloadedContent != null) {
+            check(ContentTypeCapabilities.allowsChapterTranslate(downloadedContent.type)) {
+                "Chapter content type ${downloadedContent.type} does not allow translation"
+            }
+            check(TranslationCachePolicy.canPersist(downloadedContent)) {
+                "Chapter does not allow persistent translation"
+            }
+            if (downloadedContent.html.isNotBlank()) {
+                return downloadedContent.html
+            }
         }
 
         // Check download cache for inconsistency logging
@@ -889,13 +914,19 @@ class TranslationService private constructor(
             throw IllegalStateException("Source ${source.name} is not a novel source")
         }
 
-        val page = Page(0, chapter.url, chapter.url).apply { workPath = manga.url }
+        val page = Page(0, chapter.url, chapter.url).apply {
+            workPath = manga.url
+            contentHints = SourceMetadata.contentHints(manga.memo, chapter.memo)
+        }
 
         _progressState.update { it.copy(currentChapterProgress = PROGRESS_FETCH_START) }
 
         val content = try {
             source.fetchChapterContent(page).also {
                 it.requireDownloadable()
+                check(ContentTypeCapabilities.allowsChapterTranslate(it.type)) {
+                    "Chapter content type ${it.type} does not allow translation"
+                }
                 check(TranslationCachePolicy.canPersist(it)) { "Chapter does not allow persistent translation" }
             }.html
         } catch (e: Exception) {
@@ -920,8 +951,16 @@ class TranslationService private constructor(
     ): String? = withTimeoutOrNull(AUTO_DOWNLOAD_WAIT_MS) {
         var elapsed = 0L
         while (true) {
-            val content = chapterContentReader.readDownloadedContent(manga, chapter, source)
-            if (!content.isNullOrBlank()) return@withTimeoutOrNull content
+            val content = chapterContentReader.readDownloadedChapterContent(manga, chapter, source)
+            if (content != null) {
+                check(ContentTypeCapabilities.allowsChapterTranslate(content.type)) {
+                    "Chapter content type ${content.type} does not allow translation"
+                }
+                check(TranslationCachePolicy.canPersist(content)) {
+                    "Chapter does not allow persistent translation"
+                }
+                if (content.html.isNotBlank()) return@withTimeoutOrNull content.html
+            }
             if (elapsed >= AUTO_DOWNLOAD_GRACE_MS &&
                 downloadManager.getQueuedDownloadOrNull(chapter.id) == null
             ) {

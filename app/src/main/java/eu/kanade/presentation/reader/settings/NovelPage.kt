@@ -57,6 +57,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.RegexReplacement
 import eu.kanade.tachiyomi.ui.reader.setting.ReplacementTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.system.hasDisplayCutout
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -121,7 +122,11 @@ private val backgroundColors = listOf(
 )
 
 @Composable
-internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
+internal fun ColumnScope.NovelReadingTab(
+    screenModel: ReaderSettingsViewModel,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+) {
+    val allowTextTransforms = ContentTypeCapabilities.allowsNovelTextTransforms(chapterContentType)
     val fontFamily by screenModel.preferences.novelFontFamily.collectAsState()
     val useOriginalFonts by screenModel.preferences.novelUseOriginalFonts.collectAsState()
     val textAlign by screenModel.preferences.novelTextAlign.collectAsState()
@@ -138,10 +143,12 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         },
     )
 
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.pref_novel_bionic_reading),
-        pref = screenModel.preferences.novelBionicReading,
-    )
+    if (allowTextTransforms) {
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.pref_novel_bionic_reading),
+            pref = screenModel.preferences.novelBionicReading,
+        )
+    }
 
     // Text Alignment
     InlineSettingsChipRow(TDMR.strings.pref_novel_text_align) {
@@ -230,27 +237,34 @@ internal fun ColumnScope.NovelReadingTab(screenModel: ReaderSettingsViewModel) {
         unit = "dp",
     )
 
-    HorizontalDivider()
+    if (allowTextTransforms) {
+        HorizontalDivider()
 
-    // Auto-split paragraphs
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.novel_auto_split),
-        pref = screenModel.preferences.novelAutoSplitText,
-    )
-
-    // Word count threshold (only shown when enabled)
-    if (autoSplitEnabled) {
-        SliderItem(
-            label = stringResource(TDMR.strings.novel_split_word_count),
-            value = autoSplitWordCount.coerceAtLeast(20),
-            valueRange = 20..2000,
-            onChange = { screenModel.preferences.novelAutoSplitWordCount.set(it.coerceAtLeast(20)) },
+        // Auto-split paragraphs
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.novel_auto_split),
+            pref = screenModel.preferences.novelAutoSplitText,
         )
+
+        // Word count threshold (only shown when enabled)
+        if (autoSplitEnabled) {
+            SliderItem(
+                label = stringResource(TDMR.strings.novel_split_word_count),
+                value = autoSplitWordCount.coerceAtLeast(20),
+                valueRange = 20..2000,
+                onChange = { screenModel.preferences.novelAutoSplitWordCount.set(it.coerceAtLeast(20)) },
+            )
+        }
     }
 }
 
 @Composable
-internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel, onManageBackgrounds: () -> Unit) {
+internal fun ColumnScope.NovelAppearanceTab(
+    screenModel: ReaderSettingsViewModel,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+    onManageBackgrounds: () -> Unit,
+) {
+    val allowTextTransforms = ContentTypeCapabilities.allowsNovelTextTransforms(chapterContentType)
     val preferences = screenModel.preferences
     val theme by preferences.novelTheme.collectAsState()
     val fontColor by preferences.novelFontColor.collectAsState()
@@ -438,17 +452,19 @@ internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel
         ReaderSwitchItem(stringResource(MR.strings.pref_cutout_short), screenModel.preferences.drawUnderCutout)
     }
 
-    // Hide Chapter Title in Content
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.pref_novel_hide_chapter_title),
-        pref = screenModel.preferences.novelHideChapterTitle,
-    )
+    if (allowTextTransforms) {
+        // Hide Chapter Title in Content
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.pref_novel_hide_chapter_title),
+            pref = screenModel.preferences.novelHideChapterTitle,
+        )
 
-    // Force Lowercase Text
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.novel_force_lowercase),
-        pref = screenModel.preferences.novelForceTextLowercase,
-    )
+        // Force Lowercase Text
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.novel_force_lowercase),
+            pref = screenModel.preferences.novelForceTextLowercase,
+        )
+    }
 
     // Chapter Title Display Format
     val chapterTitleDisplay by screenModel.preferences.novelChapterTitleDisplay.collectAsState()
@@ -491,145 +507,166 @@ internal fun ColumnScope.NovelAppearanceTab(screenModel: ReaderSettingsViewModel
         pref = screenModel.preferences.novelKeepScreenOn,
     )
 
-    // Block Media (images, videos, audio)
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.pref_novel_block_media),
-        pref = screenModel.preferences.novelBlockMedia,
-    )
+    if (allowTextTransforms) {
+        // Block Media (images, videos, audio)
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.pref_novel_block_media),
+            pref = screenModel.preferences.novelBlockMedia,
+        )
+    }
 }
 
 @Composable
-internal fun ColumnScope.NovelControlsTab(screenModel: ReaderSettingsViewModel) {
+internal fun ColumnScope.NovelControlsTab(
+    screenModel: ReaderSettingsViewModel,
+    workContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
+) {
+    val allowPagination = ContentTypeCapabilities.allowsPagination(chapterContentType)
+    val allowAutoScroll = ContentTypeCapabilities.allowsAutoScroll(workContentType) && allowPagination
+    val allowVolumeKeys = ContentTypeCapabilities.allowsVolumeKeyNavigation(chapterContentType)
+    val allowSwipeNav = ContentTypeCapabilities.allowsSwipeNavigation(chapterContentType)
+    val allowScrollbar = ContentTypeCapabilities.allowsProgressSlider(chapterContentType)
+    val allowInfiniteScroll = ContentTypeCapabilities.allowsInfiniteScroll(workContentType)
+    val allowWordCount = ContentTypeCapabilities.allowsWordCount(workContentType)
     val autoScrollSpeed by screenModel.preferences.novelAutoScrollSpeed.collectAsState()
     val storedAutoPageInterval by screenModel.preferences.novelAutoPageIntervalSeconds.collectAsState()
     val autoPageInterval = storedAutoPageInterval.coerceIn(2, 60)
     val volumeKeysScroll by screenModel.preferences.novelVolumeKeysScroll.collectAsState()
     val readingLayout by screenModel.preferences.novelReadingLayout.collectAsState()
 
-    SettingsChipRow(MR.strings.pref_viewer_type) {
-        listOf(
-            NovelReadingLayout.SCROLL to MR.strings.webtoon_viewer,
-            NovelReadingLayout.PAGED to MR.strings.pager_viewer,
-            NovelReadingLayout.VERTICAL to TDMR.strings.novel_vertical_text,
-        ).forEach { (value, label) ->
-            FilterChip(
-                selected = readingLayout == value,
-                onClick = { screenModel.preferences.novelReadingLayout.set(value) },
-                label = { Text(stringResource(label)) },
-            )
-        }
-    }
-
-    if (readingLayout.isPaged) {
-        val pageSpread by screenModel.preferences.novelPageSpread.collectAsState()
-        val pageEffect by screenModel.preferences.novelPageEffect.collectAsState()
-
-        if (readingLayout == NovelReadingLayout.PAGED) {
-            SettingsChipRow(TDMR.strings.pref_novel_page_spread) {
-                listOf(
-                    NovelPageSpread.AUTO to TDMR.strings.novel_page_spread_auto,
-                    NovelPageSpread.SINGLE to TDMR.strings.novel_page_spread_single,
-                    NovelPageSpread.DOUBLE to TDMR.strings.novel_page_spread_double,
-                ).forEach { (value, label) ->
-                    FilterChip(
-                        selected = pageSpread == value,
-                        onClick = { screenModel.preferences.novelPageSpread.set(value) },
-                        label = { Text(stringResource(label)) },
-                    )
-                }
-            }
-        }
-
-        SettingsChipRow(MR.strings.pref_page_transitions) {
+    if (allowPagination) {
+        SettingsChipRow(MR.strings.pref_viewer_type) {
             listOf(
-                NovelPageEffect.NONE to MR.strings.none,
-                NovelPageEffect.HORIZONTAL to TDMR.strings.novel_page_effect_horizontal,
-                NovelPageEffect.SLIDE to TDMR.strings.novel_page_effect_slide,
-                NovelPageEffect.CURL to TDMR.strings.novel_page_effect_curl,
+                NovelReadingLayout.SCROLL to MR.strings.webtoon_viewer,
+                NovelReadingLayout.PAGED to MR.strings.pager_viewer,
+                NovelReadingLayout.VERTICAL to TDMR.strings.novel_vertical_text,
             ).forEach { (value, label) ->
                 FilterChip(
-                    selected = pageEffect == value,
-                    onClick = { screenModel.preferences.novelPageEffect.set(value) },
+                    selected = readingLayout == value,
+                    onClick = { screenModel.preferences.novelReadingLayout.set(value) },
                     label = { Text(stringResource(label)) },
                 )
             }
         }
 
+        if (readingLayout.isPaged) {
+            val pageSpread by screenModel.preferences.novelPageSpread.collectAsState()
+            val pageEffect by screenModel.preferences.novelPageEffect.collectAsState()
+
+            if (readingLayout == NovelReadingLayout.PAGED) {
+                SettingsChipRow(TDMR.strings.pref_novel_page_spread) {
+                    listOf(
+                        NovelPageSpread.AUTO to TDMR.strings.novel_page_spread_auto,
+                        NovelPageSpread.SINGLE to TDMR.strings.novel_page_spread_single,
+                        NovelPageSpread.DOUBLE to TDMR.strings.novel_page_spread_double,
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = pageSpread == value,
+                            onClick = { screenModel.preferences.novelPageSpread.set(value) },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+                }
+            }
+
+            SettingsChipRow(MR.strings.pref_page_transitions) {
+                listOf(
+                    NovelPageEffect.NONE to MR.strings.none,
+                    NovelPageEffect.HORIZONTAL to TDMR.strings.novel_page_effect_horizontal,
+                    NovelPageEffect.SLIDE to TDMR.strings.novel_page_effect_slide,
+                    NovelPageEffect.CURL to TDMR.strings.novel_page_effect_curl,
+                ).forEach { (value, label) ->
+                    FilterChip(
+                        selected = pageEffect == value,
+                        onClick = { screenModel.preferences.novelPageEffect.set(value) },
+                        label = { Text(stringResource(label)) },
+                    )
+                }
+            }
+
+            ReaderSwitchItem(
+                label = stringResource(TDMR.strings.pref_novel_allow_lonely_lines),
+                pref = screenModel.preferences.novelAllowLonelyLines,
+                summary = stringResource(TDMR.strings.pref_novel_allow_lonely_lines_summary),
+            )
+
+            EInkFlashSettings(screenModel.preferences)
+        }
+    }
+
+    if (allowAutoScroll) {
+        if (readingLayout.isPaged) {
+            HeadingItem(TDMR.strings.pref_novel_auto_page)
+            SliderItem(
+                label = stringResource(TDMR.strings.pref_novel_auto_page_interval),
+                value = autoPageInterval,
+                valueRange = 2..60,
+                valueString = stringResource(TDMR.strings.novel_auto_page_interval_seconds, autoPageInterval),
+                onChange = { screenModel.preferences.novelAutoPageIntervalSeconds.set(it) },
+            )
+        } else {
+            HeadingItem(TDMR.strings.pref_novel_auto_scroll)
+            SliderItem(
+                label = stringResource(TDMR.strings.pref_novel_auto_scroll_speed),
+                value = autoScrollSpeed,
+                valueRange = 2..20,
+                valueString = "${autoScrollSpeed / 2f}",
+                onChange = { screenModel.preferences.novelAutoScrollSpeed.set(it) },
+            )
+        }
+    }
+
+    if (allowVolumeKeys) {
+        HeadingItem(MR.strings.pref_read_with_volume_keys)
         ReaderSwitchItem(
-            label = stringResource(TDMR.strings.pref_novel_allow_lonely_lines),
-            pref = screenModel.preferences.novelAllowLonelyLines,
-            summary = stringResource(TDMR.strings.pref_novel_allow_lonely_lines_summary),
+            label = stringResource(
+                if (readingLayout.isPaged) {
+                    TDMR.strings.pref_novel_volume_keys_page
+                } else {
+                    TDMR.strings.pref_novel_volume_keys_scroll
+                },
+            ),
+            pref = screenModel.preferences.novelVolumeKeysScroll,
         )
-
-        EInkFlashSettings(screenModel.preferences)
-    }
-
-    if (readingLayout.isPaged) {
-        HeadingItem(TDMR.strings.pref_novel_auto_page)
-        SliderItem(
-            label = stringResource(TDMR.strings.pref_novel_auto_page_interval),
-            value = autoPageInterval,
-            valueRange = 2..60,
-            valueString = stringResource(TDMR.strings.novel_auto_page_interval_seconds, autoPageInterval),
-            onChange = { screenModel.preferences.novelAutoPageIntervalSeconds.set(it) },
-        )
-    } else {
-        HeadingItem(TDMR.strings.pref_novel_auto_scroll)
-        SliderItem(
-            label = stringResource(TDMR.strings.pref_novel_auto_scroll_speed),
-            value = autoScrollSpeed,
-            valueRange = 2..20,
-            valueString = "${autoScrollSpeed / 2f}",
-            onChange = { screenModel.preferences.novelAutoScrollSpeed.set(it) },
-        )
-    }
-
-    HeadingItem(MR.strings.pref_read_with_volume_keys)
-    ReaderSwitchItem(
-        label = stringResource(
-            if (readingLayout.isPaged) {
-                TDMR.strings.pref_novel_volume_keys_page
-            } else {
-                TDMR.strings.pref_novel_volume_keys_scroll
-            },
-        ),
-        pref = screenModel.preferences.novelVolumeKeysScroll,
-    )
-    if (volumeKeysScroll && readingLayout.isPaged) {
-        ReaderSwitchItem(
-            label = stringResource(MR.strings.pref_read_with_volume_keys_inverted),
-            pref = screenModel.preferences.novelVolumeKeysInverted,
-        )
-    }
-    if (volumeKeysScroll && readingLayout == NovelReadingLayout.SCROLL) {
-        val distance by screenModel.preferences.novelVolumeKeysScrollDistance.collectAsState()
-        SliderItem(
-            label = stringResource(TDMR.strings.pref_novel_volume_keys_scroll_distance),
-            value = distance,
-            valueRange = ReaderPreferences.VolumeKeyScrollDistanceRange,
-            steps = ReaderPreferences.VOLUME_KEY_SCROLL_DISTANCE_SLIDER_STEPS,
-            valueString = "$distance%",
-            onChange = { screenModel.preferences.novelVolumeKeysScrollDistance.set(it) },
-        )
+        if (volumeKeysScroll && readingLayout.isPaged) {
+            ReaderSwitchItem(
+                label = stringResource(MR.strings.pref_read_with_volume_keys_inverted),
+                pref = screenModel.preferences.novelVolumeKeysInverted,
+            )
+        }
+        if (volumeKeysScroll && readingLayout == NovelReadingLayout.SCROLL) {
+            val distance by screenModel.preferences.novelVolumeKeysScrollDistance.collectAsState()
+            SliderItem(
+                label = stringResource(TDMR.strings.pref_novel_volume_keys_scroll_distance),
+                value = distance,
+                valueRange = ReaderPreferences.VolumeKeyScrollDistanceRange,
+                steps = ReaderPreferences.VOLUME_KEY_SCROLL_DISTANCE_SLIDER_STEPS,
+                valueString = "$distance%",
+                onChange = { screenModel.preferences.novelVolumeKeysScrollDistance.set(it) },
+            )
+        }
     }
 
     NovelTapZoneSettings(screenModel.preferences)
 
-    // Swipe Navigation
-    ReaderSwitchItem(
-        label = stringResource(
-            if (readingLayout.isPaged) {
-                TDMR.strings.pref_novel_paged_swipe_navigation
+    if (allowSwipeNav) {
+        // Swipe Navigation
+        ReaderSwitchItem(
+            label = stringResource(
+                if (readingLayout.isPaged) {
+                    TDMR.strings.pref_novel_paged_swipe_navigation
+                } else {
+                    TDMR.strings.pref_novel_swipe_navigation
+                },
+            ),
+            pref = if (readingLayout.isPaged) {
+                screenModel.preferences.novelPagedSwipeNavigation
             } else {
-                TDMR.strings.pref_novel_swipe_navigation
+                screenModel.preferences.novelSwipeNavigation
             },
-        ),
-        pref = if (readingLayout.isPaged) {
-            screenModel.preferences.novelPagedSwipeNavigation
-        } else {
-            screenModel.preferences.novelSwipeNavigation
-        },
-    )
+        )
+    }
 
     // Text Selection
     ReaderSwitchItem(
@@ -637,37 +674,41 @@ internal fun ColumnScope.NovelControlsTab(screenModel: ReaderSettingsViewModel) 
         pref = screenModel.preferences.novelTextSelectable,
     )
 
-    NovelScrollbarSettings(screenModel.preferences)
+    if (allowScrollbar) {
+        NovelScrollbarSettings(screenModel.preferences)
+    }
 
-    // Infinite Scroll
-    val infiniteScrollEnabled by screenModel.preferences.novelInfiniteScroll.collectAsState()
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.pref_novel_infinite_scroll),
-        checked = infiniteScrollEnabled,
-        onCheckedChange = screenModel.preferences.novelInfiniteScroll::set,
-    )
+    if (allowInfiniteScroll) {
+        // Infinite Scroll
+        val infiniteScrollEnabled by screenModel.preferences.novelInfiniteScroll.collectAsState()
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.pref_novel_infinite_scroll),
+            checked = infiniteScrollEnabled,
+            onCheckedChange = screenModel.preferences.novelInfiniteScroll::set,
+        )
 
-    // Auto-load next chapter at percentage (only relevant when infinite scroll is enabled)
-    val autoLoadAt by screenModel.preferences.novelAutoLoadNextChapterAt.collectAsState()
-    if (infiniteScrollEnabled) {
-        if (!readingLayout.isPaged) {
-            ReaderSwitchItem(
-                label = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
-                pref = screenModel.preferences.novelHideChapterSeparator,
+        // Auto-load next chapter at percentage (only relevant when infinite scroll is enabled)
+        val autoLoadAt by screenModel.preferences.novelAutoLoadNextChapterAt.collectAsState()
+        if (infiniteScrollEnabled) {
+            if (!readingLayout.isPaged) {
+                ReaderSwitchItem(
+                    label = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
+                    pref = screenModel.preferences.novelHideChapterSeparator,
+                )
+            }
+            SliderItem(
+                label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
+                value = autoLoadAt,
+                // 0 keeps one chapter ready ahead at all times instead of waiting for a scroll position.
+                valueRange = 0..100 step 5,
+                valueString = if (autoLoadAt > 0) {
+                    "$autoLoadAt%"
+                } else {
+                    stringResource(TDMR.strings.pref_novel_auto_load_next_always)
+                },
+                onChange = { screenModel.preferences.novelAutoLoadNextChapterAt.set(it) },
             )
         }
-        SliderItem(
-            label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
-            value = autoLoadAt,
-            // 0 keeps one chapter ready ahead at all times instead of waiting for a scroll position.
-            valueRange = 0..100 step 5,
-            valueString = if (autoLoadAt > 0) {
-                "$autoLoadAt%"
-            } else {
-                stringResource(TDMR.strings.pref_novel_auto_load_next_always)
-            },
-            onChange = { screenModel.preferences.novelAutoLoadNextChapterAt.set(it) },
-        )
     }
 
     // Status Bar
@@ -712,10 +753,12 @@ internal fun ColumnScope.NovelControlsTab(screenModel: ReaderSettingsViewModel) 
             pref = screenModel.preferences.novelStatusBarShowProgress,
         )
         val statusBarSize by screenModel.preferences.novelStatusBarSize.collectAsState()
-        ReaderSwitchItem(
-            label = stringResource(TDMR.strings.pref_novel_status_bar_show_word_count),
-            pref = screenModel.preferences.novelStatusBarShowWordCount,
-        )
+        if (allowWordCount) {
+            ReaderSwitchItem(
+                label = stringResource(TDMR.strings.pref_novel_status_bar_show_word_count),
+                pref = screenModel.preferences.novelStatusBarShowWordCount,
+            )
+        }
         val statusBarSizeOptions = listOf(
             stringResource(TDMR.strings.novel_status_bar_size_small) to "small",
             stringResource(TDMR.strings.novel_status_bar_size_medium) to "medium",
@@ -736,9 +779,11 @@ internal fun ColumnScope.NovelControlsTab(screenModel: ReaderSettingsViewModel) 
 internal fun ColumnScope.NovelAdvancedTab(
     screenModel: ReaderSettingsViewModel,
     target: ReplacementTarget?,
+    chapterContentType: String = ContentTypeCapabilities.CONTENT_TYPE_NOVEL,
     onManageRules: () -> Unit,
     onManageSnippets: (Boolean) -> Unit,
 ) {
+    val allowTextTransforms = ContentTypeCapabilities.allowsNovelTextTransforms(chapterContentType)
     // Show embedded CSS/JS toggles even when not an EPUB source — these control embedded styles/scripts
     ReaderSwitchItem(
         label = stringResource(TDMR.strings.novel_reader_enable_embedded_css),
@@ -765,24 +810,28 @@ internal fun ColumnScope.NovelAdvancedTab(
         label = stringResource(TDMR.strings.pref_novel_plugin_use_custom_js),
         pref = screenModel.preferences.novelPluginUseCustomJs,
     )
-    ReaderSwitchItem(
-        label = stringResource(TDMR.strings.pref_translation_replace_after_translation),
-        pref = screenModel.preferences.novelRegexReplacementsAfterTranslation,
-    )
+    if (allowTextTransforms) {
+        ReaderSwitchItem(
+            label = stringResource(TDMR.strings.pref_translation_replace_after_translation),
+            pref = screenModel.preferences.novelRegexReplacementsAfterTranslation,
+        )
+    }
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-    val savedRules by screenModel.preferences.novelRegexReplacements.collectAsState()
-    val activeCount = remember(savedRules, target) {
-        runCatching { RegexReplacement.decode(savedRules) }.getOrDefault(emptyList())
-            .count { it.enabled && it.appliesTo(target) }
+    if (allowTextTransforms) {
+        val savedRules by screenModel.preferences.novelRegexReplacements.collectAsState()
+        val activeCount = remember(savedRules, target) {
+            runCatching { RegexReplacement.decode(savedRules) }.getOrDefault(emptyList())
+                .count { it.enabled && it.appliesTo(target) }
+        }
+        ContentCustomizationItem(
+            title = stringResource(TDMR.strings.novel_regex_find_replace),
+            icon = Icons.Outlined.FindReplace,
+            summary = stringResource(TDMR.strings.replacement_active_count, activeCount),
+            onClick = onManageRules,
+        )
     }
-    ContentCustomizationItem(
-        title = stringResource(TDMR.strings.novel_regex_find_replace),
-        icon = Icons.Outlined.FindReplace,
-        summary = stringResource(TDMR.strings.replacement_active_count, activeCount),
-        onClick = onManageRules,
-    )
     listOf(false, true).forEach { isJavaScript ->
         val savedSnippets by (
             if (isJavaScript) {

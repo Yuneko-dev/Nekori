@@ -26,6 +26,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
@@ -145,6 +146,19 @@ class ChapterSearchScreen(
                 }
                 val source = (sourceManager.awaitSource(manga.source) ?: sourceManager.getOrStub(manga.source))
                     .also { this@Model.source = it }
+                val workContentType = ContentTypeCapabilities.resolveWorkContentType(source, manga.memo)
+                if (!ContentTypeCapabilities.allowsCrossChapterSearch(workContentType)) {
+                    state.update {
+                        it.copy(
+                            manga = manga,
+                            chapters = emptyList(),
+                            searchTotal = 0,
+                            pendingSearch = false,
+                            isSearching = false,
+                        )
+                    }
+                    return@launchIO
+                }
                 val readsLocally = source.isLocal() || manga.isLocalNovel()
                 if (!readsLocally) downloadManager.awaitDownloadCacheReady()
                 val chapters = getChaptersByMangaId.await(mangaId, applyScanlatorFilter = true)

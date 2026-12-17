@@ -249,19 +249,23 @@ class MangaScreen(
                     null
                 },
                 onTranslateClicked = if (viewModel.isTranslationEnabled) viewModel::translateMangaDetails else null,
-                onTranslateDownloadedClicked = if (viewModel.isTranslationEnabled) {
+                onTranslateDownloadedClicked = if (viewModel.isTranslationEnabled && successState.isNovelWork) {
                     { viewModel.translateDownloadedChapters() }
                 } else {
                     null
                 },
-                onExportEpubClicked = viewModel::showExportEpubDialog.takeIf { successState.isNovel },
+                onExportEpubClicked = viewModel::showExportEpubDialog.takeIf {
+                    successState.isNovel && successState.isNovelWork
+                },
                 onSearchChaptersClicked = {
                     navigator.push(
                         ChapterSearchScreen(successState.manga.id, successState.readableChapters.map { it.id }),
                     )
-                }.takeIf { successState.isNovel && successState.readableChapters.isNotEmpty() },
+                }.takeIf {
+                    successState.isNovel && successState.isNovelWork && successState.readableChapters.isNotEmpty()
+                },
                 onWordCountClicked = viewModel::showWordCountDialog.takeIf {
-                    successState.isNovel && successState.readableChapters.isNotEmpty()
+                    successState.isNovel && successState.isNovelWork && successState.readableChapters.isNotEmpty()
                 },
                 showSourceName = successState.showSourceName,
                 onToggleSourceNameVisibility = viewModel::toggleSourceNameVisibility,
@@ -271,12 +275,12 @@ class MangaScreen(
                 onMultiDeleteClicked = viewModel::showDeleteChapterDialog.takeIf { !successState.manga.isLocalNovel() },
                 onMultiRemoveFromDbClicked = viewModel::showRemoveChaptersFromDbDialog,
                 onMultiDeleteTranslationClicked = viewModel::deleteTranslations,
-                onTranslateSelectedClicked = if (viewModel.isTranslationEnabled) {
+                onTranslateSelectedClicked = if (viewModel.isTranslationEnabled && successState.isNovelWork) {
                     { chapters -> viewModel.translateSelectedChapters(chapters, forceRetranslate = false) }
                 } else {
                     null
                 },
-                onRetranslateSelectedClicked = if (viewModel.isTranslationEnabled) {
+                onRetranslateSelectedClicked = if (viewModel.isTranslationEnabled && successState.isNovelWork) {
                     { chapters -> viewModel.translateSelectedChapters(chapters, forceRetranslate = true) }
                 } else {
                     null

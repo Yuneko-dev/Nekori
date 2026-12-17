@@ -54,6 +54,23 @@ class EditedChapterFilesTest {
     }
 
     @Test
+    fun `non-novel works and non-novel chapters are rejected before edit publication`() {
+        val novelTarget = ChapterEditTarget("One", "/1", null, ChapterContentPolicy(type = "novel"), false)
+        val edits = mapOf(1L to "<p>Edited</p>")
+        for (workType in listOf("mixed", "image", "video")) {
+            assertThrows<IllegalStateException> {
+                preflightChapterEdits(mapOf(1L to novelTarget), edits, workContentType = workType)
+            }
+        }
+        for (chapterType in listOf("mixed", "image", "video")) {
+            val target = novelTarget.copy(policy = ChapterContentPolicy(type = chapterType))
+            assertThrows<IllegalStateException> {
+                preflightChapterEdits(mapOf(1L to target), edits, workContentType = "novel")
+            }
+        }
+    }
+
+    @Test
     fun `only assets accompany the replacement HTML and policy`() {
         for (name in listOf("001.HTM", "001.html", "old.HTML", "chapter.Xhtml", ChapterPolicySidecar.FILE_NAME)) {
             assertFalse(name.isEditedChapterAsset(), name)
