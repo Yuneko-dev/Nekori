@@ -45,7 +45,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Public JsSource operations with only the typed Hermes transport mocked; no alternate fetch owner. */
 class JsSourceBrowseContractTest {
@@ -54,7 +54,7 @@ class JsSourceBrowseContractTest {
     private lateinit var applicationScope: CoroutineScope
     private lateinit var domainForwarding: DomainForwarding
     private lateinit var source: JsSource
-    private val calls = Collections.synchronizedList(mutableListOf<RpcCall>())
+    private val calls = CopyOnWriteArrayList<RpcCall>()
     private var respond: suspend (RpcCall) -> String = { error("Unexpected RPC ${it.method}") }
     private var loadMetadata = canonicalMetadata()
 
@@ -519,7 +519,7 @@ class JsSourceBrowseContractTest {
         assertTrue(source.usesWebStorage())
         source.saveWebStorageSnapshot("""{"localStorage":{"token":"local"},"sessionStorage":{"nonce":"session"}}""")
         withTimeout(5_000) {
-            while (calls.none { it.method == "host.documentStorageSet" }) kotlinx.coroutines.yield()
+            applicationScope.coroutineContext[kotlinx.coroutines.Job]!!.children.toList().forEach { it.join() }
         }
         val snapshot = calls.single { it.method == "host.documentStorageSet" }
         assertEquals(Json.parseToJsonElement("""{"token":"local"}"""), snapshot.payload["localStorage"])

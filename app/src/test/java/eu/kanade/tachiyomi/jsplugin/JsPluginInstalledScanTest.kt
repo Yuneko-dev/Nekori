@@ -31,6 +31,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -41,6 +42,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -660,10 +662,13 @@ class JsPluginInstalledScanTest {
         entered.await()
         waiter.cancel()
         release.complete(Unit)
-        withTimeout(5_000) {
-            manager.installedPlugins.first { list ->
-                list.singleOrNull()?.code ==
-                    "acknowledged new code"
+        // coordinateMutation executes on Dispatchers.IO; use wall-clock timeout inside runTest.
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) {
+                manager.installedPlugins.first { list ->
+                    list.singleOrNull()?.code ==
+                        "acknowledged new code"
+                }
             }
         }
         assertThrows<CancellationException> { waiter.await() }
