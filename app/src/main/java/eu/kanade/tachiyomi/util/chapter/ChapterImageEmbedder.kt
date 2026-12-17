@@ -229,7 +229,7 @@ class ChapterImageEmbedder(
                     }
                 }.build()
 
-                val baseClient = if (requestScope != null) networkHelper.jsPluginClient else client
+                val baseClient = if (requestScope != null) networkHelper.pluginMediaClient else client
                 val httpClient = baseClient.newBuilder()
                     .addNetworkInterceptor(CrossSiteRedirectInterceptor)
                     .build()

@@ -77,6 +77,7 @@ internal fun interceptReaderRequest(
     val network = mockk<NetworkHelper>(relaxed = true) {
         every { client } returns client(false)
         every { jsPluginClient } returns client(true)
+        every { pluginMediaClient } returns client(true)
         every { domainForwarding.rewrite(any(), fromJsPlugin = true) } answers { firstArg() }
     }
     val scope = if (context != null && withRequestScope) {

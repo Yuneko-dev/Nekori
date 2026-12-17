@@ -621,7 +621,7 @@ class Downloader @Inject internal constructor(
                     chapterTitle = download.chapterName,
                     chapterPolicy = firstContent.policy,
                     requestScope = chapterRequestScope,
-                    managedClient = if (sourceContext != null) networkHelper.jsPluginClient else null,
+                    managedClient = if (sourceContext != null) networkHelper.pluginMediaClient else null,
                 ) { done, total ->
                     if (total > 0) firstPage.progress = (done * 100 / total).coerceIn(0, 100)
                     notifier.onProgressChange(download, done to total.coerceAtLeast(1))

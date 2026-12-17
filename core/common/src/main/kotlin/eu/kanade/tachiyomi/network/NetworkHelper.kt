@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.markJsPluginOrigin
+import eu.kanade.tachiyomi.network.interceptor.markPluginDomainForwarding
 import kotlinx.coroutines.CoroutineScope
 import mihon.core.metro.AppCoroutineScope
 import okhttp3.Cache
@@ -96,6 +97,13 @@ class NetworkHelper(
      * Derived from [client], so it shares its connection pool, cache, cookie jar and interceptors.
      */
     val jsPluginClient: OkHttpClient by lazy { client.markJsPluginOrigin() }
+
+    /**
+     * Client for plugin-owned chapter media (video segments, embedded/reader images). Applies
+     * plugin-scoped [DomainForwarding] without tagging [JsPluginOrigin], so JS-plugin-only rate
+     * limiting paces Hermes plugin calls without stalling hundreds of media subresource fetches.
+     */
+    val pluginMediaClient: OkHttpClient by lazy { client.markPluginDomainForwarding() }
 
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 }

@@ -2215,7 +2215,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         proxyServer = if (preferences.novelWebViewLocalProxyEnabled.get()) {
             NovelReaderProxyServer(
-                if (sourceContext != null) networkHelper.jsPluginClient else networkHelper.client,
+                if (sourceContext != null) networkHelper.pluginMediaClient else networkHelper.client,
                 documentOrigin = preparedPolicy.origin,
                 requestScope = documentRequestScope,
             ).also(NovelReaderProxyServer::start)
@@ -2385,7 +2385,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     head()
                 }
             }.build()
-            val baseClient = if (currentSourceContext != null) networkHelper.jsPluginClient else networkHelper.client
+            val baseClient = if (currentSourceContext != null) networkHelper.pluginMediaClient else networkHelper.client
             val client = baseClient.newBuilder()
                 .addNetworkInterceptor(CrossSiteRedirectInterceptor)
                 .build()

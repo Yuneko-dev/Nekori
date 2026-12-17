@@ -9,6 +9,8 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import tachiyomi.core.common.preference.Preference
 
@@ -91,12 +93,33 @@ class DomainForwarding(
 
 internal data class ForwardedOriginHost(val host: String)
 
+/** Marks plugin-owned media/subresource traffic for plugin domain forwarding without JS-only rate limiting. */
+object PluginDomainForwardingOrigin
+
+private class PluginDomainForwardingOriginInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(
+        chain.request().newBuilder()
+            .tag(PluginDomainForwardingOrigin::class.java, PluginDomainForwardingOrigin)
+            .build(),
+    )
+}
+
+fun OkHttpClient.markPluginDomainForwarding(): OkHttpClient = newBuilder()
+    .apply { interceptors().add(0, PluginDomainForwardingOriginInterceptor()) }
+    .build()
+
+val Request.isPluginDomainForwarding: Boolean
+    get() = tag(PluginDomainForwardingOrigin::class.java) != null
+
 internal class DomainForwardingInterceptor(
     private val domainForwarding: DomainForwarding,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val url = domainForwarding.rewrite(request.url, request.isJsPluginOrigin)
+        val url = domainForwarding.rewrite(
+            request.url,
+            request.isJsPluginOrigin || request.isPluginDomainForwarding,
+        )
         if (url == request.url) return chain.proceed(request)
         val rewritten = request.newBuilder()
             .url(url)
