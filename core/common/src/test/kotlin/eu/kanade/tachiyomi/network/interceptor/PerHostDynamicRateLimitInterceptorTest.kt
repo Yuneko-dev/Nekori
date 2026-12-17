@@ -102,7 +102,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     fun `paces the second request to a host once the single default permit is used`() {
         val interceptor = createInterceptor()
 
-        specs["example.com"] = RateLimitSpec(delayMillis = 100L)
+        specs["example.com"] = RateLimitSpec(delayMillis = 700L)
         // With the default permits=1, the very first request to a host has an empty window
         // and goes through immediately - there's nothing to wait on yet.
         val e1 = measureMillis { interceptor.intercept(fakeChain("https://example.com/a")) }
@@ -112,14 +112,14 @@ class PerHostDynamicRateLimitInterceptorTest {
         val e2 = measureMillis { interceptor.intercept(fakeChain("https://example.com/b")) }
 
         (e1 < 500L) shouldBe true
-        // Threshold leaves slack below the configured 100ms for OS scheduling jitter.
-        (e2 >= 60L) shouldBe true
+        // Threshold leaves slack below the configured 700ms for OS scheduling jitter.
+        (e2 >= 500L) shouldBe true
     }
 
     @Test
     fun `with js-plugin-only on, app requests skip pacing while plugin requests still pay it`() {
         val interceptor = createInterceptor()
-        specs["example.com"] = RateLimitSpec(delayMillis = 200L)
+        specs["example.com"] = RateLimitSpec(delayMillis = 700L)
         jsPluginOnlyFlag = true
 
         // Chains are built up front: creating a mock costs more wall-clock time than the pacing
@@ -135,13 +135,13 @@ class PerHostDynamicRateLimitInterceptorTest {
         val jsElapsed = measureMillis { interceptor.intercept(jsChain) }
 
         (appElapsed < 500L) shouldBe true
-        (jsElapsed >= 100L) shouldBe true
+        (jsElapsed >= 500L) shouldBe true
     }
 
     @Test
     fun `clearState drops tracked windows so a previously-paced host goes through immediately`() {
         val interceptor = createInterceptor()
-        specs["example.com"] = RateLimitSpec(delayMillis = 200L)
+        specs["example.com"] = RateLimitSpec(delayMillis = 700L)
 
         // Fill the single default permit's window so a normal call here would have to wait.
         interceptor.intercept(fakeChain("https://example.com/a"))
@@ -156,8 +156,8 @@ class PerHostDynamicRateLimitInterceptorTest {
     @Test
     fun `pruneToHosts drops state for hosts not kept but leaves kept hosts paced`() {
         val interceptor = createInterceptor()
-        specs["kept.com"] = RateLimitSpec(delayMillis = 200L)
-        specs["dropped.com"] = RateLimitSpec(delayMillis = 200L)
+        specs["kept.com"] = RateLimitSpec(delayMillis = 700L)
+        specs["dropped.com"] = RateLimitSpec(delayMillis = 700L)
 
         // Fill both hosts' single default permit so a normal second call to either would wait.
         interceptor.intercept(fakeChain("https://kept.com/a"))
@@ -169,13 +169,13 @@ class PerHostDynamicRateLimitInterceptorTest {
         val keptElapsed = measureMillis { interceptor.intercept(fakeChain("https://kept.com/b")) }
 
         (droppedElapsed < 500L) shouldBe true
-        (keptElapsed >= 100L) shouldBe true
+        (keptElapsed >= 500L) shouldBe true
     }
 
     @Test
     fun `an interactively bypassed host skips throttling even with a full window`() = runBlocking<Unit> {
         val host = "example.com"
-        specs[host] = RateLimitSpec(delayMillis = 200L)
+        specs[host] = RateLimitSpec(delayMillis = 700L)
         val interceptor = createInterceptor()
 
         // Fill the single default permit's window so a normal call here would have to wait.
@@ -216,7 +216,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         specs["warmup.example.com"] = RateLimitSpec(delayMillis = 1L)
         interceptor.intercept(fakeChain("https://warmup.example.com/w"))
 
-        specs["example.com"] = RateLimitSpec(delayMillis = 200L, permits = 3)
+        specs["example.com"] = RateLimitSpec(delayMillis = 700L, permits = 3)
         val burst = measureMillis {
             repeat(3) { interceptor.intercept(fakeChain("https://example.com/$it")) }
         }
@@ -225,13 +225,13 @@ class PerHostDynamicRateLimitInterceptorTest {
         // The first 3 requests fit within the burst capacity and shouldn't wait meaningfully.
         (burst < 500L) shouldBe true
         // The 4th exceeds the burst capacity and must wait out the window (with slack below
-        // the configured 200ms for OS scheduling jitter).
-        (fourth >= 150L) shouldBe true
+        // the configured 700ms for OS scheduling jitter).
+        (fourth >= 500L) shouldBe true
     }
 
     @Test
     fun `different hosts are not serialized against each other`() {
-        specs["a.example.com"] = RateLimitSpec(delayMillis = 300L)
+        specs["a.example.com"] = RateLimitSpec(delayMillis = 700L)
         specs["b.example.com"] = RateLimitSpec.NONE
         val interceptor = createInterceptor()
 
@@ -345,7 +345,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     fun `download-only paces chapters but bypasses concurrent app and plugin requests`() = runBlocking<Unit> {
         downloadsOnlyFlag = true
         val host = "example.com"
-        specs[host] = RateLimitSpec(delayMillis = 300L, permits = 2)
+        specs[host] = RateLimitSpec(delayMillis = 700L, permits = 2)
         val interceptor = createInterceptor()
         val chains = listOf(false, true).map { fakeChain("https://$host/browse", fromJsPlugin = it) }
 

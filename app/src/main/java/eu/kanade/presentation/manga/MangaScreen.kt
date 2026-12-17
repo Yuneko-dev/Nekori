@@ -368,7 +368,7 @@ private fun MangaScreenSmallImpl(
         listState = chapterListState,
         items = listItem,
         headerCount = chapterScrollHeaderCount(tablet = false, sectionNavigation = state.sectionNames.size > 1),
-        nextUnreadId = { chapters.getNextUnread(state.manga)?.id },
+        nextUnreadId = { chapters.getNextUnread(state.manga, state.downloadedOnly)?.id },
         onNoTarget = { context.toast(TDMR.strings.manga_no_unread_chapter) },
     )
 
@@ -690,7 +690,7 @@ fun MangaScreenLargeImpl(
         listState = chapterListState,
         items = listItem,
         headerCount = chapterScrollHeaderCount(tablet = true, sectionNavigation = state.sectionNames.size > 1),
-        nextUnreadId = { chapters.getNextUnread(state.manga)?.id },
+        nextUnreadId = { chapters.getNextUnread(state.manga, state.downloadedOnly)?.id },
         onNoTarget = { context.toast(TDMR.strings.manga_no_unread_chapter) },
     )
 

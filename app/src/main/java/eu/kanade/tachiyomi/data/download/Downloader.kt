@@ -128,7 +128,7 @@ class Downloader @Inject internal constructor(
     private var downloaderJob: Job? = null
 
     @Volatile
-    private var editingQueue = false
+    private var running = false
 
     private val nextRunId = AtomicLong(0L)
     private var activeRunId: Long = 0L
@@ -145,7 +145,7 @@ class Downloader @Inject internal constructor(
      * Whether the downloader is running.
      */
     val isRunning: Boolean
-        get() = editingQueue || isJobActive
+        get() = running
 
     /**
      * Whether the downloader is paused
@@ -169,7 +169,11 @@ class Downloader @Inject internal constructor(
      * @return a run ID if the downloader is started, null otherwise.
      */
     suspend fun start(): Long? = lock.withLock {
-        if (startLocked()) nextRunId.incrementAndGet().also { activeRunId = it } else null
+        if (isJobActive || startLocked()) {
+            nextRunId.incrementAndGet().also { activeRunId = it }
+        } else {
+            null
+        }
     }
 
     /**
@@ -182,8 +186,10 @@ class Downloader @Inject internal constructor(
 
     // Download jobs check this under the lock: by the time they get it, chapters may have been queued or the
     // downloader stopped and started again, and that newer run must not be stopped
-    private suspend fun stopIfFinished(owner: Job) = lock.withLock {
-        if (downloaderJob === owner && owner.isActive && areAllDownloadsFinished()) stopLocked()
+    private suspend fun stopIfFinished(owner: Job) = withContext(NonCancellable) {
+        lock.withLock {
+            if (downloaderJob === owner && owner.isActive && areAllDownloadsFinished()) stopLocked()
+        }
     }
 
     /**
@@ -202,6 +208,7 @@ class Downloader @Inject internal constructor(
     suspend fun clearQueue() = lock.withLock {
         cancelDownloaderJob()
         activeRunId = 0L
+        running = false
 
         internalClearQueue()
         isPaused = false
@@ -233,6 +240,9 @@ class Downloader @Inject internal constructor(
         }
 
         val pending = queueState.value.filter { it.status != Download.State.DOWNLOADED }
+        if (pending.isEmpty()) {
+            return false
+        }
         pending.forEach {
             if (it.status != Download.State.QUEUE) it.status = Download.State.QUEUE
             // Clear previous errors when retrying.
@@ -242,13 +252,15 @@ class Downloader @Inject internal constructor(
         isPaused = false
 
         launchDownloaderJob()
+        running = true
 
-        return pending.isNotEmpty()
+        return true
     }
 
     private fun stopLocked(reason: String? = null) {
         cancelDownloaderJob()
         activeRunId = 0L
+        running = false
         queueState.value
             .filter { it.status == Download.State.DOWNLOADING }
             .forEach { it.status = Download.State.ERROR }
@@ -996,17 +1008,16 @@ class Downloader @Inject internal constructor(
 
     private suspend inline fun editQueue(edit: () -> Unit) = lock.withLock {
         val wasRunning = isJobActive
-        if (wasRunning) editingQueue = true
         try {
             if (wasRunning) pauseLocked()
 
             edit()
 
             if (wasRunning) {
-                if (queueState.value.isEmpty()) stopLocked() else startLocked()
+                if (queueState.value.isEmpty() || !startLocked()) stopLocked()
             }
         } finally {
-            editingQueue = false
+            if (wasRunning && !isJobActive) running = false
         }
     }
 

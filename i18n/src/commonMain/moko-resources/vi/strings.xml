@@ -914,4 +914,15 @@
     <string name="downloading_with_progress">Đang tải xuống… (%d%%)</string>
     <string name="pref_filter_update_categories_details">Các cập nhật trong các danh mục bị loại trừ sẽ không được hiển thị ngay cả khi chúng cũng nằm trong bất kỳ danh mục nào được bao gồm.</string>
     <string name="pref_filter_upcoming_categories_details">Các tựa sách thuộc các danh mục bị loại trừ sẽ không được hiển thị, ngay cả khi chúng cũng nằm trong bất kỳ danh mục nào được bao gồm.</string>
+    <string name="app_migrating_title">Đang hoàn tất cập nhật</string>
+    <string name="app_migrating_summary">Đang chuẩn bị dữ liệu sau khi cập nhật. Quá trình này có thể mất vài phút, vui lòng giữ ứng dụng mở.</string>
+    <string name="pref_time_format">Định dạng giờ</string>
+    <string name="follow_system">Theo hệ thống</string>
+    <string name="follow_language">Theo ngôn ngữ</string>
+    <string name="time_24_hours">24 giờ</string>
+    <string name="time_12_hours">12 giờ</string>
+    <string name="update_check_skip">Bỏ qua phiên bản này</string>
+    <string name="update_check_skip_title">Bỏ qua %s?</string>
+    <string name="update_check_skip_message">Bản cập nhật thường chứa sửa lỗi và cải thiện bảo mật. Bạn sẽ không nhận lại thông báo cho phiên bản này nữa, nhưng vẫn sẽ được thông báo khi có phiên bản mới hơn.</string>
+    <string name="information_webview_crashed">WebView đã ngừng hoạt động và trang đã bị đóng</string>
 </resources>
