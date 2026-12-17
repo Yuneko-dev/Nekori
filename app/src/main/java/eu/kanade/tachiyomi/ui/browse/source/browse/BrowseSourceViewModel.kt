@@ -40,6 +40,7 @@ import eu.kanade.tachiyomi.source.model.FilterSuggestion
 import eu.kanade.tachiyomi.util.removeCovers
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -64,7 +65,9 @@ import mihon.domain.source.CanonicalPluginPresets
 import mihon.presentation.source.PluginSuggestions
 import mihon.source.model.CanonicalPluginInputs
 import mihon.source.model.PluginBrowseState
+import mihon.source.model.PluginHomepage
 import mihon.source.model.PluginHomepageAction
+import mihon.source.model.PluginHomepageEntry
 import mihon.source.model.PluginInputKind
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
@@ -158,6 +161,7 @@ class BrowseSourceViewModel(
         private set
     private var pluginLoadJob: Job? = null
     private var failedFilterStamp: Long? = null
+    private var rawPluginHomepage: PluginHomepage? = null
 
     @Volatile
     private var loadedContextStamp: Long? = null
@@ -283,7 +287,7 @@ class BrowseSourceViewModel(
                 val stamp = plugin.contextStamp(sessionId)
                 // A filter-only retry must not restart an unfiltered pager or reuse a stale homepage.
                 val homepage = if (retry != null && stamp == failedFilterStamp) {
-                    retry.homepage
+                    rawPluginHomepage ?: retry.homepage
                 } else {
                     if (retry != null) state.update { it.copy(pluginLoading = true) }
                     withIOContext { plugin.readHomepage(sessionId) }
@@ -294,6 +298,8 @@ class BrowseSourceViewModel(
                     currentCoroutineContext().ensureActive()
                     check(stamp == plugin.contextStamp(sessionId)) { "Source context changed during input loading" }
                     synchronized(filterInitializationLock) {
+                        rawPluginHomepage = homepage
+                        val visibleHomepage = visiblePluginHomepage(homepage, hideCustomHomepageChips())
                         val current = state.value
                         val previous = current.pluginBrowse
                         // A failed refresh never silently widens a previously filtered search.
@@ -307,7 +313,7 @@ class BrowseSourceViewModel(
                                 else -> null // Ordinary row open is neutral, never an invented Popular action.
                             }
                             PluginBrowseState.initial(
-                                homepage,
+                                visibleHomepage,
                                 inputs,
                                 (current.listing as? Listing.Search)?.query,
                                 preferred,
@@ -317,7 +323,7 @@ class BrowseSourceViewModel(
                                 inputs,
                                 CanonicalPluginPresets.encode(previous.inputs, values),
                             )
-                            val action = homepage.initialAction(previous.rememberedAction)
+                            val action = visibleHomepage.initialAction(previous.rememberedAction)
                             val old = previous.request
                             val applied = old?.filters?.takeUnless { previous.filtersNeedReview }?.let(::retain)
                             val review = previous.filtersNeedReview || (
@@ -331,7 +337,7 @@ class BrowseSourceViewModel(
                                 else -> action?.let { SubmittedPluginListing.Homepage(it, applied?.values) }
                             }
                             previous.copy(
-                                homepage = homepage,
+                                homepage = visibleHomepage,
                                 inputs = inputs,
                                 request = request,
                                 rememberedAction = action,
@@ -434,6 +440,56 @@ class BrowseSourceViewModel(
         plugin.copy(filtersNeedReview = true)
     }
 
+    private fun hideCustomHomepageChips(): Boolean =
+        sourceId.toString() in sourcePreferences.hideCustomHomepageChipsSources().get()
+
+    private fun visiblePluginHomepage(raw: PluginHomepage, hideCustom: Boolean): PluginHomepage =
+        if (hideCustom) {
+            PluginHomepage(raw.entries.filterNot { it is PluginHomepageEntry.Custom }.toPersistentList())
+        } else {
+            raw
+        }
+
+    private fun applyHideCustomHomepageChips(hideCustom: Boolean) {
+        val shouldResetPager = synchronized(filterInitializationLock) {
+            val raw = rawPluginHomepage ?: return
+            val current = state.value
+            val previous = current.pluginBrowse ?: return
+            val visibleHomepage = visiblePluginHomepage(raw, hideCustom)
+            val oldRequest = previous.request
+            val (nextRequest, nextRememberedAction) = when {
+                hideCustom && oldRequest is SubmittedPluginListing.Homepage &&
+                    oldRequest.action is PluginHomepageAction.Custom -> {
+                    val fallback = visibleHomepage.initialAction(null)
+                    fallback?.let { SubmittedPluginListing.Homepage(it, oldRequest.filters) } to fallback
+                }
+                !hideCustom && oldRequest == null -> {
+                    val recovered = visibleHomepage.initialAction(previous.rememberedAction)
+                    recovered?.let { SubmittedPluginListing.Homepage(it) } to recovered
+                }
+                else -> {
+                    val remembered = if (hideCustom && previous.rememberedAction is PluginHomepageAction.Custom) {
+                        visibleHomepage.initialAction(null)
+                    } else {
+                        previous.rememberedAction
+                    }
+                    oldRequest to remembered
+                }
+            }
+            val next = previous.copy(
+                homepage = visibleHomepage,
+                request = nextRequest,
+                rememberedAction = nextRememberedAction,
+            )
+            if (next == previous) return
+            state.value = current.copy(pluginBrowse = next)
+            nextRequest != oldRequest
+        }
+        if (shouldResetPager) {
+            resetPluginPager()
+        }
+    }
+
     private fun resetPluginPager() {
         _initialPage.value = 1L
         _targetEndPage.value = null
@@ -496,6 +552,14 @@ class BrowseSourceViewModel(
         }
 
         if (source is JsSource) {
+            viewModelScope.launch {
+                sourcePreferences.hideCustomHomepageChipsSources().changes()
+                    .map { sourceId.toString() in it }
+                    .distinctUntilChanged()
+                    .collect { hideCustom ->
+                        applyHideCustomHomepageChips(hideCustom)
+                    }
+            }
             reloadPluginInputs()
         } else if (source is CatalogueSource) {
             val initialState = state.value

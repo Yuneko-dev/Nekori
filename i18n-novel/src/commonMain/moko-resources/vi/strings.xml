@@ -1172,6 +1172,8 @@
     <!-- Browse: source preferences -->
     <string name="source_pref_reverse_chapter_list_title">Đảo ngược danh sách chương</string>
     <string name="source_pref_reverse_chapter_list_summary">Đảo ngược thứ tự chương được lấy từ nguồn này</string>
+    <string name="source_pref_hide_custom_homepage_chips_title">Ẩn các thẻ tùy chỉnh trên trang chủ</string>
+    <string name="source_pref_hide_custom_homepage_chips_summary">Chỉ hiển thị thẻ Phổ biến và Mới nhất khi duyệt nguồn</string>
 
 
     <!-- Browse: source browsing -->

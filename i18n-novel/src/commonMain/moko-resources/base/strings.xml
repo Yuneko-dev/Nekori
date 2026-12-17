@@ -1324,6 +1324,8 @@
     <!-- Browse: source preferences -->
     <string name="source_pref_reverse_chapter_list_title">Reverse chapter list</string>
     <string name="source_pref_reverse_chapter_list_summary">Reverse the order of chapters fetched from this source</string>
+    <string name="source_pref_hide_custom_homepage_chips_title">Hide custom homepage chips</string>
+    <string name="source_pref_hide_custom_homepage_chips_summary">Show only Popular and Latest tabs on the browse screen</string>
 
 
     <!-- Browse: source browsing -->

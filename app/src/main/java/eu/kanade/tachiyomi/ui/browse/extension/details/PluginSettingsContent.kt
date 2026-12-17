@@ -64,8 +64,15 @@ internal fun PluginSettingsContent(
     val context = LocalContext.current
     val state by model.state.collectAsState()
     val preferences = remember(context) { context.appGraph.libraryPreferences }
+    val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
     val reversed by preferences.reversedChapterSources.changes().collectAsState(
         preferences.reversedChapterSources.get(),
+    )
+    val hideCustomHomepageChipsPref = remember(sourcePreferences) {
+        sourcePreferences.hideCustomHomepageChipsSources()
+    }
+    val hideCustomHomepageChips by hideCustomHomepageChipsPref.changes().collectAsState(
+        hideCustomHomepageChipsPref.get(),
     )
     ScrollbarLazyColumn(contentPadding = padding) {
         item {
@@ -86,6 +93,19 @@ internal fun PluginSettingsContent(
                 title = stringResource(TDMR.strings.domain_forwarding_title),
                 subtitle = stringResource(TDMR.strings.domain_forwarding_plugin_summary),
                 onPreferenceClick = state.baseUrl?.let { { onForwarding(it) } },
+            )
+        }
+        item {
+            SwitchPreferenceWidget(
+                title = stringResource(TDMR.strings.source_pref_hide_custom_homepage_chips_title),
+                subtitle = stringResource(TDMR.strings.source_pref_hide_custom_homepage_chips_summary),
+                checked = sourceId.toString() in hideCustomHomepageChips,
+                onCheckedChanged = { checked ->
+                    val sources = hideCustomHomepageChipsPref.get()
+                    hideCustomHomepageChipsPref.set(
+                        if (checked) sources + sourceId.toString() else sources - sourceId.toString(),
+                    )
+                },
             )
         }
         when {

@@ -39,6 +39,9 @@ class SourcePreferences(
 
     val pinnedSources: Preference<Set<String>> = preferenceStore.getStringSet("pinned_catalogues", emptySet())
 
+    fun hideCustomHomepageChipsSources(): Preference<Set<String>> =
+        preferenceStore.getStringSet("pref_hide_custom_homepage_chips_sources", emptySet())
+
     /**
      * Format: { "$group_name|$sourceid" }
      */

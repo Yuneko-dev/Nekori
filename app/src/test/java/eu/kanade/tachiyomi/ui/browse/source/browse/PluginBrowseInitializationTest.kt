@@ -18,6 +18,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -41,6 +43,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.source.service.SourceManager
@@ -60,7 +64,32 @@ class PluginBrowseInitializationTest {
         PluginInputSchemaKind.FILTER,
     )
 
-    private val store = InMemoryPreferenceStore()
+    // InMemoryPreferenceStore.changes() only emits once; mirror AndroidPreferenceStore reactivity for string sets.
+    private class ReactivePreferenceStore(
+        private val delegate: InMemoryPreferenceStore = InMemoryPreferenceStore(),
+    ) : PreferenceStore by delegate {
+        private val stringSetFlows = mutableMapOf<String, MutableStateFlow<Set<String>>>()
+
+        override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> {
+            val backing = delegate.getStringSet(key, defaultValue)
+            val flow = stringSetFlows.getOrPut(key) { MutableStateFlow(backing.get()) }
+            return object : Preference<Set<String>> by backing {
+                override fun set(value: Set<String>) {
+                    backing.set(value)
+                    flow.value = value
+                }
+
+                override fun delete() {
+                    backing.delete()
+                    flow.value = defaultValue
+                }
+
+                override fun changes(): Flow<Set<String>> = flow
+            }
+        }
+    }
+
+    private val store = ReactivePreferenceStore()
     private val preferences = SourcePreferences(store)
     private val source = mockk<JsSource>(relaxed = true)
 
@@ -531,6 +560,192 @@ class PluginBrowseInitializationTest {
                 coVerify(exactly = 1) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
             } finally {
                 model.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `hide custom homepage chips defaults off and shows popular latest and custom entries`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val homepage = PluginHomepage(
+            persistentListOf(
+                PluginHomepageEntry.Popular,
+                PluginHomepageEntry.Latest,
+                PluginHomepageEntry.Custom("Top", "top"),
+            ),
+        )
+        coEvery { source.readHomepage("workflow") } returns homepage
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+        val model = model()
+        try {
+            val loaded = awaitIo { model.state.first { it.filtersInitialized } }
+            val plugin = loaded.pluginBrowse!!
+            assertEquals(homepage, plugin.homepage)
+            assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Popular), plugin.request)
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `cold open with hide custom homepage chips enabled filters custom chips and selects first standard tab`() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            preferences.hideCustomHomepageChipsSources().set(setOf("42"))
+            val rawHomepage = PluginHomepage(
+                persistentListOf(
+                    PluginHomepageEntry.Custom("Featured", "featured"),
+                    PluginHomepageEntry.Popular,
+                    PluginHomepageEntry.Latest,
+                ),
+            )
+            coEvery { source.readHomepage("workflow") } returns rawHomepage
+            coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+            val model = model()
+            try {
+                val loaded = awaitIo { model.state.first { it.filtersInitialized } }
+                val plugin = loaded.pluginBrowse!!
+                assertEquals(
+                    PluginHomepage(persistentListOf(PluginHomepageEntry.Popular, PluginHomepageEntry.Latest)),
+                    plugin.homepage,
+                )
+                assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Popular), plugin.request)
+                assertEquals(PluginHomepageAction.Popular, plugin.rememberedAction)
+            } finally {
+                model.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `toggling hide custom homepage chips on while on standard tab or search does not reset pager`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val rawHomepage = PluginHomepage(
+            persistentListOf(
+                PluginHomepageEntry.Custom("Top", "top"),
+                PluginHomepageEntry.Popular,
+                PluginHomepageEntry.Latest,
+            ),
+        )
+        val filteredHomepage = PluginHomepage(
+            persistentListOf(PluginHomepageEntry.Popular, PluginHomepageEntry.Latest),
+        )
+        coEvery { source.readHomepage("workflow") } returns rawHomepage
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+        val model = model()
+        try {
+            awaitIo { model.state.first { it.filtersInitialized } }
+            model.selectPluginHomepage(PluginHomepageAction.Latest)
+            model.loadPageRange(3, 5)
+            val pagerBefore = model.mangaPagerFlowFlow.value
+
+            preferences.hideCustomHomepageChipsSources().set(setOf("42"))
+            val hidden = model.state.value.pluginBrowse!!
+            assertEquals(filteredHomepage, hidden.homepage)
+            assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Latest), hidden.request)
+            assertEquals(PluginHomepageAction.Latest, hidden.rememberedAction)
+            assertEquals(3L, model.initialPage.value)
+            assertEquals(5, model.targetEndPage.value)
+            assertEquals(pagerBefore, model.mangaPagerFlowFlow.value)
+
+            // Toggling OFF restores custom chips immediately without re-fetching plugin.homepage.
+            preferences.hideCustomHomepageChipsSources().set(emptySet())
+            val restored = model.state.value.pluginBrowse!!
+            assertEquals(rawHomepage, restored.homepage)
+            assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Latest), restored.request)
+            assertEquals(3L, model.initialPage.value)
+            assertEquals(5, model.targetEndPage.value)
+
+            // While searching after a custom tab, hiding updates rememberedAction without resetting search pager.
+            model.selectPluginHomepage(PluginHomepageAction.Custom("top"))
+            model.search("hero")
+            model.loadPageRange(2, 4)
+            preferences.hideCustomHomepageChipsSources().set(setOf("42"))
+            val searchState = model.state.value.pluginBrowse!!
+            assertEquals(filteredHomepage, searchState.homepage)
+            assertEquals(SubmittedPluginListing.Search("hero"), searchState.request)
+            assertEquals(PluginHomepageAction.Popular, searchState.rememberedAction)
+            assertEquals(2L, model.initialPage.value)
+            assertEquals(4, model.targetEndPage.value)
+            coVerify(exactly = 1) { source.readHomepage("workflow") }
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `hiding custom chips falls back from custom and recovers when shown again`() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val mixedHomepage = PluginHomepage(
+                persistentListOf(
+                    PluginHomepageEntry.Popular,
+                    PluginHomepageEntry.Latest,
+                    PluginHomepageEntry.Custom("Top", "top"),
+                ),
+            )
+            coEvery { source.readHomepage("workflow") } returns mixedHomepage
+            coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+            val mixedModel = model()
+            try {
+                awaitIo { mixedModel.state.first { it.filtersInitialized } }
+                mixedModel.selectPluginHomepage(PluginHomepageAction.Custom("top"))
+                mixedModel.loadPageRange(3, 5)
+                assertEquals(
+                    SubmittedPluginListing.Homepage(PluginHomepageAction.Custom("top")),
+                    mixedModel.state.value.pluginBrowse!!.request,
+                )
+
+                preferences.hideCustomHomepageChipsSources().set(setOf("42"))
+                val fallenBack = mixedModel.state.value.pluginBrowse!!
+                assertEquals(
+                    PluginHomepage(persistentListOf(PluginHomepageEntry.Popular, PluginHomepageEntry.Latest)),
+                    fallenBack.homepage,
+                )
+                assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Popular), fallenBack.request)
+                assertEquals(PluginHomepageAction.Popular, fallenBack.rememberedAction)
+                assertEquals(1L, mixedModel.initialPage.value)
+                assertNull(mixedModel.targetEndPage.value)
+            } finally {
+                mixedModel.viewModelScope.cancel()
+            }
+
+            // Custom-only plugin: hiding yields request == null; turning hide OFF recovers without re-fetching.
+            preferences.hideCustomHomepageChipsSources().set(emptySet())
+            val customOnlyHomepage = PluginHomepage(
+                persistentListOf(PluginHomepageEntry.Custom("Only", "only")),
+            )
+            coEvery { source.readHomepage("workflow") } returns customOnlyHomepage
+            val customOnlyModel = model()
+            try {
+                awaitIo { customOnlyModel.state.first { it.filtersInitialized } }
+                assertEquals(
+                    SubmittedPluginListing.Homepage(PluginHomepageAction.Custom("only")),
+                    customOnlyModel.state.value.pluginBrowse!!.request,
+                )
+                customOnlyModel.loadPageRange(4, 6)
+
+                preferences.hideCustomHomepageChipsSources().set(setOf("42"))
+                val emptyState = customOnlyModel.state.value.pluginBrowse!!
+                assertTrue(emptyState.homepage.entries.isEmpty())
+                assertNull(emptyState.request)
+                assertNull(emptyState.rememberedAction)
+                assertEquals(1L, customOnlyModel.initialPage.value)
+                assertNull(customOnlyModel.targetEndPage.value)
+
+                customOnlyModel.loadPageRange(2, 3)
+                preferences.hideCustomHomepageChipsSources().set(emptySet())
+                val recovered = customOnlyModel.state.value.pluginBrowse!!
+                assertEquals(customOnlyHomepage, recovered.homepage)
+                assertEquals(SubmittedPluginListing.Homepage(PluginHomepageAction.Custom("only")), recovered.request)
+                assertEquals(PluginHomepageAction.Custom("only"), recovered.rememberedAction)
+                assertEquals(1L, customOnlyModel.initialPage.value)
+                assertNull(customOnlyModel.targetEndPage.value)
+                coVerify(exactly = 2) { source.readHomepage("workflow") }
+            } finally {
+                customOnlyModel.viewModelScope.cancel()
                 Dispatchers.resetMain()
             }
         }
