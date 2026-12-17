@@ -46,7 +46,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -67,6 +69,7 @@ import tachiyomi.domain.storage.service.StoragePreferences
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Manages JavaScript plugins from LNReader-compatible repositories.
@@ -105,6 +108,7 @@ class JsPluginManager(
     internal companion object {
         private const val CUSTOM_JS_KIND = "js"
         private const val CUSTOM_CSS_KIND = "css"
+        private const val SCAN_CONCURRENCY = 4
         private val CUSTOM_ASSET_FILE = Regex("""^[0-9a-f]{64}\.custom[.-](js|css)$""")
 
         // A plugin can return a promise that never settles. Only our own deadline is
@@ -135,8 +139,10 @@ class JsPluginManager(
         }
 
         /** Decode only the package-normalized, versioned V3 catalog envelope. */
-        internal fun decodeCanonicalCatalog(body: String): List<JsPlugin> {
-            val envelope = Json.decodeFromString<JsPluginCatalogCache>(body)
+        internal fun decodeCanonicalCatalog(body: String): List<JsPlugin> =
+            validateCanonicalCatalogEnvelope(Json.decodeFromString<JsPluginCatalogCache>(body))
+
+        private fun validateCanonicalCatalogEnvelope(envelope: JsPluginCatalogCache): List<JsPlugin> {
             require(envelope.schemaVersion == 1) { "Unsupported plugin catalog schema" }
             return envelope.items.onEach(::validateCanonicalCatalogPlugin)
         }
@@ -165,7 +171,7 @@ class JsPluginManager(
 
         internal fun decodeAvailablePluginCache(body: String): List<JsPlugin> {
             val cached = Json.decodeFromString<JsPluginAvailableCache>(body)
-            val plugins = decodeCanonicalCatalog(Json.encodeToString(cached.catalog))
+            val plugins = validateCanonicalCatalogEnvelope(cached.catalog)
             val ids = plugins.mapTo(mutableSetOf()) { it.id }
             require(cached.host.keys.all { it in ids }) { "Unknown cached plugin repository association" }
             cached.host.values.forEach(::validateCanonicalDownloadUrl)
@@ -279,6 +285,7 @@ class JsPluginManager(
     }
 
     private val runtimeMetadata = java.util.concurrent.ConcurrentHashMap<String, JsRuntimeMetadata>()
+    private val inspectSequence = AtomicLong()
 
     // Cached predecessor only; the core's protected state verifies it. Never exported/restored.
     private val activationReceipts by lazy {
@@ -370,14 +377,14 @@ class JsPluginManager(
         cacheDir.mkdirs()
         loadRepositoriesFromPrefs()
         scope.launch {
-            loadInstalledPlugins()
+            loadInstalledPluginsSuspend()
             loadCachedPluginList()
         }
 
         storageManager.changes
             .onEach {
                 logcat(LogPriority.INFO) { "JsPluginManager: storage changed, reloading plugins" }
-                loadInstalledPlugins()
+                loadInstalledPluginsSuspend()
             }
             .launchIn(scope)
     }
@@ -403,13 +410,15 @@ class JsPluginManager(
             val cacheFile = File(cacheDir, "plugin_list_cache.json")
             if (cacheFile.exists()) {
                 val jsonString = cacheFile.readText()
-                val cached = json.parseToJsonElement(jsonString)
-                val plugins = if (cached is JsonObject && "catalog" in cached) {
-                    // Native bookkeeping never crosses the package boundary, even if its cache is invalid.
-                    decodeAvailablePluginCache(jsonString)
-                } else {
-                    runCatching { decodeCanonicalCatalog(jsonString) }.getOrNull()
-                        ?: normalizeCatalog(hermesRuntime, cached, allowEmpty = true)
+                val plugins = runCatching { decodeAvailablePluginCache(jsonString) }.getOrElse {
+                    val cached = json.parseToJsonElement(jsonString)
+                    if (cached is JsonObject && "catalog" in cached) {
+                        // Native bookkeeping never crosses the package boundary, even if its cache is invalid.
+                        decodeAvailablePluginCache(jsonString)
+                    } else {
+                        runCatching { decodeCanonicalCatalog(jsonString) }.getOrNull()
+                            ?: normalizeCatalog(hermesRuntime, cached, allowEmpty = true)
+                    }
                 }
                 // A live refresh can finish while the installed scan or cache decoding is still running.
                 catalogState.update { current ->
@@ -946,7 +955,9 @@ class JsPluginManager(
             check(result == "null") { "Invalid initial artifact acknowledgement" }
             metadata
         }
-        if (!activationReceipts.edit().putString(plugin.id, fingerprint).commit()) {
+        if (activationReceipts.getString(plugin.id, null) != fingerprint &&
+            !activationReceipts.edit().putString(plugin.id, fingerprint).commit()
+        ) {
             logcat(LogPriority.WARN) { "Could not cache verified plugin predecessor" }
         }
         return fingerprint to attached
@@ -978,7 +989,7 @@ class JsPluginManager(
         validateId: Boolean,
         lang: String? = null,
     ): JsRuntimeMetadata {
-        val runtimeKey = "inspect:$pluginId:${System.nanoTime()}"
+        val runtimeKey = "inspect:$pluginId:${inspectSequence.incrementAndGet()}"
         return try {
             loadPluginMetadata(pluginId, code, runtimeKey, validateId, lang)
         } finally {
@@ -1120,217 +1131,350 @@ class JsPluginManager(
 
     // Private helpers
 
-    private fun loadInstalledPlugins() {
-        scope.launch {
-            pluginMutationMutex.withLock {
-                val scanStartNs = System.nanoTime()
-                var dirListMs = 0L
-                var rnStartMs = 0L
-                var pluginsMs = 0L
-                var readIoNs = 0L
-                var inspectNs = 0L
-                var attachNs = 0L
-                var rebuildMs = 0L
-                var slowestPluginId = "none"
-                var slowestPluginMs = 0L
-                var loadedCount = 0
-                var verifiedCount = 0
-                val unavailable = linkedSetOf<String>()
-                var completed = false
-                try {
-                    val dirStartNs = System.nanoTime()
-                    val dir = pluginsDir ?: run {
-                        unavailable += "storage"
-                        return@launch
-                    }
-                    val files = dir.listFiles()?.toList() ?: run {
-                        unavailable += "storage"
-                        return@launch
-                    }
-                    dirListMs = (System.nanoTime() - dirStartNs) / 1_000_000
-                    val jsonByName = files.filter { it.name?.endsWith(".json") == true }
-                        .associateBy { it.name?.substringBeforeLast(".") }
-                    val rnStartNs = System.nanoTime()
-                    val runtimeAvailable = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
-                        .onFailure {
-                            if (it is CancellationException) throw it
-                            logcat(LogPriority.ERROR, it) { "JS runtime unavailable; canonical cache fallback only" }
+    private sealed interface PreloadedPlugin {
+        val fileId: String
+        val readNs: Long
+
+        data class Ready(
+            override val fileId: String,
+            val file: UniFile,
+            val code: String,
+            val rawCache: String?,
+            val canonical: JsPluginMetadataCache?,
+            val icon: ByteArray?,
+            override val readNs: Long,
+        ) : PreloadedPlugin
+
+        data class Failed(
+            override val fileId: String,
+            val error: Exception,
+            override val readNs: Long,
+        ) : PreloadedPlugin
+    }
+
+    private data class PluginScanOutcome(
+        val fileId: String,
+        val installed: InstalledJsPlugin?,
+        val unavailable: Boolean,
+        val readNs: Long,
+        val inspectNs: Long,
+        val attachNs: Long,
+        val totalMs: Long,
+    )
+
+    private suspend fun loadInstalledPluginsSuspend() {
+        pluginMutationMutex.withLock {
+            val scanStartNs = System.nanoTime()
+            var dirListMs = 0L
+            var rnStartMs = 0L
+            var preloadAndRnMs = 0L
+            var pluginsMs = 0L
+            var readIoNs = 0L
+            var inspectNs = 0L
+            var attachNs = 0L
+            var rebuildMs = 0L
+            var slowestPluginId = "none"
+            var slowestPluginMs = 0L
+            var loadedCount = 0
+            var verifiedCount = 0
+            val unavailable = linkedSetOf<String>()
+            var completed = false
+            try {
+                val dirStartNs = System.nanoTime()
+                val dir = pluginsDir ?: run {
+                    unavailable += "storage"
+                    return@withLock
+                }
+                val files = dir.listFiles()?.toList() ?: run {
+                    unavailable += "storage"
+                    return@withLock
+                }
+                dirListMs = (System.nanoTime() - dirStartNs) / 1_000_000
+                val filesByName = files.mapNotNull { file -> file.name?.let { it to file } }.toMap()
+                val jsFiles = files.filter {
+                    it.name?.endsWith(".js") == true && !isCustomAssetFileName(it.name.orEmpty())
+                }
+                val previousInstalledById = _installedPlugins.value.associateBy { it.plugin.id }
+
+                val plugins = if (jsFiles.isEmpty()) {
+                    emptyList()
+                } else {
+                    val preloadStartNs = System.nanoTime()
+                    val ioSemaphore = Semaphore(SCAN_CONCURRENCY)
+                    val (runtimeAvailable, preloaded) = coroutineScope {
+                        val runtimeStartJob = async {
+                            val rnStartNs = System.nanoTime()
+                            val ok = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    logcat(LogPriority.ERROR, it) {
+                                        "JS runtime unavailable; canonical cache fallback only"
+                                    }
+                                }
+                                .isSuccess
+                            rnStartMs = (System.nanoTime() - rnStartNs) / 1_000_000
+                            ok
                         }
-                        .isSuccess
-                    rnStartMs = (System.nanoTime() - rnStartNs) / 1_000_000
-                    val pluginsStartNs = System.nanoTime()
-                    val plugins = files.filter {
-                        it.name?.endsWith(".js") == true && !isCustomAssetFileName(it.name.orEmpty())
-                    }.mapNotNull { file ->
-                        currentCoroutineContext().ensureActive()
-                        val fileId = file.name?.substringBeforeLast(".") ?: return@mapNotNull null
-                        val pluginStartNs = System.nanoTime()
-                        try {
-                            require(isSafePluginId(fileId)) { "Unsafe plugin filename" }
-                            val readStartNs = System.nanoTime()
-                            val code = file.readUtf8()
-                            require(code.isNotBlank()) { "Plugin code is empty" }
-                            val sidecar = jsonByName[fileId] ?: dir.findFile("$fileId.json.previous")
-                            val rawCache = sidecar?.readText()
-                            readIoNs += System.nanoTime() - readStartNs
-                            // Old bytes are interpreted only by the API and retained until conversion succeeds.
-                            val canonical = rawCache?.let {
-                                runCatching { decodeCanonicalMetadataCache(it) }.getOrNull()
+                        val preloadedJobs = jsFiles.mapNotNull { file ->
+                            val fileId = file.name?.substringBeforeLast(".") ?: return@mapNotNull null
+                            async {
+                                ioSemaphore.withPermit {
+                                    currentCoroutineContext().ensureActive()
+                                    val readStartNs = System.nanoTime()
+                                    try {
+                                        require(isSafePluginId(fileId)) { "Unsafe plugin filename" }
+                                        val code = file.readUtf8()
+                                        require(code.isNotBlank()) { "Plugin code is empty" }
+                                        val sidecar = filesByName["$fileId.json"]
+                                            ?: filesByName["$fileId.json.previous"]
+                                        val rawCache = sidecar?.readText()
+                                        // Old bytes are interpreted only by the API and retained until conversion succeeds.
+                                        val canonical = rawCache?.let {
+                                            runCatching { decodeCanonicalMetadataCache(it) }.getOrNull()
+                                        }
+                                        val icon = readInstalledIcon(fileId)
+                                        PreloadedPlugin.Ready(
+                                            fileId = fileId,
+                                            file = file,
+                                            code = code,
+                                            rawCache = rawCache,
+                                            canonical = canonical,
+                                            icon = icon,
+                                            readNs = System.nanoTime() - readStartNs,
+                                        )
+                                    } catch (error: Exception) {
+                                        if (error is CancellationException) throw error
+                                        PreloadedPlugin.Failed(
+                                            fileId = fileId,
+                                            error = error,
+                                            readNs = System.nanoTime() - readStartNs,
+                                        )
+                                    }
+                                }
                             }
-                            val cache = canonical ?: rawCache?.let { raw ->
-                                if (runtimeAvailable) {
-                                    runCatching { registrationCall { normalizeMetadataCache(raw) } }
-                                        .onFailure {
-                                            if (it is CancellationException) throw it
-                                            logcat(LogPriority.WARN) {
-                                                "Could not normalize plugin cache '$fileId' " +
-                                                    "(${it.javaClass.simpleName})"
+                        }
+                        runtimeStartJob.await() to preloadedJobs.awaitAll()
+                    }
+                    preloadAndRnMs = (System.nanoTime() - preloadStartNs) / 1_000_000
+
+                    val pluginsStartNs = System.nanoTime()
+                    val verifySemaphore = Semaphore(SCAN_CONCURRENCY)
+                    val outcomes = coroutineScope {
+                        preloaded.map { item ->
+                            async {
+                                verifySemaphore.withPermit {
+                                    currentCoroutineContext().ensureActive()
+                                    val pluginStartNs = System.nanoTime()
+                                    var pluginInspectNs = 0L
+                                    var pluginAttachNs = 0L
+                                    var isUnavailable = false
+                                    val fileId = item.fileId
+                                    val installed = try {
+                                        when (item) {
+                                            is PreloadedPlugin.Failed -> throw item.error
+                                            is PreloadedPlugin.Ready -> {
+                                                val cache = item.canonical ?: item.rawCache?.let { raw ->
+                                                    if (runtimeAvailable) {
+                                                        runCatching { registrationCall { normalizeMetadataCache(raw) } }
+                                                            .onFailure {
+                                                                if (it is CancellationException) throw it
+                                                                logcat(LogPriority.WARN) {
+                                                                    "Could not normalize plugin cache '$fileId' " +
+                                                                        "(${it.javaClass.simpleName})"
+                                                                }
+                                                            }
+                                                            .getOrNull()
+                                                    } else {
+                                                        null
+                                                    }
+                                                }
+                                                require(cache == null || cache.metadata.id == fileId) {
+                                                    "Plugin cache id does not match file"
+                                                }
+                                                val stored = cache?.toPlugin()
+                                                val inspectStartNs = System.nanoTime()
+                                                val engine = if (runtimeAvailable) {
+                                                    runCatching {
+                                                        inspectPlugin(
+                                                            item.code,
+                                                            fileId,
+                                                            validateId = true,
+                                                            lang = stored?.lang,
+                                                        )
+                                                    }.onFailure {
+                                                        if (it is CancellationException) throw it
+                                                        logcat(LogPriority.WARN, it) {
+                                                            "Runtime could not load '$fileId'"
+                                                        }
+                                                    }.getOrNull()
+                                                } else {
+                                                    null
+                                                }
+                                                pluginInspectNs = System.nanoTime() - inspectStartNs
+                                                var plugin = engine?.let { mergePluginMetadata(it.toPlugin(), stored) }
+                                                    ?: stored
+                                                if (plugin == null) {
+                                                    // A filename identifies pending work, never a fabricated source/name/language.
+                                                    isUnavailable = true
+                                                    previousInstalledById[fileId]
+                                                } else {
+                                                    val (cssFile, css) = loadCustomAsset(
+                                                        dir,
+                                                        plugin.customCSSFile,
+                                                        CUSTOM_CSS_KIND,
+                                                        plugin.assets.customCSSUrl,
+                                                        filesByName,
+                                                    )
+                                                    val (jsFile, js) = loadCustomAsset(
+                                                        dir,
+                                                        plugin.customJSFile,
+                                                        CUSTOM_JS_KIND,
+                                                        plugin.assets.customJSUrl,
+                                                        filesByName,
+                                                    )
+                                                    plugin = plugin.copy(customCSSFile = cssFile, customJSFile = jsFile)
+                                                    val effectiveMetadata = engine ?: cache?.metadata
+                                                        ?: error("Canonical metadata unavailable")
+                                                    // The icon is optional for discovery, but part of artifact identity.
+                                                    // Never fetch it on the startup path, hash substitute bytes or bypass verification.
+                                                    val icon = if (engine != null) item.icon else null
+                                                    val attachStartNs = System.nanoTime()
+                                                    val attachment = if (engine != null &&
+                                                        (icon != null || !requiresIcon(plugin, engine))
+                                                    ) {
+                                                        try {
+                                                            attachVerifiedArtifact(
+                                                                plugin,
+                                                                effectiveMetadata,
+                                                                item.code,
+                                                                js.takeIf { jsFile != null },
+                                                                css.takeIf { cssFile != null },
+                                                                icon,
+                                                                item.file,
+                                                            )
+                                                        } catch (_: RegistrationTimeout) {
+                                                            logcat(LogPriority.WARN) {
+                                                                "Plugin '$fileId' activation timed out; verify on use"
+                                                            }
+                                                            null
+                                                        }
+                                                    } else {
+                                                        null
+                                                    }
+                                                    pluginAttachNs = System.nanoTime() - attachStartNs
+                                                    val artifact = attachment?.first
+                                                    val canonicalCache = cacheFor(
+                                                        plugin,
+                                                        attachment?.second ?: effectiveMetadata,
+                                                    )
+                                                    if (attachment != null && canonicalCache != item.canonical &&
+                                                        (item.rawCache == null || cache != null)
+                                                    ) {
+                                                        try {
+                                                            persistScannedMetadata(
+                                                                dir,
+                                                                "$fileId.json",
+                                                                json.encodeToString(canonicalCache),
+                                                            )
+                                                        } catch (error: Exception) {
+                                                            if (error is CancellationException) throw error
+                                                            isUnavailable = true
+                                                            logcat(LogPriority.WARN, error) {
+                                                                "Keeping previous metadata for '$fileId'"
+                                                            }
+                                                        }
+                                                    }
+                                                    runtimeMetadata[plugin.id] = canonicalCache.metadata
+                                                    val pluginElapsedMs =
+                                                        (item.readNs + (System.nanoTime() - pluginStartNs)) / 1_000_000
+                                                    if (pluginElapsedMs >= 50L) {
+                                                        logcat(LogPriority.DEBUG) {
+                                                            "[Startup] JsPluginManager.plugin '$fileId': " +
+                                                                "${pluginElapsedMs}ms (verified=${attachment != null})"
+                                                        }
+                                                    }
+                                                    InstalledJsPlugin(
+                                                        plugin,
+                                                        item.code,
+                                                        plugin.version,
+                                                        plugin.repositoryUrl.orEmpty(),
+                                                        css,
+                                                        js,
+                                                        artifact,
+                                                        executionVerified = attachment != null,
+                                                    )
+                                                }
                                             }
                                         }
-                                        .getOrNull()
-                                } else {
-                                    null
-                                }
-                            }
-                            require(cache == null || cache.metadata.id == fileId) {
-                                "Plugin cache id does not match file"
-                            }
-                            val stored = cache?.toPlugin()
-                            val inspectStartNs = System.nanoTime()
-                            val engine = if (runtimeAvailable) {
-                                runCatching {
-                                    inspectPlugin(code, fileId, validateId = true, lang = stored?.lang)
-                                }.onFailure {
-                                    if (it is CancellationException) throw it
-                                    logcat(LogPriority.WARN, it) { "Runtime could not load '$fileId'" }
-                                }.getOrNull()
-                            } else {
-                                null
-                            }
-                            inspectNs += System.nanoTime() - inspectStartNs
-                            var plugin = engine?.let { mergePluginMetadata(it.toPlugin(), stored) } ?: stored
-                            if (plugin == null) {
-                                // A filename identifies pending work, never a fabricated source/name/language.
-                                unavailable += fileId
-                                return@mapNotNull _installedPlugins.value.firstOrNull { it.plugin.id == fileId }
-                            }
-                            val (cssFile, css) = loadCustomAsset(
-                                dir,
-                                plugin.customCSSFile,
-                                CUSTOM_CSS_KIND,
-                                plugin.assets.customCSSUrl,
-                            )
-                            val (jsFile, js) = loadCustomAsset(
-                                dir,
-                                plugin.customJSFile,
-                                CUSTOM_JS_KIND,
-                                plugin.assets.customJSUrl,
-                            )
-                            plugin = plugin.copy(customCSSFile = cssFile, customJSFile = jsFile)
-                            val effectiveMetadata = engine ?: cache?.metadata
-                                ?: error("Canonical metadata unavailable")
-                            // The icon is optional for discovery, but part of artifact identity.
-                            // Never fetch it on the startup path, hash substitute bytes or bypass verification.
-                            val icon = if (engine != null) readInstalledIcon(plugin.id) else null
-                            val attachStartNs = System.nanoTime()
-                            val attachment = if (engine != null && (icon != null || !requiresIcon(plugin, engine))) {
-                                try {
-                                    attachVerifiedArtifact(
-                                        plugin,
-                                        effectiveMetadata,
-                                        code,
-                                        js.takeIf { jsFile != null },
-                                        css.takeIf { cssFile != null },
-                                        icon,
-                                        file,
+                                    } catch (error: Exception) {
+                                        if (error is CancellationException) throw error
+                                        isUnavailable = true
+                                        logcat(LogPriority.ERROR, error) {
+                                            "Plugin '$fileId' temporarily unavailable"
+                                        }
+                                        if (runtimeAvailable) null else previousInstalledById[fileId]
+                                    }
+                                    val elapsedMs = (item.readNs + (System.nanoTime() - pluginStartNs)) / 1_000_000
+                                    PluginScanOutcome(
+                                        fileId = fileId,
+                                        installed = installed,
+                                        unavailable = isUnavailable,
+                                        readNs = item.readNs,
+                                        inspectNs = pluginInspectNs,
+                                        attachNs = pluginAttachNs,
+                                        totalMs = elapsedMs,
                                     )
-                                } catch (_: RegistrationTimeout) {
-                                    logcat(LogPriority.WARN) { "Plugin '$fileId' activation timed out; verify on use" }
-                                    null
-                                }
-                            } else {
-                                null
-                            }
-                            attachNs += System.nanoTime() - attachStartNs
-                            val artifact = attachment?.first
-                            val canonicalCache = cacheFor(plugin, attachment?.second ?: effectiveMetadata)
-                            if (attachment != null && canonicalCache != canonical &&
-                                (rawCache == null || cache != null)
-                            ) {
-                                try {
-                                    persistScannedMetadata(dir, "$fileId.json", json.encodeToString(canonicalCache))
-                                } catch (error: Exception) {
-                                    if (error is CancellationException) throw error
-                                    unavailable += fileId
-                                    logcat(LogPriority.WARN, error) { "Keeping previous metadata for '$fileId'" }
                                 }
                             }
-                            runtimeMetadata[plugin.id] = canonicalCache.metadata
-                            val pluginElapsedMs = (System.nanoTime() - pluginStartNs) / 1_000_000
-                            if (pluginElapsedMs >= slowestPluginMs) {
-                                slowestPluginMs = pluginElapsedMs
-                                slowestPluginId = fileId
-                            }
-                            if (pluginElapsedMs >= 50L) {
-                                logcat(LogPriority.DEBUG) {
-                                    "[Startup] JsPluginManager.plugin '$fileId': ${pluginElapsedMs}ms " +
-                                        "(verified=${attachment != null})"
-                                }
-                            }
-                            InstalledJsPlugin(
-                                plugin,
-                                code,
-                                plugin.version,
-                                plugin.repositoryUrl.orEmpty(),
-                                css,
-                                js,
-                                artifact,
-                                executionVerified = attachment != null,
-                            )
-                        } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            unavailable += fileId
-                            logcat(LogPriority.ERROR, error) { "Plugin '$fileId' temporarily unavailable" }
-                            if (runtimeAvailable) {
-                                null
-                            } else {
-                                _installedPlugins.value.firstOrNull { it.plugin.id == fileId }
-                            }
-                        }
+                        }.awaitAll()
                     }
                     pluginsMs = (System.nanoTime() - pluginsStartNs) / 1_000_000
-                    loadedCount = plugins.size
-                    verifiedCount = plugins.count { it.executionVerified }
-                    currentCoroutineContext().ensureActive()
-                    _isInitialized.value = false
-                    _installedPlugins.value = plugins
-                    val rebuildStartNs = System.nanoTime()
-                    rebuildSources(unavailable)
-                    rebuildMs = (System.nanoTime() - rebuildStartNs) / 1_000_000
-                    completed = true
-                    if (unavailable.isEmpty() && plugins.all { it.executionVerified }) cleanupCustomAssets(dir)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    unavailable += "storage"
-                    logcat(LogPriority.ERROR, error) { "Plugin registration scan failed" }
-                } finally {
-                    // Missing canonical identity is an incomplete registration scan, not an uninstall.
-                    currentCoroutineContext().ensureActive()
-                    _isInitialized.value = completed && unavailable.isEmpty()
-                    registrationState.value = Registration(_jsSources.value, _isInitialized.value)
-                    val totalScanMs = (System.nanoTime() - scanStartNs) / 1_000_000
-                    logcat(LogPriority.INFO) {
-                        "[Startup] JsPluginManager.scan: total=${totalScanMs}ms " +
-                            "(dirList=${dirListMs}ms, rnStart=${rnStartMs}ms, plugins=${pluginsMs}ms " +
-                            "[read=${readIoNs / 1_000_000}ms, inspect=${inspectNs / 1_000_000}ms, " +
-                            "attach=${attachNs / 1_000_000}ms], rebuild=${rebuildMs}ms, " +
-                            "count=$loadedCount, verified=$verifiedCount, unavailable=${unavailable.size}, " +
-                            "slowest=$slowestPluginId:${slowestPluginMs}ms)"
+                    outcomes.forEach { outcome ->
+                        if (outcome.unavailable) unavailable += outcome.fileId
+                        readIoNs += outcome.readNs
+                        inspectNs += outcome.inspectNs
+                        attachNs += outcome.attachNs
+                        if (outcome.totalMs >= slowestPluginMs) {
+                            slowestPluginMs = outcome.totalMs
+                            slowestPluginId = outcome.fileId
+                        }
                     }
-                    if (unavailable.isNotEmpty()) {
-                        logcat(LogPriority.WARN) { "Plugin registration pending: ${unavailable.joinToString()}" }
-                    }
+                    outcomes.mapNotNull { it.installed }
+                }
+
+                loadedCount = plugins.size
+                verifiedCount = plugins.count { it.executionVerified }
+                currentCoroutineContext().ensureActive()
+                _isInitialized.value = false
+                _installedPlugins.value = plugins
+                val rebuildStartNs = System.nanoTime()
+                rebuildSources(unavailable)
+                rebuildMs = (System.nanoTime() - rebuildStartNs) / 1_000_000
+                completed = true
+                if (unavailable.isEmpty() && plugins.all { it.executionVerified }) {
+                    cleanupCustomAssets(dir, existingFiles = files)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                unavailable += "storage"
+                logcat(LogPriority.ERROR, error) { "Plugin registration scan failed" }
+            } finally {
+                // Missing canonical identity is an incomplete registration scan, not an uninstall.
+                currentCoroutineContext().ensureActive()
+                _isInitialized.value = completed && unavailable.isEmpty()
+                registrationState.value = Registration(_jsSources.value, _isInitialized.value)
+                val totalScanMs = (System.nanoTime() - scanStartNs) / 1_000_000
+                logcat(LogPriority.INFO) {
+                    "[Startup] JsPluginManager.scan: total=${totalScanMs}ms " +
+                        "(dirList=${dirListMs}ms, preload+rn=${preloadAndRnMs}ms [rnStart=${rnStartMs}ms], " +
+                        "verify=${pluginsMs}ms [readSum=${readIoNs / 1_000_000}ms, " +
+                        "inspectSum=${inspectNs / 1_000_000}ms, attachSum=${attachNs / 1_000_000}ms], " +
+                        "rebuild=${rebuildMs}ms, count=$loadedCount, verified=$verifiedCount, " +
+                        "unavailable=${unavailable.size}, slowest=$slowestPluginId:${slowestPluginMs}ms)"
+                }
+                if (unavailable.isNotEmpty()) {
+                    logcat(LogPriority.WARN) { "Plugin registration pending: ${unavailable.joinToString()}" }
                 }
             }
         }
@@ -1584,8 +1728,9 @@ class JsPluginManager(
         fileName: String?,
         kind: String,
         url: String?,
+        filesByName: Map<String, UniFile>? = null,
     ): Pair<String?, String> {
-        readCustomAsset(dir, fileName, kind)?.let { return fileName to it }
+        readCustomAsset(dir, fileName, kind, filesByName)?.let { return fileName to it }
         val remoteUrl = url?.takeIf(String::isNotBlank) ?: return null to ""
         return runCatching {
             val content = downloadText(remoteUrl)
@@ -1598,7 +1743,12 @@ class JsPluginManager(
         }
     }
 
-    private fun readCustomAsset(dir: UniFile, fileName: String?, kind: String): String? {
+    private fun readCustomAsset(
+        dir: UniFile,
+        fileName: String?,
+        kind: String,
+        filesByName: Map<String, UniFile>? = null,
+    ): String? {
         if (fileName == null) return null
         if (!isCustomAssetFileName(fileName) ||
             !(fileName.endsWith(".custom.$kind") || fileName.endsWith(".custom-$kind"))
@@ -1607,7 +1757,7 @@ class JsPluginManager(
             return null
         }
 
-        val content = runCatching { dir.findFile(fileName)?.readUtf8() }
+        val content = runCatching { (filesByName?.get(fileName) ?: dir.findFile(fileName))?.readUtf8() }
             .getOrElse {
                 logcat(LogPriority.WARN, it) { "Failed to read custom plugin asset: $fileName" }
                 null
@@ -1626,10 +1776,14 @@ class JsPluginManager(
             .filterTo(mutableSetOf(), ::isCustomAssetFileName)
     }
 
-    private fun cleanupCustomAssets(dir: UniFile, candidates: Set<String>? = null) {
+    private fun cleanupCustomAssets(
+        dir: UniFile,
+        candidates: Set<String>? = null,
+        existingFiles: List<UniFile>? = null,
+    ) {
         if (candidates != null && (candidates.isEmpty() || !isInitialized.value)) return
         val referenced = _installedPlugins.value.flatMapTo(mutableSetOf()) { it.customAssetFiles() }
-        dir.listFiles()
+        (existingFiles ?: dir.listFiles()?.toList())
             ?.asSequence()
             ?.filter { file ->
                 val name = file.name ?: return@filter false
