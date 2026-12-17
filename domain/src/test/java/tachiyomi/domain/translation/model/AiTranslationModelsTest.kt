@@ -72,6 +72,9 @@ class AiTranslationModelsTest {
 
         AIProviderType.CUSTOM_OPENAI.endpointEditable shouldBe true
         AIProviderType.CUSTOM_OPENAI.supportsApiMode shouldBe true
+
+        AIProviderType.DEEPSEEK.apiFamily shouldBe AIApiFamily.OPENAI_COMPATIBLE
+        AIProviderType.DEEPSEEK.supportsApiMode shouldBe false
     }
 
     @Test

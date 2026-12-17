@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.data.track.kitsu
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuOAuth
+import eu.kanade.tachiyomi.network.HttpException
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -14,13 +16,14 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -209,6 +212,36 @@ class KitsuApiTest {
         assertEquals(10.0, kitsu.get10PointScore(domainTrack(20.0)))
     }
 
+    @Test
+    fun `removeLibManga ignores HTTP 500 missing LibraryEntry without closing error body twice`() = runTest {
+        val capturedHeaders = mutableListOf<Pair<String?, String?>>()
+        val api = createKitsuApiWithResponse(useRealInterceptor = true) { request, operationName, _ ->
+            assertEquals("KitsuDeleteLibEntry", operationName)
+            capturedHeaders += request.header("Accept") to request.header("Content-Type")
+            500 to """{"error":{"message":"Couldn't find LibraryEntry with 'id'=1"}}"""
+        }
+
+        // Must not throw IllegalStateException("closed") or HttpException
+        api.removeLibManga(domainTrack(0.0))
+
+        // KitsuInterceptor must not override GraphQL Accept/Content-Type with legacy JSON:API media types
+        val (accept, contentType) = capturedHeaders.single()
+        assertEquals(false, accept?.contains("application/vnd.api+json") == true)
+        assertEquals(false, contentType?.contains("application/vnd.api+json") == true)
+    }
+
+    @Test
+    fun `removeLibManga rethrows HttpException on unrelated HTTP 500`() {
+        val api = createKitsuApiWithResponse { _, _, _ ->
+            500 to """{"error":{"message":"Internal server error"}}"""
+        }
+
+        val exception = assertThrows(HttpException::class.java) {
+            runTest { api.removeLibManga(domainTrack(0.0)) }
+        }
+        assertEquals(500, exception.code)
+    }
+
     private fun createKitsu(): Kitsu = Kitsu(TrackerManager.KITSU).also { tracker ->
         tracker.attachDependencies(
             TrackerDependencies(
@@ -224,6 +257,13 @@ class KitsuApiTest {
 
     private fun createKitsuApi(
         respond: (operationName: String, variables: JsonObject) -> String,
+    ): KitsuApi = createKitsuApiWithResponse { _, operationName, variables ->
+        200 to respond(operationName, variables)
+    }
+
+    private fun createKitsuApiWithResponse(
+        useRealInterceptor: Boolean = false,
+        respond: (request: Request, operationName: String, variables: JsonObject) -> Pair<Int, String>,
     ): KitsuApi {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -234,22 +274,39 @@ class KitsuApiTest {
                 val payload = json.parseToJsonElement(bodyText).jsonObject
                 val operationName = payload["operationName"]!!.jsonPrimitive.content
                 val variables = payload["variables"]?.jsonObject ?: JsonObject(emptyMap())
+                val (code, body) = respond(request, operationName, variables)
 
                 Response.Builder()
                     .request(request)
                     .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
+                    .code(code)
+                    .message(if (code == 200) "OK" else "Error")
                     .header("Content-Type", "application/json")
-                    .body(respond(operationName, variables).toResponseBody("application/json".toMediaType()))
+                    .body(body.toResponseBody("application/json".toMediaType()))
                     .build()
             }
             .build()
 
-        val interceptor = mockk<KitsuInterceptor>()
-        every { interceptor.intercept(any()) } answers {
-            val chain = firstArg<Interceptor.Chain>()
-            chain.proceed(chain.request())
+        val interceptor = if (useRealInterceptor) {
+            val kitsu = createKitsu().apply {
+                saveToken(
+                    KitsuOAuth(
+                        accessToken = "test-token",
+                        tokenType = "Bearer",
+                        createdAt = System.currentTimeMillis() / 1000,
+                        expiresIn = 3600L,
+                        refreshToken = "refresh-token",
+                    ),
+                )
+            }
+            KitsuInterceptor(kitsu, json)
+        } else {
+            mockk<KitsuInterceptor>().apply {
+                every { intercept(any()) } answers {
+                    val chain = firstArg<Interceptor.Chain>()
+                    chain.proceed(chain.request())
+                }
+            }
         }
 
         return KitsuApi(TrackerManager.KITSU, client, interceptor)

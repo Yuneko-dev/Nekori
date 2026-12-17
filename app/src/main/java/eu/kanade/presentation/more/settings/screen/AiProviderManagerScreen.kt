@@ -57,6 +57,7 @@ import eu.kanade.tachiyomi.data.translation.LlmGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
+import tachiyomi.domain.translation.model.AIApiFamily
 import tachiyomi.domain.translation.model.AIApiMode
 import tachiyomi.domain.translation.model.AIHeader
 import tachiyomi.domain.translation.model.AIProvider
@@ -311,7 +312,7 @@ data class AiProviderEditorScreen(private val providerId: String? = null) : Scre
                         )
                     }
                 }
-                if (type.supportsApiMode) {
+                if (type.apiFamily == AIApiFamily.OPENAI_COMPATIBLE) {
                     item {
                         Text(
                             stringResource(TDMR.strings.pref_ai_provider_custom_headers),

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.ui.reader.ChapterEditTarget
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
@@ -685,6 +686,112 @@ class NovelWebViewTtsSessionTest {
         verify(exactly = 1) { controller.ttsViewportParagraphIndex = 1 }
         verify(exactly = 1) { controller.speak("Para 0\nImage. Para 1", 0, 10L, stayPaused = false) }
         assertEquals(TtsImageAnnouncement.MODE_IMAGE, viewer.getField<String?>("ttsChunksImageMode"))
+    }
+
+    @Test
+    fun `markCurrentChapterShort ignores video chapters including offline local videos`() {
+        for (offlineOnly in listOf(false, true)) {
+            val activity = mockk<ReaderActivity>(relaxed = true)
+            val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+            viewer.setField("activity", activity)
+            viewer.setField("currentDocumentIsVideo", !offlineOnly)
+            if (offlineOnly) {
+                viewer.setField("currentLocalVideo", 10L to mockk<UniFile>(relaxed = true))
+            }
+            every { viewer["markCurrentChapterShort"]() } answers { callOriginal() }
+
+            NovelWebViewViewer::class.java.getDeclaredMethod("markCurrentChapterShort")
+                .apply { isAccessible = true }.invoke(viewer)
+
+            verify(exactly = 0) { activity.onNovelProgressChanged(any()) }
+            verify(exactly = 0) { viewer["startNextChapterAppend"]() }
+        }
+    }
+
+    @Test
+    fun `toggleEditMode blocks video chapters including offline local videos`() {
+        for (offlineOnly in listOf(false, true)) {
+            val activity = mockk<ReaderActivity>(relaxed = true)
+            val viewModel = mockk<ReaderViewModel>(relaxed = true)
+            every { activity.viewModel } returns viewModel
+            val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+            viewer.setField("activity", activity)
+            viewer.setField("docState", readyDocState())
+            viewer.setField("loadedDocumentHasChapter", true)
+            viewer.setField("currentDocumentIsVideo", !offlineOnly)
+            if (offlineOnly) {
+                viewer.setField("currentLocalVideo", 10L to mockk<UniFile>(relaxed = true))
+            }
+            every { viewer.toggleEditMode(any(), any()) } answers { callOriginal() }
+
+            mockkStatic("tachiyomi.core.common.i18n.LocalizeKt") {
+                mockkStatic("eu.kanade.tachiyomi.util.system.ToastExtensionsKt") {
+                    every { activity.stringResource(TDMR.strings.error_cant_edit_no_chapter) } returns "No chapter"
+                    every { activity.toast(any<String>(), any()) } returns mockk(relaxed = true)
+
+                    assertFalse(viewer.toggleEditMode(true))
+                    verify(exactly = 1) { activity.toast("No chapter", any()) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `stepTtsParagraph and seekTtsToParagraph rebuild before speaking stale chunks and preserve mismatch on null`() {
+        val activity = mockk<ReaderActivity>(relaxed = true)
+        val preferences = mockk<ReaderPreferences>(relaxed = true)
+        every { preferences.novelTtsEnabled.get() } returns true
+        every { preferences.novelTtsReadImages.get() } returns TtsImageAnnouncement.MODE_IMAGE
+
+        val chapter = ReaderChapter(mockk<Chapter> { every { id } returns 10L })
+        val controller = mockk<TtsController>(relaxed = true) {
+            every { ttsChunks } returns listOf("Para 0", "Para 1", "Para 2")
+            every { isPaused() } returns true
+            every { ttsPlaybackChapterId } returns 10L
+            every { getParagraphProgress() } returns (0 to 3)
+        }
+        val commands = mutableListOf<Pair<ReaderCommand, ((String?) -> Unit)?>>()
+        val bridge = mockk<NovelReaderBridge>(relaxed = true)
+        every { bridge.execute(any(), any()) } answers {
+            commands += firstArg<ReaderCommand>() to secondArg<((String?) -> Unit)?>()
+        }
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        every { viewer.ttsNextParagraph() } answers { callOriginal() }
+        every { viewer.seekTtsToParagraph(any()) } answers { callOriginal() }
+        every { viewer.resumeTts() } answers { callOriginal() }
+        every { viewer getProperty "preferences" } returns preferences
+        every { viewer["dispatchTtsState"]() } returns Unit
+        every { viewer["preFetchNextChapterForTts"]() } returns Unit
+        viewer.setField("activity", activity)
+        viewer.setField("readerBridge", bridge)
+        viewer.setField("ttsController", controller)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(chapter) })
+        viewer.setField("ttsChunksImageMode", TtsImageAnnouncement.MODE_OFF)
+
+        // Step while mismatched must query hasImages first without speaking stale chunks.
+        viewer.ttsNextParagraph()
+        verify(exactly = 0) { controller.stepParagraph(any(), any()) }
+        assertEquals(1, commands.size)
+        assertEquals("tts.hasImages", commands[0].first.method)
+
+        // Bridge timeout (null) must NOT overwrite ttsChunksImageMode to MODE_IMAGE.
+        commands[0].second?.invoke(null)
+        assertEquals(TtsImageAnnouncement.MODE_OFF, viewer.getField<String?>("ttsChunksImageMode"))
+
+        // Seek while still mismatched must query hasImages first without seeking stale chunks.
+        viewer.seekTtsToParagraph(2)
+        verify(exactly = 0) { controller.seekToParagraph(any()) }
+        assertEquals(2, commands.size)
+        assertEquals("tts.hasImages", commands[1].first.method)
+        commands[1].second?.invoke(null)
+        assertEquals(TtsImageAnnouncement.MODE_OFF, viewer.getField<String?>("ttsChunksImageMode"))
+
+        // Resume while still mismatched must still retry and keep mismatch if null.
+        viewer.resumeTts()
+        assertEquals(3, commands.size)
+        assertEquals("tts.hasImages", commands[2].first.method)
+        commands[2].second?.invoke(null)
+        assertEquals(TtsImageAnnouncement.MODE_OFF, viewer.getField<String?>("ttsChunksImageMode"))
     }
 
     private fun NovelWebViewViewer.setField(name: String, value: Any) {

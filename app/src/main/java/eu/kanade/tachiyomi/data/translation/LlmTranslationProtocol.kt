@@ -217,7 +217,8 @@ object LlmRequestFactory {
         val schema = request.outputFormat as? LlmOutputFormat.JsonSchema
         return when {
             provider.type.apiFamily == AIApiFamily.GEMINI -> gemini(provider, system, user, schema)
-            provider.apiMode == AIApiMode.RESPONSES -> responses(provider, system, user, schema)
+            provider.type.supportsApiMode && provider.apiMode == AIApiMode.RESPONSES ->
+                responses(provider, system, user, schema)
             else -> chat(provider, system, user, schema)
         }
     }

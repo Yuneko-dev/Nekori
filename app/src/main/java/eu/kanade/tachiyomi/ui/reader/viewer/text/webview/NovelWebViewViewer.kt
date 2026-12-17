@@ -1426,6 +1426,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun markCurrentChapterShort() {
+        if (isVideoChapter() || currentLocalVideo != null) return
         shortChapterFitId = currentPage?.chapter?.chapter?.id
         if (activity.viewModel.isSearchJumpGuarded(currentPage?.chapter?.chapter?.id)) {
             startNextChapterAppend()
@@ -1445,7 +1446,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun copyToClipboard(text: String, kind: String? = null) {
         val isImage = kind == "image"
-        val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
+        val cm = activity.getSystemService(android.content.ClipboardManager::class.java) ?: return
         cm.setPrimaryClip(android.content.ClipData.newPlainText(if (isImage) "image" else "error", text))
         val toastRes = if (isImage) TDMR.strings.novel_image_link_copied else TDMR.strings.novel_error_copied
         activity.toast(activity.stringResource(toastRes))
@@ -3185,6 +3186,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 isError = docState == DocState.ERROR,
                 isReady = docState == DocState.READY,
                 hasChapter = loadedDocumentHasChapter &&
+                    !isVideoChapter() &&
+                    currentLocalVideo == null &&
                     (activity.viewModel.isPreview || editTargets.values.none { it.isDocumentProducer }),
             )
             if (reason != null) {
@@ -3869,40 +3872,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun resumeTts() {
         if (!isTtsEnabled) return
         resetReadingEndProof()
-        val chunksImageMode = ttsChunksImageMode
-        val targetImageMode = currentTtsImageMode()
-        if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() &&
-            chunksImageMode != null && chunksImageMode != targetImageMode
-        ) {
-            val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: run {
-                ttsChunksImageMode = targetImageMode
-                ttsController.resume()
-                dispatchTtsState()
-                return
-            }
+        if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
             // A pause during an in-flight image-mode restart leaves chunks from the previous mode.
             // Rebuild before resuming when the chapter has images so resume speaks the new mode.
-            val generation = ++ttsStartGeneration
-            pendingImageModeRestart = ttsController.getParagraphProgress().first to generation
-            executeReaderCommand(NovelWebViewTtsDomScripts.hasImages(chapterId)) { result ->
-                if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
-                if (result == "true") {
-                    val paragraphIndex = ttsController.getParagraphProgress().first
-                    pendingImageModeRestart = paragraphIndex to generation
-                    speakFromParagraph(
-                        paragraphIndex = paragraphIndex,
-                        chapterIdx = chapterIdx,
-                        chapterId = chapterId,
-                        generation = generation,
-                        stayPaused = false,
-                    )
-                } else {
-                    pendingImageModeRestart = null
-                    ttsChunksImageMode = targetImageMode
+            startImageModeRestart(
+                paragraphIndex = ttsController.getParagraphProgress().first,
+                stayPaused = false,
+                onNoImages = {
                     ttsController.resume()
                     dispatchTtsState()
-                }
-            }
+                },
+            )
             return
         }
         ttsController.resume()
@@ -3920,11 +3900,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun stepTtsParagraph(delta: Int) {
         if (!isTtsEnabled) return
         resetReadingEndProof()
-        val rebuildImages = needsImageModeRebuild()
-        ttsController.stepParagraph(delta) { startTtsFromViewport() }
-        if (rebuildImages && ttsController.ttsChunks.isNotEmpty()) {
-            startImageModeRestart(ttsController.getParagraphProgress().first, stayPaused = false)
+        if (ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
+            val (currentParagraph, paragraphCount) = ttsController.getParagraphProgress()
+            val maxParagraph = (paragraphCount - 1).coerceAtLeast(0)
+            val targetParagraph = (currentParagraph + delta).coerceIn(0, maxParagraph)
+            startImageModeRestart(
+                paragraphIndex = targetParagraph,
+                stayPaused = false,
+                onNoImages = {
+                    ttsController.stepParagraph(delta) { startTtsFromViewport() }
+                    dispatchTtsState()
+                },
+            )
+            return
         }
+        ttsController.stepParagraph(delta) { startTtsFromViewport() }
         dispatchTtsState()
     }
 
@@ -3979,11 +3969,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
     fun seekTtsToParagraph(paragraphIndex: Int) {
         if (!isTtsEnabled) return
-        val rebuildImages = needsImageModeRebuild()
-        ttsController.seekToParagraph(paragraphIndex)
-        if (rebuildImages && ttsController.ttsChunks.isNotEmpty()) {
-            startImageModeRestart(paragraphIndex, stayPaused = false)
+        if (ttsController.ttsChunks.isNotEmpty() && needsImageModeRebuild()) {
+            startImageModeRestart(
+                paragraphIndex = paragraphIndex,
+                stayPaused = false,
+                onNoImages = {
+                    ttsController.seekToParagraph(paragraphIndex)
+                    dispatchTtsState()
+                },
+            )
+            return
         }
+        ttsController.seekToParagraph(paragraphIndex)
         dispatchTtsState()
     }
 
@@ -4126,24 +4123,37 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         startImageModeRestart(ttsController.getParagraphProgress().first)
     }
 
-    private fun startImageModeRestart(paragraphIndex: Int, stayPaused: Boolean? = null) {
-        val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: return
+    private fun startImageModeRestart(
+        paragraphIndex: Int,
+        stayPaused: Boolean? = null,
+        onNoImages: (() -> Unit)? = null,
+    ) {
+        val (chapterIdx, chapterId) = playbackTtsChapterContext() ?: run {
+            onNoImages?.invoke()
+            return
+        }
         val generation = ++ttsStartGeneration
         pendingImageModeRestart = paragraphIndex to generation
         executeReaderCommand(NovelWebViewTtsDomScripts.hasImages(chapterId)) { result ->
             if (generation != ttsStartGeneration || !isTtsEnabled) return@executeReaderCommand
-            if (result != "true") {
-                pendingImageModeRestart = null
-                ttsChunksImageMode = currentTtsImageMode()
-                return@executeReaderCommand
+            when (result) {
+                "true" -> speakFromParagraph(
+                    paragraphIndex = paragraphIndex,
+                    chapterIdx = chapterIdx,
+                    chapterId = chapterId,
+                    generation = generation,
+                    stayPaused = stayPaused ?: ttsController.isPaused(),
+                )
+                "false" -> {
+                    pendingImageModeRestart = null
+                    ttsChunksImageMode = currentTtsImageMode()
+                    onNoImages?.invoke()
+                }
+                else -> {
+                    // Bridge timeout/error (null): do not treat as "false" or overwrite ttsChunksImageMode.
+                    onNoImages?.invoke()
+                }
             }
-            speakFromParagraph(
-                paragraphIndex = paragraphIndex,
-                chapterIdx = chapterIdx,
-                chapterId = chapterId,
-                generation = generation,
-                stayPaused = stayPaused ?: ttsController.isPaused(),
-            )
         }
     }
 

@@ -208,13 +208,21 @@ class LlmGenerator(
             provider.type.apiFamily == AIApiFamily.GEMINI -> obj["candidates"]?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-            provider.apiMode == AIApiMode.RESPONSES ->
-                obj["output_text"]?.jsonPrimitive?.contentOrNull ?: obj["output"]?.jsonArray?.firstOrNull()
-                    ?.jsonObject?.get("content")?.jsonArray?.firstOrNull()?.jsonObject?.get("text")
-                    ?.jsonPrimitive?.contentOrNull
+            provider.type.supportsApiMode && provider.apiMode == AIApiMode.RESPONSES ->
+                obj["output_text"]?.jsonPrimitive?.contentOrNull ?: extractResponsesOutputText(obj)
             else -> obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")
                 ?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
         } ?: throw LlmHttpException("Provider returned no text", AiErrorCode.SERVICE_UNAVAILABLE)
+    }
+
+    private fun extractResponsesOutputText(obj: JsonObject): String? {
+        val items = obj["output"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
+        fun JsonObject.firstContentText(): String? =
+            this["content"]?.jsonArray
+                ?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                ?.firstOrNull()
+        return items.firstOrNull { it["type"]?.jsonPrimitive?.contentOrNull == "message" }?.firstContentText()
+            ?: items.firstNotNullOfOrNull { it.firstContentText() }
     }
 
     private class LlmHttpException(message: String, val errorCode: AiErrorCode) : IOException(message)

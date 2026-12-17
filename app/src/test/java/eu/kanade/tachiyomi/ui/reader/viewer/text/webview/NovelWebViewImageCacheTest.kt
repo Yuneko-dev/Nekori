@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 
 class NovelWebViewImageCacheTest {
 
@@ -387,7 +388,7 @@ class NovelWebViewImageCacheTest {
 
     @Test
     fun `schedulePrefetch handles img nekori reader urls and skips traversal`(@TempDir tempDir: Path) = runBlocking {
-        val requested = mutableListOf<String>()
+        val requested = CopyOnWriteArrayList<String>()
         val loader = object : PageLoader() {
             override var isLocal = true
             override suspend fun getPages(): List<ReaderPage> = emptyList()
@@ -396,7 +397,7 @@ class NovelWebViewImageCacheTest {
                 return ByteArrayInputStream(byteArrayOf(1))
             }
         }
-        val scope = CoroutineScope(Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val cache = makeCache(tempDir.toFile(), scope)
 
         cache.schedulePrefetch(
@@ -406,8 +407,10 @@ class NovelWebViewImageCacheTest {
             chapterId = 9L,
             loader = loader,
         )
-        delay(300)
-        assertEquals(listOf("a.png"), requested)
+        withTimeout(5_000) {
+            scope.coroutineContext[Job]!!.children.toList().joinAll()
+        }
+        assertEquals(listOf("a.png"), requested.toList())
     }
 }
 

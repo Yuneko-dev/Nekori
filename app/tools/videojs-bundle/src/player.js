@@ -13,6 +13,7 @@ import "@videojs/html/video/skin";
 import "@videojs/html/live-video/skin";
 import "@videojs/html/media/hlsjs-video";
 import "@videojs/html/media/dash-video";
+import "@videojs/html/i18n";
 
 // All 50 locale packs, because the skin already drags their translation tables into the bundle whether
 // they are registered or not — this import only adds the registration loop, ~650 bytes. Registering the

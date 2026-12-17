@@ -140,8 +140,9 @@ for (const requiredSymbol of [
   "media-audio-track-radio-group",
   "media-captions-radio-group",
   // Without the provider element every media-text falls back to DEFAULT_LOCALE, so i18n dies silently.
-  "media-i18n",
-  "media-text",
+  // Match the element's tagName registration rather than a bare "media-i18n" string, which also appears in CSS.
+  'tagName="media-i18n"',
+  'tagName="media-text"',
 ]) {
   if (!playerOutput.includes(requiredSymbol)) throw new Error(`Missing player feature: ${requiredSymbol}`);
 }

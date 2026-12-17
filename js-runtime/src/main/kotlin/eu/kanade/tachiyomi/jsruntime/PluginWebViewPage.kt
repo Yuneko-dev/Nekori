@@ -115,7 +115,9 @@ internal class PluginWebViewPage(
                     return disallowedScheme
                 }
                 if (disallowedScheme || (originRule != null && !matchesAllowedOrigin(request.url))) {
-                    failBlockedNavigation(navigationEpoch.get())
+                    if (load?.isCompleted == false) {
+                        failBlockedNavigation(navigationEpoch.get())
+                    }
                     return true
                 }
                 return false
@@ -164,7 +166,11 @@ internal class PluginWebViewPage(
             "load", "loadHtml" -> {
                 check(load?.isCompleted != false) { "WEBVIEW_BUSY: Navigation is in progress" }
                 val targetUrl = if (kind == "load") input.getString("url") else input.getString("baseURL")
-                check(originRule == null || matchesAllowedOrigin(Uri.parse(targetUrl))) {
+                val parsedTarget = Uri.parse(targetUrl)
+                if (kind == "load") {
+                    check(normalizeOrigin(parsedTarget) != null) { BLOCKED_NAVIGATION_MESSAGE }
+                }
+                check(originRule == null || matchesAllowedOrigin(parsedTarget)) {
                     BLOCKED_NAVIGATION_MESSAGE
                 }
                 navigationEpoch.incrementAndGet()

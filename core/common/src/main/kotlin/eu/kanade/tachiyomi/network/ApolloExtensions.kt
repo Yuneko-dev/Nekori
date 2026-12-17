@@ -33,11 +33,12 @@ fun <D : Operation.Data, R> ApolloResponse<D>.dataOrElse(
     if (exception != null) {
         val e = exception!!
         if (e is ApolloHttpException) {
-            val body = e.body?.use { it.readUtf8() }
-            logcat(LogPriority.ERROR, throwable = e) { "$errorLog: $body" }
             if (onException != null) {
                 onException(e)
+                return default()
             } else {
+                val body = e.body?.use { it.readUtf8() }
+                logcat(LogPriority.ERROR, throwable = e) { "$errorLog: $body" }
                 throw HttpException(e.statusCode).apply { stackTrace = e.stackTrace }
             }
         }

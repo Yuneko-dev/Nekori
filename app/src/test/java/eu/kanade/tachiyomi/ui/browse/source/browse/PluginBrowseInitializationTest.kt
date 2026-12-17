@@ -497,4 +497,41 @@ class PluginBrowseInitializationTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    fun `returning to browse screen recovers after transient readHomepage error and skips reload once loaded`() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val homepage = PluginHomepage(persistentListOf(PluginHomepageEntry.Popular))
+            var attempts = 0
+            coEvery { source.readHomepage("workflow") } coAnswers {
+                if (++attempts == 1) throw TimeoutException("transient homepage failure")
+                homepage
+            }
+            coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+            val model = model()
+            try {
+                val failed = awaitIo { model.state.first { it.pluginLoadError } }
+                assertFalse(failed.pluginLoading)
+                assertNull(failed.pluginBrowse)
+
+                // Back-navigation with the same contextStamp must retry after a failed load.
+                model.reloadPluginInputsIfContextChanged()
+                val recovered = awaitIo { model.state.first { it.filtersInitialized } }
+                assertFalse(recovered.pluginLoadError)
+                assertFalse(recovered.pluginLoading)
+                assertEquals(homepage, recovered.pluginBrowse!!.homepage)
+                coVerify(exactly = 2) { source.readHomepage("workflow") }
+                coVerify(exactly = 1) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
+
+                // Subsequent normal back-navigation with unchanged stamp skips reload.
+                model.reloadPluginInputsIfContextChanged()
+                assertFalse(model.state.value.pluginLoading)
+                coVerify(exactly = 2) { source.readHomepage("workflow") }
+                coVerify(exactly = 1) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
+            } finally {
+                model.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
 }

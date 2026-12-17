@@ -232,9 +232,10 @@ class BrowseSourceViewModel(
      */
     fun reloadPluginInputsIfContextChanged() {
         val plugin = source as? JsSource ?: return
-        val loadedStamp = loadedContextStamp ?: return
+        if (pluginLoadJob?.isActive == true) return
+        val loadedStamp = loadedContextStamp
         val currentStamp = runCatching { plugin.contextStamp(sessionId) }.getOrNull()
-        if (currentStamp != loadedStamp) {
+        if (state.value.pluginLoadError || loadedStamp == null || currentStamp != loadedStamp) {
             reloadPluginInputs()
         }
     }
@@ -276,7 +277,6 @@ class BrowseSourceViewModel(
                     )
                 }
                 val stamp = plugin.contextStamp(sessionId)
-                loadedContextStamp = stamp
                 // A filter-only retry must not restart an unfiltered pager or reuse a stale homepage.
                 val homepage = if (retry != null && stamp == failedFilterStamp) {
                     retry.homepage
@@ -350,6 +350,9 @@ class BrowseSourceViewModel(
                         }
                         val filterError = !pending && schema == null
                         failedFilterStamp = stamp.takeIf { filterError }
+                        if (!pending && !filterError) {
+                            loadedContextStamp = stamp
+                        }
                         state.value = result.copy(
                             filtersInitialized = !pending,
                             pluginLoading = false,

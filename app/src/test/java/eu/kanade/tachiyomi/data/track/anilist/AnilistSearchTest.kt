@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.domain.track.model.Track as DomainTrack
 
 class AnilistSearchTest {
 
@@ -69,6 +70,25 @@ class AnilistSearchTest {
                     "AniListSearchManga" -> pageMediaResponse(
                         mediaJson(id = 54321, format = "MANGA", title = "Searched Manga"),
                     )
+                    "AniListGetLibManga" -> """
+                        {
+                            "data": {
+                                "Page": {
+                                    "mediaList": [{
+                                        "id": 98765,
+                                        "status": "CURRENT",
+                                        "scoreRaw": 80,
+                                        "progress": 5,
+                                        "private": false,
+                                        "startedAt": { "year": null, "month": null, "day": null },
+                                        "completedAt": { "year": null, "month": null, "day": null },
+                                        "media": ${mediaJson(id = 12345, format = "NOVEL", title = "Tracked Novel")}
+                                    }]
+                                }
+                            }
+                        }
+                    """.trimIndent()
+                    "AniListDeleteManga" -> """{"data":{"DeleteMediaListEntry":{"deleted":true}}}"""
                     else -> error("Unexpected AniList operation: $operationName")
                 }
 
@@ -142,6 +162,34 @@ class AnilistSearchTest {
         assertEquals(1, capturedRequests.size)
         assertEquals("AniListSearchNovels", capturedRequests.single().first)
         assertEquals("id:abc", capturedRequests.single().second["search"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `delete resolves missing libraryId and passes libraryId to AniListDeleteManga`() = runTest {
+        val anilist = createAuthenticatedAnilist()
+        val trackWithoutLibraryId = DomainTrack(
+            id = 7L,
+            mangaId = 1L,
+            trackerId = TrackerManager.ANILIST,
+            remoteId = 12345L,
+            libraryId = null,
+            title = "Tracked Novel",
+            lastChapterRead = 5.0,
+            totalChapters = 10L,
+            status = Anilist.READING,
+            score = 80.0,
+            remoteUrl = "https://anilist.co/manga/12345",
+            startDate = null,
+            finishDate = null,
+            private = false,
+        )
+
+        anilist.delete(trackWithoutLibraryId)
+
+        assertEquals(2, capturedRequests.size)
+        assertEquals("AniListGetLibManga", capturedRequests[0].first)
+        assertEquals("AniListDeleteManga", capturedRequests[1].first)
+        assertEquals(98765, capturedRequests[1].second["library_id"]?.jsonPrimitive?.int)
     }
 
     private fun createAuthenticatedAnilist(): Anilist {

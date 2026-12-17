@@ -33,6 +33,7 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MangaRepository
 import java.io.File
 import java.io.IOException
 import java.util.Date
@@ -59,6 +60,7 @@ class SyncManager(
     private val incognito: GetIncognitoState,
     private val googleDriveService: GoogleDriveService,
     private val protoBuf: ProtoBuf,
+    private val mangaRepository: MangaRepository,
 ) {
     private val backupCreator: BackupCreator by lazy { backupCreatorFactory.create(false) }
 
@@ -331,6 +333,7 @@ class SyncManager(
         val localMangaList = getAllMangaFromDB()
 
         val localMangaMap = localMangaList.associateBy { Triple(it.source, it.url, it.title) }
+        var updatedAny = false
 
         nonFavorites.forEach { nonFavorite ->
             val key = Triple(nonFavorite.source, nonFavorite.url, nonFavorite.title)
@@ -344,8 +347,13 @@ class SyncManager(
                         },
                     )
                     mangaRestorer.updateManga(updatedManga)
+                    updatedAny = true
                 }
             }
+        }
+        if (updatedAny) {
+            database.mangaQueries.resetIsSyncing()
+            mangaRepository.invalidateLibraryCache()
         }
     }
 }

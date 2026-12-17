@@ -258,4 +258,19 @@ class MangaRestorerHistoryTrackingTest {
             assertEquals(8.0, unchanged.lastChapterRead)
         }
     }
+
+    @Test
+    fun `BackupHistory getHistoryImpl maps epoch zero to null and positive millis to Instant`() {
+        val zero = BackupHistory(url = "/ch1", lastRead = 0L, readDuration = 5_000L).getHistoryImpl()
+        assertNull(zero.readAt)
+        assertEquals(5_000L, zero.readDuration)
+
+        val stamped = BackupHistory(
+            url = "/ch2",
+            lastRead = 1_700_000_000_000L,
+            readDuration = 12_000L,
+        ).getHistoryImpl()
+        assertEquals(Instant.fromEpochMilliseconds(1_700_000_000_000L), stamped.readAt)
+        assertEquals(12_000L, stamped.readDuration)
+    }
 }

@@ -300,9 +300,12 @@ class LlmGeneratorTest {
             apiKey = "test-key",
         )
         val nested = """"output":[{"content":[{"text":"nested"}]}]"""
+        val afterReasoning = """{"output":[{"type":"reasoning","summary":[]},""" +
+            """{"type":"message","content":[{"type":"output_text","text":"after reasoning"}]}]}"""
         for ((body, expected) in listOf(
             """{"output_text":"primary",$nested}""" to LlmResult.Success("primary"),
             """{$nested}""" to LlmResult.Success("nested"),
+            afterReasoning to LlmResult.Success("after reasoning"),
             """{"output":[{"content":[]}]}""" to LlmResult.Failure(
                 "Provider returned no text",
                 AiErrorCode.SERVICE_UNAVAILABLE,
@@ -310,6 +313,19 @@ class LlmGeneratorTest {
         )) {
             respondingGenerator(body).generate(config, request) shouldBe expected
         }
+    }
+
+    @Test
+    fun `deepseek ignores responses apiMode and parses chat completions response`() = runTest {
+        val config = AiExecutionConfig(
+            provider = provider(AIProviderType.DEEPSEEK).copy(apiMode = AIApiMode.RESPONSES),
+            apiKey = "test-key",
+        )
+        val generator = respondingGenerator("""{"choices":[{"message":{"content":"deepseek ok"}}]}""") {
+            it.url.encodedPath shouldBe "/v1/chat/completions"
+        }
+
+        generator.generate(config, request) shouldBe LlmResult.Success("deepseek ok")
     }
 
     @Test

@@ -304,11 +304,13 @@ class SyncManagerMergeAndProtoTest {
                 }.favoriteModifiedAt,
             )
 
-            // is_syncing reset to 0 on id=1 at start of syncData()
+            // is_syncing reset to 0 after updateNonFavorites too
             val allMangas = fixture.database.mangaQueries.getAllManga(MangaMapper::mapManga).awaitAsList()
             val unfavorited = allMangas.first { it.url == "/unfav-remote" }
             assertNull(unfavorited.favoriteAt)
             assertFalse(unfavorited.favorite)
+            val syncingCount = fixture.countSyncingManga()
+            assertEquals(0L, syncingCount)
 
             // Only the higher-version remote favorite (/update-remote, v=4 > local v=1) is queued for restore;
             // equal-version /keep-fav (v=3 == local v=3) is skipped
@@ -360,6 +362,22 @@ class SyncManagerMergeAndProtoTest {
                     bindLong(7, isSyncing)
                 },
             ).await()
+        }
+
+        suspend fun countSyncingManga(): Long {
+            var count = 0L
+            driver.executeQuery(
+                identifier = null,
+                sql = "SELECT COUNT(*) FROM manga WHERE is_syncing != 0",
+                mapper = { cursor ->
+                    if (cursor.next().value) {
+                        count = cursor.getLong(0) ?: 0L
+                    }
+                    app.cash.sqldelight.db.QueryResult.Value(Unit)
+                },
+                parameters = 0,
+            ).await()
+            return count
         }
 
         override fun close() = driver.close()
@@ -488,6 +506,7 @@ class SyncManagerMergeAndProtoTest {
                     incognito = incognito,
                     googleDriveService = mockk(relaxed = true),
                     protoBuf = ProtoBuf,
+                    mangaRepository = mangaRepo,
                 )
                 return Fixture(driver, database, cacheDir, syncManager)
             }

@@ -262,6 +262,26 @@ class LlmTranslationProtocolTest {
     }
 
     @Test
+    fun `deepseek always uses chat completions even when apiMode is RESPONSES`() {
+        val wire = LlmRequestFactory.create(
+            AIProvider(
+                id = "id",
+                alias = "DeepSeek",
+                type = AIProviderType.DEEPSEEK,
+                endpoint = "https://api.deepseek.com/v1",
+                model = "deepseek-chat",
+                apiMode = AIApiMode.RESPONSES,
+                reasoning = true,
+            ),
+            generation(structured = false),
+        )
+
+        wire.path shouldBe "/chat/completions"
+        wire.body.toString() shouldContain "\"thinking\":{\"type\":\"enabled\"}"
+        wire.body.toString() shouldContain "\"messages\""
+    }
+
+    @Test
     fun `gemini structured request uses json schema and default temperature`() {
         val body = LlmRequestFactory.create(
             AIProvider(

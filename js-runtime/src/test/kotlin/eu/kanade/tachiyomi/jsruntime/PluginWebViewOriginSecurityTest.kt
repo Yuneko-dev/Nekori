@@ -509,6 +509,84 @@ class PluginWebViewOriginSecurityTest {
             }
         }
 
+    @Test
+    fun `interactive cross-origin click in shouldOverrideUrlLoading cancels without poisoning current document`() =
+        runBlocking(Dispatchers.Unconfined) {
+            val context = RuntimeEnvironment.getApplication()
+            val page = PluginWebViewPage(
+                context,
+                "boot();",
+                "TestUA",
+                allowedOrigin = "https://example.com",
+            ) { _, _ -> }
+            try {
+                val webView = requireNotNull(ShadowWebViewCompat.lastWebView)
+                val listener = requireNotNull(ShadowWebViewCompat.lastMessageListener)
+                val client = Shadows.shadowOf(webView).webViewClient
+                val replyProxy = DummyReplyProxy()
+
+                val initialLoad = async(start = CoroutineStart.UNDISPATCHED) {
+                    page.command(loadCommand("https://example.com/challenge"))
+                }
+                completeDocument(listener, webView, replyProxy, "doc-1", "https://example.com")
+                assertEquals("""{"status":0}""", initialLoad.await())
+
+                // No programmatic load() in flight: clicking a cross-origin link during show() is blocked
+                // without poisoning blockedEpoch on the still-valid allowed-origin page.
+                assertTrue(
+                    client.shouldOverrideUrlLoading(
+                        webView,
+                        fakeRequest("https://evil.com/outlink", isMainFrame = true),
+                    ),
+                )
+
+                val eval = async(start = CoroutineStart.UNDISPATCHED) {
+                    page.command(evaluateCommand("req-after-click"))
+                }
+                val resultWire = """{"kind":"result","documentId":"doc-1","requestId":"req-after-click","ok":true}"""
+                listener.onPostMessage(
+                    webView,
+                    WebMessageCompat(resultWire),
+                    Uri.parse("https://example.com"),
+                    true,
+                    replyProxy,
+                )
+                assertEquals(resultWire, eval.await())
+            } finally {
+                page.close()
+            }
+        }
+
+    @Test
+    fun `load rejects non-http schemes even when allowedOrigin is null`() = runBlocking(Dispatchers.Unconfined) {
+        val context = RuntimeEnvironment.getApplication()
+        val page = PluginWebViewPage(
+            context,
+            "boot();",
+            "TestUA",
+            allowedOrigin = null,
+        ) { _, _ -> }
+        try {
+            for (disallowed in listOf(
+                "file:///etc/passwd",
+                "javascript:alert(1)",
+                "intent://launch",
+                "content://settings/system",
+                "https://user:pass@example.com/secret",
+            )) {
+                val error = assertThrows(IllegalStateException::class.java) {
+                    runBlocking { page.command(loadCommand(disallowed)) }
+                }
+                assertTrue(
+                    error.message.orEmpty().contains("WEBVIEW_NAVIGATION_BLOCKED"),
+                    "Expected WEBVIEW_NAVIGATION_BLOCKED for $disallowed, got ${error.message}",
+                )
+            }
+        } finally {
+            page.close()
+        }
+    }
+
     private fun completeDocument(
         listener: WebViewCompat.WebMessageListener,
         webView: WebView,
