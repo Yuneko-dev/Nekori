@@ -68,18 +68,25 @@ internal class ReactHostHolder(
         // tolerates re-init, but ReactNativeFeatureFlags.override throws "Feature flags cannot be
         // overridden more than once". Tying them to `host` would mean a failed start leaves the
         // latch open, and the retry dies on the override instead of the real cause.
+        var soLoaderMs = 0L
+        var newArchMs = 0L
         if (!nativeInitDone) {
+            val soLoaderStartNs = System.nanoTime()
             SoLoader.init(appContext, OpenSourceMergedSoMapping)
+            soLoaderMs = (System.nanoTime() - soLoaderStartNs) / 1_000_000
 
             // `newArchEnabled=true` in gradle.properties is a *build* flag; the runtime flags are
             // separate and must be set in code. Without this, `ReactHostImpl.getOrCreateStartTask`
             // asserts "enableBridgelessArchitecture FeatureFlag must be set to start ReactNative".
             // It also loads libappmodules.so, which autolinking codegen produced.
+            val newArchStartNs = System.nanoTime()
             DefaultNewArchitectureEntryPoint.load()
+            newArchMs = (System.nanoTime() - newArchStartNs) / 1_000_000
 
             nativeInitDone = true
         }
 
+        val createHostStartNs = System.nanoTime()
         val reactHost = DefaultReactHost.getDefaultReactHost(
             context = appContext,
             // These packages load JNI libraries, so construct them after SoLoader initialization.
@@ -98,12 +105,16 @@ internal class ReactHostHolder(
                 logcat(LogPriority.ERROR, error) { "React Native reported an unhandled exception" }
             },
         )
+        val createHostMs = (System.nanoTime() - createHostStartNs) / 1_000_000
 
+        val bundleStartNs = System.nanoTime()
         val task = reactHost.start()
         val completed = task.waitForCompletion(START_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         check(completed) { "React Native did not start within $START_TIMEOUT_SECONDS s" }
         task.getError()?.let { throw IllegalStateException("React Native failed to start", it) }
+        val bundleStartMs = (System.nanoTime() - bundleStartNs) / 1_000_000
 
+        val headlessTaskStartNs = System.nanoTime()
         withContext(Dispatchers.Main.immediate) {
             val reactContext = checkNotNull(reactHost.currentReactContext) {
                 "React Native started without creating a ReactContext"
@@ -117,9 +128,14 @@ internal class ReactHostHolder(
                 ),
             )
         }
+        val headlessTaskMs = (System.nanoTime() - headlessTaskStartNs) / 1_000_000
 
         val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-        logcat { "React Native started in $elapsedMs ms" }
+        logcat(LogPriority.INFO) {
+            "[Startup] ReactNative.host: total=${elapsedMs}ms " +
+                "(soLoader=${soLoaderMs}ms, newArch=${newArchMs}ms, createHost=${createHostMs}ms, " +
+                "bundleStart=${bundleStartMs}ms, headlessTask=${headlessTaskMs}ms)"
+        }
 
         reactHost
     }

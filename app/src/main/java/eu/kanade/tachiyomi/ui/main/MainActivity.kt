@@ -65,6 +65,7 @@ import eu.kanade.presentation.more.AppMigratingScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.DefaultNavigatorScreenTransition
+import eu.kanade.tachiyomi.App
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.cache.ChapterCache
@@ -139,8 +140,24 @@ class MainActivity : BaseActivity() {
 
     private val isAppMigrating = kotlinx.coroutines.flow.MutableStateFlow(Migrator.isRunning)
 
+    private var activityCreateStartNs: Long = 0L
+
     // To be checked by splash screen. If true then splash screen will be removed.
     var ready = false
+        set(value) {
+            if (!field && value) {
+                val sinceActivityMs = if (activityCreateStartNs == 0L) {
+                    0L
+                } else {
+                    (System.nanoTime() - activityCreateStartNs) / 1_000_000
+                }
+                logcat(LogPriority.INFO) {
+                    "[Startup] MainActivity.ready: sinceAppStart=${App.elapsedSinceAppStartMs()}ms " +
+                        "(sinceActivityCreate=${sinceActivityMs}ms)"
+                }
+            }
+            field = value
+        }
 
     private var navigator: Navigator? = null
 
@@ -149,6 +166,8 @@ class MainActivity : BaseActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createStartNs = System.nanoTime()
+        activityCreateStartNs = createStartNs
         appGraph.inject(this)
         val isLaunch = savedInstanceState == null
 
@@ -345,6 +364,12 @@ class MainActivity : BaseActivity() {
                     logcat(LogPriority.ERROR, e) { "Failed to check for JS plugin updates" }
                 }
             }
+        }
+
+        val onCreateMs = (System.nanoTime() - createStartNs) / 1_000_000
+        logcat(LogPriority.INFO) {
+            "[Startup] MainActivity.onCreate: ${onCreateMs}ms " +
+                "(sinceAppStart=${App.elapsedSinceAppStartMs()}ms, isLaunch=$isLaunch)"
         }
     }
 

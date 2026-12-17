@@ -124,6 +124,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     @SuppressLint("LaunchActivityFromNotification")
     override fun onCreate() {
+        val onCreateStartNs = System.nanoTime()
+        appStartNanoTime = onCreateStartNs
         super<Application>.onCreate()
         eu.kanade.tachiyomi.jsruntime.JsRuntime.initializeWebViewHost(this)
         TelemetryConfig.init(applicationContext)
@@ -150,6 +152,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // Chromium startup; if the UI thread is simultaneously blocked building the graph, the two
         // deadlock and freeze the splash. Caching the UA here makes the later background calls
         // return instantly without needing the UI thread.
+        val webViewUaStartNs = System.nanoTime()
         if (isMainProcess) {
             try {
                 WebSettings.getDefaultUserAgent(this)
@@ -157,6 +160,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 logcat(LogPriority.ERROR, e) { "Failed to warm up WebView user agent" }
             }
         }
+        val webViewUaMs = (System.nanoTime() - webViewUaStartNs) / 1_000_000
 
         // Code after graph creation reads the default preferences straight away. Loading them takes a disk
         // read, so start it on another thread while the graph initializes; the first read then waits less or not at all
@@ -166,17 +170,44 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // The first use of Dispatchers.Main finds its factory with a ServiceLoader, which reads the APK
         thread(name = "MainDispatcherPreload") { Dispatchers.Main }
 
+        val diGraphStartNs = System.nanoTime()
         graph.inject(this)
+        val diGraphMs = (System.nanoTime() - diGraphStartNs) / 1_000_000
+
+        if (!LogcatLogger.isInstalled) {
+            val minLogPriority = when {
+                networkPreferences.verboseLogging.get() -> LogPriority.VERBOSE
+                BuildConfig.DEBUG -> LogPriority.DEBUG
+                else -> LogPriority.INFO
+            }
+            LogcatLogger.install()
+            LogcatLogger.loggers += AndroidLogcatLogger(minLogPriority)
+        }
 
         // Asynchronously init expensive components for a faster cold start.
         appScope.launchIO {
+            val asyncStartNs = System.nanoTime()
+            val networkStartNs = System.nanoTime()
             networkHelper.value
+            val networkMs = (System.nanoTime() - networkStartNs) / 1_000_000
 
+            val sourcesStartNs = System.nanoTime()
             sourceManager.value
+            val sourcesMs = (System.nanoTime() - sourcesStartNs) / 1_000_000
 
+            val dbStartNs = System.nanoTime()
             database.value
+            val dbMs = (System.nanoTime() - dbStartNs) / 1_000_000
 
+            val downloadsStartNs = System.nanoTime()
             downloadManager.value
+            val downloadsMs = (System.nanoTime() - downloadsStartNs) / 1_000_000
+
+            val asyncTotalMs = (System.nanoTime() - asyncStartNs) / 1_000_000
+            logcat(LogPriority.INFO) {
+                "[Startup] App.asyncInit: total=${asyncTotalMs}ms " +
+                    "(network=${networkMs}ms, sources=${sourcesMs}ms, db=${dbMs}ms, downloads=${downloadsMs}ms)"
+            }
         }
         discordRpcManager.initialize()
 
@@ -235,17 +266,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // Updates widget update
         with(widgetManager) { init(scope) }
 
-        if (!LogcatLogger.isInstalled) {
-            val minLogPriority = when {
-                networkPreferences.verboseLogging.get() -> LogPriority.VERBOSE
-                BuildConfig.DEBUG -> LogPriority.DEBUG
-                else -> LogPriority.INFO
-            }
-            LogcatLogger.install()
-            LogcatLogger.loggers += AndroidLogcatLogger(minLogPriority)
-        }
-
+        val migratorStartNs = System.nanoTime()
         initializeMigrator()
+        val migratorMs = (System.nanoTime() - migratorStartNs) / 1_000_000
+        val totalMs = (System.nanoTime() - onCreateStartNs) / 1_000_000
+        logcat(LogPriority.INFO) {
+            "[Startup] App.onCreate: total=${totalMs}ms " +
+                "(webViewUA=${webViewUaMs}ms, diGraph=${diGraphMs}ms, migrator=${migratorMs}ms)"
+        }
     }
 
     private fun initializeMigrator() {
@@ -379,6 +407,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 unregisterReceiver(this)
                 registered = false
             }
+        }
+    }
+    companion object {
+        @Volatile
+        internal var appStartNanoTime: Long = 0L
+
+        internal fun elapsedSinceAppStartMs(): Long {
+            val start = appStartNanoTime
+            return if (start == 0L) 0L else (System.nanoTime() - start) / 1_000_000
         }
     }
 }

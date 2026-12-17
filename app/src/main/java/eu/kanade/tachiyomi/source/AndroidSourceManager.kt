@@ -4,6 +4,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.App
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -19,12 +20,15 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.download.service.RateLimitCandidate
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Inject
 @SingleIn(AppScope::class)
@@ -42,6 +46,8 @@ class AndroidSourceManager(
 
     private val _isUiReady = MutableStateFlow(false)
     override val isUiReady: StateFlow<Boolean> = _isUiReady.asStateFlow()
+
+    private val loggedFirstUiReady = AtomicBoolean(false)
 
     private val downloadManager: DownloadManager get() = downloadManagerLazy.value
 
@@ -78,6 +84,12 @@ class AndroidSourceManager(
                     )
                     _isInitialized.value = complete
                     _isUiReady.value = true
+                    if (loggedFirstUiReady.compareAndSet(false, true)) {
+                        logcat(LogPriority.INFO) {
+                            "[Startup] SourceManager.uiReady: sinceAppStart=${App.elapsedSinceAppStartMs()}ms " +
+                                "(sources=${mutableMap.size}, complete=$complete)"
+                        }
+                    }
                 }
         }
 

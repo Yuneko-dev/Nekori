@@ -2,7 +2,10 @@ package eu.kanade.tachiyomi.jsruntime
 
 import android.app.Application
 import android.content.Context
+import logcat.LogPriority
 import okhttp3.OkHttpClient
+import tachiyomi.core.common.util.system.logcat
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lifecycle of the JavaScript runtime.
@@ -56,8 +59,18 @@ class JsRuntime(
      * the caller suspends until its timeout with no indication why.
      */
     suspend fun start() {
+        val startNs = System.nanoTime()
         host.ensureStarted()
+        val hostMs = (System.nanoTime() - startNs) / 1_000_000
+        val readyStartNs = System.nanoTime()
         JsCallDispatcher.awaitReady(READY_TIMEOUT_MILLIS)
+        val jsReadyMs = (System.nanoTime() - readyStartNs) / 1_000_000
+        if (loggedFirstReady.compareAndSet(false, true)) {
+            val totalMs = (System.nanoTime() - startNs) / 1_000_000
+            logcat(LogPriority.INFO) {
+                "[Startup] JsRuntime.ready: total=${totalMs}ms (host=${hostMs}ms, jsReady=${jsReadyMs}ms)"
+            }
+        }
     }
 
     /**
@@ -90,6 +103,7 @@ class JsRuntime(
 
     companion object {
         private const val READY_TIMEOUT_MILLIS = 15_000L
+        private val loggedFirstReady = AtomicBoolean(false)
 
         fun initializeWebViewHost(application: Application) {
             PluginWebViewActivities.install(application)

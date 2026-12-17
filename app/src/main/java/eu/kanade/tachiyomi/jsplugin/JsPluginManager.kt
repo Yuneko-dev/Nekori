@@ -398,6 +398,7 @@ class JsPluginManager(
     }
 
     private suspend fun loadCachedPluginList() {
+        val startedAt = System.nanoTime()
         try {
             val cacheFile = File(cacheDir, "plugin_list_cache.json")
             if (cacheFile.exists()) {
@@ -418,7 +419,10 @@ class JsPluginManager(
                         current
                     }
                 }
-                logcat(LogPriority.DEBUG) { "Loaded ${plugins.size} plugins from cache" }
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+                logcat(LogPriority.INFO) {
+                    "[Startup] JsPluginManager.catalogCache: ${elapsedMs}ms (count=${plugins.size})"
+                }
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to load plugin list cache" }
@@ -1119,9 +1123,22 @@ class JsPluginManager(
     private fun loadInstalledPlugins() {
         scope.launch {
             pluginMutationMutex.withLock {
+                val scanStartNs = System.nanoTime()
+                var dirListMs = 0L
+                var rnStartMs = 0L
+                var pluginsMs = 0L
+                var readIoNs = 0L
+                var inspectNs = 0L
+                var attachNs = 0L
+                var rebuildMs = 0L
+                var slowestPluginId = "none"
+                var slowestPluginMs = 0L
+                var loadedCount = 0
+                var verifiedCount = 0
                 val unavailable = linkedSetOf<String>()
                 var completed = false
                 try {
+                    val dirStartNs = System.nanoTime()
                     val dir = pluginsDir ?: run {
                         unavailable += "storage"
                         return@launch
@@ -1130,25 +1147,32 @@ class JsPluginManager(
                         unavailable += "storage"
                         return@launch
                     }
+                    dirListMs = (System.nanoTime() - dirStartNs) / 1_000_000
                     val jsonByName = files.filter { it.name?.endsWith(".json") == true }
                         .associateBy { it.name?.substringBeforeLast(".") }
+                    val rnStartNs = System.nanoTime()
                     val runtimeAvailable = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
                         .onFailure {
                             if (it is CancellationException) throw it
                             logcat(LogPriority.ERROR, it) { "JS runtime unavailable; canonical cache fallback only" }
                         }
                         .isSuccess
+                    rnStartMs = (System.nanoTime() - rnStartNs) / 1_000_000
+                    val pluginsStartNs = System.nanoTime()
                     val plugins = files.filter {
                         it.name?.endsWith(".js") == true && !isCustomAssetFileName(it.name.orEmpty())
                     }.mapNotNull { file ->
                         currentCoroutineContext().ensureActive()
                         val fileId = file.name?.substringBeforeLast(".") ?: return@mapNotNull null
+                        val pluginStartNs = System.nanoTime()
                         try {
                             require(isSafePluginId(fileId)) { "Unsafe plugin filename" }
+                            val readStartNs = System.nanoTime()
                             val code = file.readUtf8()
                             require(code.isNotBlank()) { "Plugin code is empty" }
                             val sidecar = jsonByName[fileId] ?: dir.findFile("$fileId.json.previous")
                             val rawCache = sidecar?.readText()
+                            readIoNs += System.nanoTime() - readStartNs
                             // Old bytes are interpreted only by the API and retained until conversion succeeds.
                             val canonical = rawCache?.let {
                                 runCatching { decodeCanonicalMetadataCache(it) }.getOrNull()
@@ -1172,6 +1196,7 @@ class JsPluginManager(
                                 "Plugin cache id does not match file"
                             }
                             val stored = cache?.toPlugin()
+                            val inspectStartNs = System.nanoTime()
                             val engine = if (runtimeAvailable) {
                                 runCatching {
                                     inspectPlugin(code, fileId, validateId = true, lang = stored?.lang)
@@ -1182,6 +1207,7 @@ class JsPluginManager(
                             } else {
                                 null
                             }
+                            inspectNs += System.nanoTime() - inspectStartNs
                             var plugin = engine?.let { mergePluginMetadata(it.toPlugin(), stored) } ?: stored
                             if (plugin == null) {
                                 // A filename identifies pending work, never a fabricated source/name/language.
@@ -1206,6 +1232,7 @@ class JsPluginManager(
                             // The icon is optional for discovery, but part of artifact identity.
                             // Never fetch it on the startup path, hash substitute bytes or bypass verification.
                             val icon = if (engine != null) readInstalledIcon(plugin.id) else null
+                            val attachStartNs = System.nanoTime()
                             val attachment = if (engine != null && (icon != null || !requiresIcon(plugin, engine))) {
                                 try {
                                     attachVerifiedArtifact(
@@ -1224,6 +1251,7 @@ class JsPluginManager(
                             } else {
                                 null
                             }
+                            attachNs += System.nanoTime() - attachStartNs
                             val artifact = attachment?.first
                             val canonicalCache = cacheFor(plugin, attachment?.second ?: effectiveMetadata)
                             if (attachment != null && canonicalCache != canonical &&
@@ -1238,6 +1266,17 @@ class JsPluginManager(
                                 }
                             }
                             runtimeMetadata[plugin.id] = canonicalCache.metadata
+                            val pluginElapsedMs = (System.nanoTime() - pluginStartNs) / 1_000_000
+                            if (pluginElapsedMs >= slowestPluginMs) {
+                                slowestPluginMs = pluginElapsedMs
+                                slowestPluginId = fileId
+                            }
+                            if (pluginElapsedMs >= 50L) {
+                                logcat(LogPriority.DEBUG) {
+                                    "[Startup] JsPluginManager.plugin '$fileId': ${pluginElapsedMs}ms " +
+                                        "(verified=${attachment != null})"
+                                }
+                            }
                             InstalledJsPlugin(
                                 plugin,
                                 code,
@@ -1259,10 +1298,15 @@ class JsPluginManager(
                             }
                         }
                     }
+                    pluginsMs = (System.nanoTime() - pluginsStartNs) / 1_000_000
+                    loadedCount = plugins.size
+                    verifiedCount = plugins.count { it.executionVerified }
                     currentCoroutineContext().ensureActive()
                     _isInitialized.value = false
                     _installedPlugins.value = plugins
+                    val rebuildStartNs = System.nanoTime()
                     rebuildSources(unavailable)
+                    rebuildMs = (System.nanoTime() - rebuildStartNs) / 1_000_000
                     completed = true
                     if (unavailable.isEmpty() && plugins.all { it.executionVerified }) cleanupCustomAssets(dir)
                 } catch (error: CancellationException) {
@@ -1275,6 +1319,15 @@ class JsPluginManager(
                     currentCoroutineContext().ensureActive()
                     _isInitialized.value = completed && unavailable.isEmpty()
                     registrationState.value = Registration(_jsSources.value, _isInitialized.value)
+                    val totalScanMs = (System.nanoTime() - scanStartNs) / 1_000_000
+                    logcat(LogPriority.INFO) {
+                        "[Startup] JsPluginManager.scan: total=${totalScanMs}ms " +
+                            "(dirList=${dirListMs}ms, rnStart=${rnStartMs}ms, plugins=${pluginsMs}ms " +
+                            "[read=${readIoNs / 1_000_000}ms, inspect=${inspectNs / 1_000_000}ms, " +
+                            "attach=${attachNs / 1_000_000}ms], rebuild=${rebuildMs}ms, " +
+                            "count=$loadedCount, verified=$verifiedCount, unavailable=${unavailable.size}, " +
+                            "slowest=$slowestPluginId:${slowestPluginMs}ms)"
+                    }
                     if (unavailable.isNotEmpty()) {
                         logcat(LogPriority.WARN) { "Plugin registration pending: ${unavailable.joinToString()}" }
                     }
