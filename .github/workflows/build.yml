@@ -160,8 +160,7 @@ jobs:
             nekori-armeabi-v7a-r${{ env.COMMIT_COUNT }}.apk
             nekori-x86_64-r${{ env.COMMIT_COUNT }}.apk
           prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.NEKORI_BOT_TOKEN }}
+          token: ${{ secrets.NEKORI_BOT_TOKEN }}
 
       - name: Prune old releases
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Yuneko-dev/Nekori'

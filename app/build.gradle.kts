@@ -587,7 +587,6 @@ apollo {
         packageName.set("mihon.graphql.kitsu")
         val srcDir = "$schemaBasePath/kitsu"
         srcDir(file(srcDir))
-        android.defaultConfig.versionCode
 
         introspection {
             // Kitsu doesn't like requests without a UA
