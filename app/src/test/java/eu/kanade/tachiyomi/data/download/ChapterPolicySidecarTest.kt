@@ -56,12 +56,17 @@ class ChapterPolicySidecarTest {
     }
 
     @Test
-    fun `checkpoint no-cache duplicate and unsafe file policy never persists as a completed chapter`() {
-        for (policy in listOf(ChapterContentPolicy(state = "checkpoint"), ChapterContentPolicy(noCache = true))) {
-            assertThrows<IllegalArgumentException> {
-                ChapterPolicySidecar.encode(listOf(ChapterPolicySidecar.Entry("001.html", policy)))
-            }
+    fun `checkpoint duplicate and unsafe file policy never persists as a completed chapter`() {
+        assertThrows<IllegalArgumentException> {
+            ChapterPolicySidecar.encode(
+                listOf(ChapterPolicySidecar.Entry("001.html", ChapterContentPolicy(state = "checkpoint"))),
+            )
         }
+        val noCacheEntry = ChapterPolicySidecar.Entry("001.html", ChapterContentPolicy(noCache = true))
+        assertEquals(
+            mapOf("001.html" to ChapterContentPolicy(noCache = true)),
+            ChapterPolicySidecar.decode(ChapterPolicySidecar.encode(listOf(noCacheEntry))),
+        )
         val entry = ChapterPolicySidecar.Entry("001.html", ChapterContentPolicy())
         assertThrows<IllegalArgumentException> { ChapterPolicySidecar.encode(listOf(entry, entry)) }
         for (file in listOf("", ".", "..", "x/y.html", "x\\y.html", "x\u0000.html")) {

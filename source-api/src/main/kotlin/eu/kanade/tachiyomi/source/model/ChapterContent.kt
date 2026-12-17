@@ -35,7 +35,7 @@ data class ChapterContent(
 
     fun requireDownloadable() {
         check(!isCheckpoint) { checkpointMessage ?: "Chapter requires interaction" }
-        check(!noCache) { "Chapter disallows offline storage" }
+        check(state == "ready") { "Chapter is not ready for download" }
         check(!isDocumentProducer) { "Chapter requires a live document and has no offline text" }
     }
 

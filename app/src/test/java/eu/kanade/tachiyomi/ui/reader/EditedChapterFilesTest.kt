@@ -45,9 +45,9 @@ class EditedChapterFilesTest {
     }
 
     @Test
-    fun `missing target or final no-cache chapter rejects the whole batch before publication`() {
+    fun `missing target or checkpoint chapter rejects the whole batch before publication`() {
         val first = ChapterEditTarget("One", "/1", null, ChapterContentPolicy(), isDocumentProducer = false)
-        val last = first.copy(name = "Two", url = "/2", policy = ChapterContentPolicy(noCache = true))
+        val last = first.copy(name = "Two", url = "/2", policy = ChapterContentPolicy(state = "checkpoint"))
         val edits = mapOf(1L to "first", 2L to "last")
         assertThrows<IllegalStateException> { preflightChapterEdits(mapOf(1L to first), edits) }
         assertThrows<IllegalStateException> { preflightChapterEdits(mapOf(1L to first, 2L to last), edits) }

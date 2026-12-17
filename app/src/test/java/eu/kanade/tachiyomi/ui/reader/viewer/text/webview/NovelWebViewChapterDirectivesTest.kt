@@ -82,10 +82,7 @@ class NovelWebViewChapterDirectivesTest {
             content.requireDownloadable()
         }
         val ready = content.copy(state = "ready")
-        val error = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
-            ready.requireDownloadable()
-        }
-        assertEquals("Chapter disallows offline storage", error.message)
+        ready.requireDownloadable()
         ready.copy(noCache = false).requireDownloadable()
     }
 

@@ -34,11 +34,12 @@ class ChapterContentPolicyReadTest {
     }
 
     @Test
-    fun `legacy no-cache marker reaches typed translation admission but is rejected for export`() {
+    fun `legacy no-cache marker preserves noCache policy while remaining exportable when ready`() {
         val html = """<meta id="no-cache-marker"><p>Private</p>"""
         val text = reader.readExportContentFromArchive(archive("001.html" to html), false, forExport = false)!!
         assertTrue(text.policy.noCache)
-        assertThrows<IllegalStateException> { reader.readExportContentFromArchive(archive("001.html" to html)) }
+        val exported = reader.readExportContentFromArchive(archive("001.html" to html), false, forExport = true)!!
+        assertEquals(html, exported.content)
     }
 
     @Test

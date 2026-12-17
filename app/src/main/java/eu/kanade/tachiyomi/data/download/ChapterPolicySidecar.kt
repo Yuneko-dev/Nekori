@@ -70,7 +70,7 @@ internal object ChapterPolicySidecar {
             require(policy.state == "ready" && policy.type in setOf("novel", "mixed", "image", "video")) {
                 "Invalid offline chapter policy state"
             }
-            require(!policy.noCache && !policy.isCheckpoint) { "Chapter policy forbids offline storage" }
+            require(!policy.isCheckpoint) { "Chapter policy forbids offline storage" }
         }
     }
 }

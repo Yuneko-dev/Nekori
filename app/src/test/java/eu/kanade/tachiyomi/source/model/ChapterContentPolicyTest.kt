@@ -109,7 +109,8 @@ class ChapterContentPolicyTest {
         assertFalse(content.copy(injectDocumentStartJavaScript = " ").isDocumentProducer)
         assertFalse(content.copy(state = "checkpoint").isDocumentProducer)
         assertThrows<IllegalStateException> { content.requireDownloadable() }
-        assertThrows<IllegalStateException> { protectedContent().requireDownloadable() }
+        protectedContent().requireDownloadable()
+        assertThrows<IllegalStateException> { protectedContent().copy(state = "checkpoint").requireDownloadable() }
     }
 
     private fun protectedContent() = ChapterContent(
