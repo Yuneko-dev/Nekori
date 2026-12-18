@@ -2,6 +2,11 @@
 # without pinning the names of services or their members.
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
 
+# Error summaries, reader categories and Throwable.toString() expose exception names.
+# Preserve those names across modules/dependencies, but still shrink unused exceptions
+# and optimize their code. Members and unrelated classes remain eligible for obfuscation.
+-keep,allowshrinking,allowoptimization class * extends java.lang.Throwable
+
 # Voyager saves screens and Manga arguments through Java serialization. Retain only
 # the serialization hooks on surviving classes and the Manga proxy's payload.
 -keepclassmembers class * implements java.io.Serializable {

@@ -50,6 +50,7 @@ class ErrorFormatterTest {
 
         val formatted = ErrorFormatter.format(error)
 
+        assertEquals(ErrorFormatter.Category.Unknown("JsRuntimeException"), formatted.category)
         assertEquals("Network request failed", formatted.summary)
         assertTrue(formatted.stackTrace.contains("JavaScript stack:"))
         assertTrue(formatted.stackTrace.contains("plugin.parseChapter (plugin.js:42:10)"))

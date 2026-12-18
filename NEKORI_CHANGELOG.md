@@ -74,6 +74,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove Quick Migrate, including direct source swaps, the Manga/Novel target picker and its background jobs. Standard source migration with Copy/Migrate remains available.
 
 ### Fixed
+- Preserve readable exception names in release error messages and use common class-name formatting for JavaScript failures.
 - Keep missing app-owned reader URLs from falling through to network requests or browser navigation.
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.
 - Recognize image Accept headers regardless of letter case when applying existing plugin image request settings.
