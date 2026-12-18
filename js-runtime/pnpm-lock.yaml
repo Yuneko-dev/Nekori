@@ -29,8 +29,8 @@ importers:
         specifier: 7.29.7
         version: 7.29.7
       '@nekori/api':
-        specifier: git+https://github.com/Yuneko-dev/NekoriAPI.git#7106be1f22b300a6c0bcf6a2ff639d4626aaf11f&path:/packages/api
-        version: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/7106be1f22b300a6c0bcf6a2ff639d4626aaf11f#path:/packages/api(react-native-nitro-modules@0.37.2(patch_hash=242e99e548f238db6b6521571539111f41b67c2c980a4528682d1265154cebda)(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1))(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1)
+        specifier: git+https://github.com/Yuneko-dev/NekoriAPI.git#06f7f9356fc0b11f8cf573e1497b087b6c1b7e04&path:/packages/api
+        version: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/06f7f9356fc0b11f8cf573e1497b087b6c1b7e04#path:/packages/api(react-native-nitro-modules@0.37.2(patch_hash=242e99e548f238db6b6521571539111f41b67c2c980a4528682d1265154cebda)(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1))(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -546,8 +546,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/7106be1f22b300a6c0bcf6a2ff639d4626aaf11f#path:/packages/api':
-    resolution: {path: /packages/api, tarball: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/7106be1f22b300a6c0bcf6a2ff639d4626aaf11f}
+  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/06f7f9356fc0b11f8cf573e1497b087b6c1b7e04#path:/packages/api':
+    resolution: {path: /packages/api, tarball: https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/06f7f9356fc0b11f8cf573e1497b087b6c1b7e04}
     version: 0.1.0
     peerDependencies:
       react-native: 0.89.1
@@ -3641,7 +3641,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/7106be1f22b300a6c0bcf6a2ff639d4626aaf11f#path:/packages/api(react-native-nitro-modules@0.37.2(patch_hash=242e99e548f238db6b6521571539111f41b67c2c980a4528682d1265154cebda)(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1))(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1)':
+  '@nekori/api@https://codeload.github.com/Yuneko-dev/NekoriAPI/tar.gz/06f7f9356fc0b11f8cf573e1497b087b6c1b7e04#path:/packages/api(react-native-nitro-modules@0.37.2(patch_hash=242e99e548f238db6b6521571539111f41b67c2c980a4528682d1265154cebda)(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1))(react-native@0.89.1(@babel/core@7.29.7)(@react-native-community/cli@21.1.2(typescript@6.0.3))(@react-native/metro-config@0.89.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.3.1))(react@19.3.1)':
     dependencies:
       cheerio: 1.0.0-rc.12
       dayjs: 1.11.21
