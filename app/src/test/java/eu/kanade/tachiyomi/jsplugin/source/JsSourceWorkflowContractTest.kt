@@ -6,7 +6,10 @@ import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.ReaderViewModelTestFixture
+import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -19,6 +22,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -38,6 +43,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.source.model.SourceMetadata
 import java.util.concurrent.TimeoutException
 
@@ -62,6 +68,7 @@ class JsSourceWorkflowContractTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         runtime = mockk()
         val domainForwarding = mockk<DomainForwarding>(relaxed = true)
+        every { domainForwarding.rewrite(any(), fromJsPlugin = true) } answers { firstArg() }
         coEvery { runtime.call(any(), any(), any()) } coAnswers {
             val call = Call(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject, thirdArg())
             calls += call
@@ -74,6 +81,10 @@ class JsSourceWorkflowContractTest {
                 }
                 "plugin.unload", "host.settingsRestore" -> "null"
                 "plugin.chapter" -> chapter(call)
+                "plugin.resolveUrl" -> {
+                    val path = call.args.getValue("path").jsonPrimitive.content
+                    """{"url":"https://resolved.invalid$path"}"""
+                }
                 "plugin.settingSet" -> {
                     this@JsSourceWorkflowContractTest.value = "after"
                     "null"
@@ -129,6 +140,90 @@ class JsSourceWorkflowContractTest {
         stalled = ""
         assertTrue(source.readHomepage().entries.isEmpty())
         assertTrue(source.readInputs(PluginInputSchemaKind.SETTING).definitions.isEmpty())
+    }
+
+    @Test
+    fun `downloaded chapter link resolves on tap without starting the plugin for passive readers`() = runTest {
+        ReaderViewModelTestFixture(
+            scheduler = testScheduler,
+            sourceId = source.id,
+            pluginWorkflowSessions = PluginWorkflowSessions(scope),
+        ).use { fixture ->
+            every { fixture.sourceManager.getOrStub(source.id) } returns source
+            val first = fixture.domainChapter.copy(url = "/raw//one?part=1#read")
+            val second = first.copy(id = 2, name = "Two", url = "/raw//two?part=2#read")
+            fixture.chapter.chapter = first
+            fixture.chapter.pageLoader = DownloadPageLoader(
+                fixture.chapter,
+                fixture.manga,
+                source,
+                fixture.downloads,
+                fixture.downloadProvider,
+            )
+            fixture.installChapter(withLoader = false)
+            val model = fixture.model
+
+            assertEquals(null, model.getChapterUrl(first))
+            assertEquals(null, model.pluginSessionId)
+            assertTrue(calls.isEmpty())
+            assertEquals(
+                "https://resolved.invalid/raw//one?part=1#read",
+                model.resolveChapterLink(checkNotNull(model.state.value.visibleChapter)),
+            )
+
+            model.setNovelVisibleChapter(second)
+            assertEquals(first.id, model.state.value.currentChapter?.chapter?.id)
+            assertEquals(
+                "https://resolved.invalid/raw//two?part=2#read",
+                model.resolveChapterLink(checkNotNull(model.state.value.visibleChapter)),
+            )
+            assertEquals(1, calls.count { it.method == "host.sessionBegin" })
+            val resolutions = calls.filter { it.method == "plugin.resolveUrl" }
+            assertEquals(
+                listOf(first.url, second.url),
+                resolutions.map { it.args.getValue("path").jsonPrimitive.content },
+            )
+            assertTrue(resolutions.all { it.args.getValue("kind").jsonPrimitive.content == "chapter" })
+            assertTrue(resolutions.all { it.session == checkNotNull(model.pluginSessionId) })
+        }
+    }
+
+    @Test
+    fun `reader offers chapter link actions after late source registration without starting the plugin`() = runTest {
+        ReaderViewModelTestFixture(
+            scheduler = testScheduler,
+            sourceId = source.id,
+            pluginWorkflowSessions = PluginWorkflowSessions(scope),
+        ).use { fixture ->
+            val registered = MutableStateFlow<List<Source>>(emptyList())
+            val id = fixture.manga.source
+            every { fixture.sourceManager.sources } returns registered
+            every { fixture.sourceManager.getOrStub(id) } returns StubSource(id, "en", "Workflow", isJsSource = true)
+            fixture.installChapter(withLoader = false)
+            val availability = fixture.model.observeChapterLinkSupport(id)
+            assertFalse(availability.first())
+
+            every { fixture.sourceManager.get(id) } returns source
+            registered.value = listOf(source)
+            assertTrue(availability.first())
+            assertTrue(calls.isEmpty())
+            assertEquals("https://resolved.invalid/one", fixture.model.resolveChapterLink(fixture.domainChapter))
+        }
+    }
+
+    @Test
+    fun `reader rejects a non-web URL returned by the chapter link resolver`() = runTest {
+        ReaderViewModelTestFixture(
+            scheduler = testScheduler,
+            sourceId = source.id,
+            pluginWorkflowSessions = PluginWorkflowSessions(scope),
+        ).use { fixture ->
+            every { fixture.sourceManager.getOrStub(source.id) } returns source
+            val nonWeb = """{"url":"mailto:demo@example.invalid"}"""
+            coEvery { runtime.call("plugin.resolveUrl", any(), any()) } returns nonWeb
+            fixture.installChapter(withLoader = false)
+            assertEquals(null, fixture.model.resolveChapterLink(fixture.domainChapter))
+        }
     }
 
     @Test

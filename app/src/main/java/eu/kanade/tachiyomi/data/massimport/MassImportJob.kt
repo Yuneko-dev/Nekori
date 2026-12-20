@@ -23,6 +23,7 @@ import eu.kanade.tachiyomi.network.interceptor.BackgroundRateLimitGuard
 import eu.kanade.tachiyomi.network.interceptor.withRateLimitWaitUpdates
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
+import eu.kanade.tachiyomi.source.novel.getNovelMangaUpdate
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
@@ -1076,18 +1077,19 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
             if (fetchChapters) {
                 try {
-                    val sChapters = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-                        source.getMangaUpdate(
+                    val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+                        source.getNovelMangaUpdate(
                             manga.toSManga(),
                             emptyList(),
                             fetchDetails = false,
                             fetchChapters = true,
-                        ).chapters
+                        )
                     } ?: throw java.io.IOException("Timed out fetching chapters for $url")
                     syncChaptersWithSource.await(
-                        sChapters,
+                        fetched.update.chapters,
                         manga.copy(favoriteAt = kotlin.time.Clock.System.now()),
                         source,
+                        novelStructureOverride = fetched.structure,
                     )
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Failed to sync chapters for $url" }

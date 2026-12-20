@@ -3,22 +3,33 @@ package tachiyomi.data.chapter
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import app.cash.sqldelight.coroutines.asFlow
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Database
+import tachiyomi.data.novel.NovelStructureRepositoryImpl
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterListSnapshot
 import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterThumbnail
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.novel.model.NovelStructure
+import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.source.model.SourceMetadata
 import kotlin.time.Instant
 
@@ -27,6 +38,7 @@ import kotlin.time.Instant
 @ContributesBinding(AppScope::class)
 class ChapterRepositoryImpl(
     private val database: Database,
+    private val novelStructureRepository: NovelStructureRepository = NovelStructureRepositoryImpl(database),
 ) : ChapterRepository {
 
     override suspend fun addAll(chapters: List<Chapter>): List<Chapter> {
@@ -66,6 +78,8 @@ class ChapterRepositoryImpl(
     }
 
     override suspend fun updateFromRemote(
+        mangaId: Long,
+        novelStructure: NovelStructure?,
         removedIds: List<Long>,
         added: List<Chapter>,
         updated: List<ChapterUpdate>,
@@ -103,6 +117,10 @@ class ChapterRepositoryImpl(
                 chapter.copy(id = lastInsertId)
             }
             applyUpdates(updated)
+            if (novelStructure != null) {
+                novelStructureRepository.replace(mangaId, novelStructure, getChapterByMangaId(mangaId))
+            }
+            currentCoroutineContext().ensureActive()
             stored
         }
     }
@@ -176,6 +194,35 @@ class ChapterRepositoryImpl(
             applyScanlatorFilter = applyScanlatorFilter.toLong(),
             mapper = ::mapChapter,
         ).awaitAsList()
+    }
+
+    override suspend fun getChapterListSnapshot(
+        mangaId: Long,
+        applyScanlatorFilter: Boolean,
+    ): ChapterListSnapshot = database.transactionWithResult {
+        ChapterListSnapshot(
+            chapters = getChapterByMangaId(mangaId, applyScanlatorFilter),
+            structure = novelStructureRepository.get(mangaId),
+        )
+    }
+
+    override fun getChapterListSnapshotAsFlow(
+        mangaId: Long,
+        applyScanlatorFilter: Boolean,
+    ): Flow<ChapterListSnapshot> {
+        // Merge invalidations, not independently read values: a committed row list must never
+        // be rendered with membership from another generation. asFlow also signals on subscribe.
+        return merge(
+            database.chapterQueries.getChaptersByMangaId(
+                mangaId, applyScanlatorFilter.toLong(), ::mapChapter,
+            ).asFlow().map { Unit },
+            database.novel_structureQueries.getLayoutByMangaId(mangaId).asFlow().map { Unit },
+            database.novel_structureQueries.getSectionsByMangaId(mangaId).asFlow().map { Unit },
+            database.novel_structureQueries.getChapterSectionsByMangaId(mangaId).asFlow().map { Unit },
+        )
+            .conflate()
+            .map { getChapterListSnapshot(mangaId, applyScanlatorFilter) }
+            .distinctUntilChanged()
     }
 
     override suspend fun getScanlatorsByMangaId(mangaId: Long): List<String> {

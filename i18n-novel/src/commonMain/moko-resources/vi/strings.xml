@@ -713,6 +713,7 @@
     <string name="novel_error_cat_source_unsupported">Nguồn không hỗ trợ thao tác này</string>
     <string name="novel_error_cat_out_of_memory">Hết bộ nhớ — chương có thể quá lớn</string>
     <string name="novel_error_cat_unknown">Lỗi (%s)</string>
+    <string name="novel_error_chapter_link">Không mở được liên kết chương</string>
     <string name="action_find_in_chapter">Tìm trong chương</string>
     <string name="find_previous_match">Kết quả trước</string>
     <string name="find_next_match">Kết quả sau</string>

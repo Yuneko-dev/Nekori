@@ -94,7 +94,6 @@ import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.discord.DiscordRpcManager
-import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -222,6 +221,7 @@ class ReaderActivity : BaseActivity() {
 
     val viewModel by viewModels<ReaderViewModel> { appGraph.viewModelFactory }
     private var assistUrl: String? = null
+    private var chapterLinkJob: Job? = null
 
     /**
      * Configuration at reader level, like background color or forced orientation.
@@ -1171,8 +1171,9 @@ class ReaderActivity : BaseActivity() {
             return
         }
 
-        val source = viewModel.getSource()
-        val hasWebViewSupport = source is JsSource
+        val hasWebViewSupport by remember(state.manga?.source) {
+            viewModel.observeChapterLinkSupport(state.manga?.source)
+        }.collectAsState(initial = false)
         val isNovelViewer = state.viewer is NovelWebViewViewer
 
         if (isNovelViewer) {
@@ -1775,25 +1776,34 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    private fun withChapterLink(action: (String) -> Unit) {
+        val chapter = viewModel.state.value.visibleChapter ?: return
+        chapterLinkJob?.cancel()
+        chapterLinkJob = lifecycleScope.launch {
+            val url = viewModel.resolveChapterLink(chapter)
+            val visible = viewModel.state.value.visibleChapter
+            if (isFinishing || visible?.id != chapter.id || visible.url != chapter.url) return@launch
+            if (url == null) {
+                toast(TDMR.strings.novel_error_chapter_link)
+                return@launch
+            }
+            action(url)
+        }
+    }
+
     private fun openChapterInWebView() {
         val manga = viewModel.manga ?: return
-        assistUrl?.let {
-            val intent = WebViewActivity.newIntent(this@ReaderActivity, it, viewModel.getSource()?.id, manga.title)
-            startActivity(intent)
+        withChapterLink { url ->
+            startActivity(WebViewActivity.newIntent(this, url, manga.source, manga.title))
         }
     }
 
     private fun openChapterInBrowser() {
-        assistUrl?.let {
-            openInBrowser(it.toUri(), forceDefaultBrowser = false)
-        }
+        withChapterLink { url -> openInBrowser(url, forceDefaultBrowser = false) }
     }
 
     private fun shareChapter() {
-        assistUrl?.let {
-            val intent = it.toUri().toShareIntent(this, type = "text/plain")
-            startActivity(intent)
-        }
+        withChapterLink { url -> startActivity(url.toUri().toShareIntent(this, type = "text/plain")) }
     }
 
     /**

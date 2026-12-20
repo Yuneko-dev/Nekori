@@ -68,6 +68,14 @@ class SyncChaptersWithSource(
         novelStructureOverride: NovelStructure? = null,
     ): List<Chapter> {
         val novelStructure = novelStructureOverride ?: (source as? NovelStructureSource)?.getNovelStructure(manga.url)
+        check(source !is NovelStructureSource || novelStructure != null) {
+            "Chapter structure is missing; refusing an incomplete source update"
+        }
+        if (novelStructure != null) {
+            require(rawSourceChapters.map { it.url }.toSet() == novelStructure.chapterPages.keys) {
+                "Chapter list and structure do not describe the same source response"
+            }
+        }
         if (
             rawSourceChapters.isEmpty() &&
             !source.isLocal() &&
@@ -219,7 +227,15 @@ class SyncChaptersWithSource(
 
         // Return if there's nothing to add, delete, or update to avoid unnecessary db transactions.
         if (newChapters.isEmpty() && removedChapters.isEmpty() && updatedChapters.isEmpty()) {
-            replaceNovelStructure(manga.id, novelStructure, dbChapters)
+            if (novelStructure != null) {
+                chapterRepository.updateFromRemote(
+                    mangaId = manga.id,
+                    novelStructure = novelStructure,
+                    removedIds = emptyList(),
+                    added = emptyList(),
+                    updated = emptyList(),
+                )
+            }
             val isNextUpdateBeforeWindow = fetchWindow != null &&
                 manga.nextUpdate.let { it == null || it < fetchWindow.start }
             if (manualFetch || manga.fetchInterval == 0 || isNextUpdateBeforeWindow) {
@@ -286,14 +302,11 @@ class SyncChaptersWithSource(
         }
 
         val updatedToAdd = chapterRepository.updateFromRemote(
+            mangaId = manga.id,
+            novelStructure = novelStructure,
             removedIds = removedChapters.map { it.id },
             added = toAdd,
             updated = updatedChapters,
-        )
-        replaceNovelStructure(
-            mangaId = manga.id,
-            structure = novelStructure,
-            chapters = getChaptersByMangaId.await(manga.id),
         )
         val excludedScanlators = getExcludedScanlators.await(manga.id).toHashSet()
         // A first fetch lists the back catalogue, and chapters coming back under a deleted number were out already
@@ -354,15 +367,6 @@ class SyncChaptersWithSource(
                     )
             }
         novelStructureRepository.reconcilePage(manga.id, page, chapters)
-    }
-
-    private suspend fun replaceNovelStructure(
-        mangaId: Long,
-        structure: NovelStructure?,
-        chapters: List<Chapter>,
-    ) {
-        structure ?: return
-        novelStructureRepository.replace(mangaId, structure, chapters)
     }
 }
 

@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import eu.kanade.tachiyomi.source.novel.NovelMangaUpdate
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
@@ -34,6 +35,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -117,8 +119,7 @@ class JsSource private constructor(
         val calls = ConcurrentHashMap.newKeySet<Job>()
         val sessions = ConcurrentHashMap.newKeySet<String>()
         val metadata = ConcurrentHashMap<Partition, JsRuntimeMetadata>()
-        val chapters = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
-        val structures = ConcurrentHashMap<CacheKey, NovelStructure>()
+        val chapters = ConcurrentHashMap<CacheKey, Pair<ParsedChapterList, Long>>()
         val workContentTypes = ConcurrentHashMap<CacheKey, String>()
         val details = ConcurrentHashMap<CacheKey, Pair<String, Long>>()
         val pages = ConcurrentHashMap<CacheKey, Pair<List<SChapter>, Long>>()
@@ -213,7 +214,6 @@ class JsSource private constructor(
         shared.metadata.keys.removeAll { it.sessionId == token }
         shared.filters.keys.removeAll { it.sessionId == token }
         shared.chapters.keys.removeAll { it.partition.sessionId == token }
-        shared.structures.keys.removeAll { it.partition.sessionId == token }
         shared.workContentTypes.keys.removeAll { it.partition.sessionId == token }
         shared.details.keys.removeAll { it.partition.sessionId == token }
         shared.pages.keys.removeAll { it.partition.sessionId == token }
@@ -263,7 +263,6 @@ class JsSource private constructor(
 
     // Details and chapter list share one canonical response.
     private val chaptersCache get() = shared.chapters
-    private val novelStructures get() = shared.structures
     private val workContentTypes get() = shared.workContentTypes
 
     // Short so a manual details/chapter-list refresh actually refetches.
@@ -374,24 +373,39 @@ class JsSource private constructor(
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate {
-        if (fetchChapters && chapters.isEmpty() && novelStructures[cacheKey(manga.url)]?.layout == NovelLayout.PAGED) {
-            chaptersCache.remove(cacheKey(manga.url))
-            detailsCache.remove(cacheKey(manga.url))
-            workContentTypes.remove(cacheKey(manga.url))
+    ): SMangaUpdate = getStructuredMangaUpdate(manga, chapters, fetchDetails, fetchChapters).update
+
+    override suspend fun getStructuredMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): NovelMangaUpdate = supervisorScope {
+        if (!fetchDetails && !fetchChapters) {
+            return@supervisorScope NovelMangaUpdate(SMangaUpdate(manga, chapters), null)
         }
-        return super<CatalogueSource>.getMangaUpdate(
-            manga = manga,
-            chapters = chapters,
-            fetchDetails = fetchDetails,
-            fetchChapters = fetchChapters,
+        val key = cacheKey(manga.url)
+        if (fetchChapters && chapters.isEmpty() && chaptersCache[key]?.first?.structure?.layout == NovelLayout.PAGED) {
+            chaptersCache.remove(key)
+            detailsCache.remove(key)
+            workContentTypes.remove(key)
+        }
+        val details = if (fetchDetails) async { getMangaDetails(manga) } else null
+        val chapterList = if (fetchChapters) async { getChapterListSnapshot(manga) } else null
+        val remoteManga = details?.await() ?: manga
+        val snapshot = chapterList?.await()
+        checkCurrent(key.partition)
+        NovelMangaUpdate(
+            update = SMangaUpdate(remoteManga, snapshot?.chapters ?: chapters),
+            structure = snapshot?.structure,
+            workContentType = snapshot?.workContentType,
         )
     }
 
     // Novel source marker
     override val isNovelSource: Boolean = true
 
-    override fun getNovelStructure(mangaUrl: String): NovelStructure? = novelStructures[cacheKey(mangaUrl)]
+    override fun getNovelStructure(mangaUrl: String): NovelStructure? = chaptersCache[cacheKey(mangaUrl)]?.first?.structure
 
     internal fun cachedWorkContentType(mangaUrl: String): String? = workContentTypes[cacheKey(mangaUrl)]
 
@@ -550,7 +564,6 @@ class JsSource private constructor(
         shared.filters.clear()
         shared.details.clear()
         shared.chapters.clear()
-        shared.structures.clear()
         shared.workContentTypes.clear()
         shared.pages.clear()
         shared.content.clear()
@@ -923,7 +936,9 @@ class JsSource private constructor(
         }
     }
 
-    override suspend fun getChapterList(manga: SManga): List<SChapter> = withContext(Dispatchers.IO) {
+    override suspend fun getChapterList(manga: SManga): List<SChapter> = getChapterListSnapshot(manga).chapters
+
+    private suspend fun getChapterListSnapshot(manga: SManga): ParsedChapterList = withContext(Dispatchers.IO) {
         try {
             ensureLoadedInHermes()
             // Check cache first
@@ -936,10 +951,8 @@ class JsSource private constructor(
             }
 
             val result = detailsCached(manga.url)
-            val parsed = parseChapterList(result)
-            val chapters = prepareSourceChapters(parsed.chapters)
+            val parsed = parseChapterList(result).let { it.copy(chapters = prepareSourceChapters(it.chapters)) }
             checkCurrent(key.partition)
-            novelStructures[key] = parsed.structure
             if (parsed.workContentType != null) {
                 workContentTypes[key] = parsed.workContentType
                 while (workContentTypes.size > 8) {
@@ -951,10 +964,9 @@ class JsSource private constructor(
             }
 
             // Cache the result
-            chaptersCache[key] = chapters to now
+            chaptersCache[key] = parsed to now
             trimRawCache(chaptersCache)
-            while (novelStructures.size > 8) novelStructures.keys.firstOrNull()?.let(novelStructures::remove)
-            chapters
+            parsed
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Error in getChapterList for JS source $id (${e::class.simpleName})" }
             throw e

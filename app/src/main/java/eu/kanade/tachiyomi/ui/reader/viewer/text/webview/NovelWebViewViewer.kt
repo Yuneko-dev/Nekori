@@ -2172,6 +2172,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val needsLivePolicy = !downloaded ||
             ReaderChapterPolicy.downloadNeedsLivePolicy(chapterPolicy, localVideo, isAppend)
         val sourceContext = when {
+            // A download changes the byte provider, not the owner of an already live reader.
+            !needsLivePolicy && isAppend ->
+                downloadedAppendContext(chapter)
             !needsLivePolicy -> null
             downloaded -> activity.viewModel.requirePluginSource().captureDocumentContext()
             else -> page.sourceDocumentContext ?: (source as? JsSource)?.captureDocumentContext()?.also {
@@ -2186,7 +2189,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         val documentPolicy = NovelReaderDocumentPolicy.prepare(
             (
-                if (needsLivePolicy) {
+                if (needsLivePolicy || sourceContext != null) {
                     resolveWebViewBaseUrl(chapter.chapter.url, sourceContext)
                 } else {
                     NovelWebViewChapterMeta.resolveWebViewBaseUrl(
@@ -2209,7 +2212,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val incompatibleAppend = isAppend &&
             (
                 currentDocumentPolicy?.requiresDocumentNavigation(documentPolicy) != false ||
-                    !ReaderChapterPolicy.sharesRequestContext(currentSourceContext, sourceContext)
+                    (!ReaderChapterPolicy.sharesRequestContext(currentSourceContext, sourceContext) &&
+                        !canActivateDownloadedDocument(chapter, sourceContext, documentPolicy))
                 )
         val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(page.chapterPolicy)
         val translator: (suspend (String) -> String)? =
@@ -2357,21 +2361,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
         val baseUrl = preparedPolicy.baseUrl
         currentDocumentPolicy = preparedPolicy
-        currentSourceContext = sourceContext
-        documentRequestScope = when {
-            sourceContext != null -> createDocumentRequestScope(sourceContext)
-            needsScopedRequests() -> ChapterRequestScope(authorizeRemote = { throw ChapterRequestDeniedException() })
-            else -> null
-        }
-        proxyServer = if (preferences.novelWebViewLocalProxyEnabled.get()) {
-            NovelReaderProxyServer(
-                if (sourceContext != null) networkHelper.pluginMediaClient else networkHelper.client,
-                documentOrigin = preparedPolicy.origin,
-                requestScope = documentRequestScope,
-            ).also(NovelReaderProxyServer::start)
-        } else {
-            null
-        }
+        bindDocumentRequests(sourceContext, preparedPolicy.origin)
         val documentId = readerBridge.beginDocument(baseUrl, listOf(chapterId))
 
         invalidateChapterRecovery()
@@ -2508,6 +2498,69 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 networkHelper.domainForwarding.rewrite(it, fromJsPlugin = false)
             }
         }
+    }
+
+    private fun chapterBelongsToReader(chapter: ReaderChapter): Boolean =
+        activity.viewModel.manga?.id == chapter.chapter.mangaId
+
+    private fun downloadedAppendContext(chapter: ReaderChapter): JsSource.DocumentContext? =
+        currentSourceContext.takeIf { chapterBelongsToReader(chapter) && isReaderSourceContext(it) }
+
+    private fun isReaderSourceContext(context: JsSource.DocumentContext?): Boolean =
+        activity.viewModel.manga?.let { work ->
+            ReaderChapterPolicy.isReaderContext(context, activity.viewModel.getSource() as? JsSource, work.source)
+        } == true
+
+    private fun canActivateDownloadedDocument(
+        chapter: ReaderChapter,
+        context: JsSource.DocumentContext?,
+        policy: NovelReaderDocumentPolicy,
+    ): Boolean = currentSourceContext == null && isReaderSourceContext(context) &&
+        chapterBelongsToReader(chapter) && loadedChapters.isNotEmpty() &&
+        loadedChapters.all { chapterBelongsToReader(it) && it.pageLoader is DownloadPageLoader } &&
+        currentDocumentPolicy?.requiresDocumentNavigation(policy) == false &&
+        !currentDocumentIsCheckpoint && !currentDocumentIsVideo && !currentDocumentNoPrefetch
+
+    /** Replace only native request ownership; the DOM, document identity and reading position stay intact. */
+    private fun bindDocumentRequests(
+        context: JsSource.DocumentContext?,
+        origin: String,
+        refreshConfig: Boolean = false,
+    ) {
+        val nextScope = when {
+            context != null -> createDocumentRequestScope(context)
+            needsScopedRequests() -> ChapterRequestScope(authorizeRemote = { throw ChapterRequestDeniedException() })
+            else -> null
+        }
+        var nextProxy: NovelReaderProxyServer? = null
+        val previousContext = currentSourceContext
+        val previousScope = documentRequestScope
+        val previousProxy = proxyServer
+        try {
+            if (preferences.novelWebViewLocalProxyEnabled.get()) {
+                nextProxy = NovelReaderProxyServer(
+                    if (context != null) networkHelper.pluginMediaClient else networkHelper.client,
+                    documentOrigin = origin,
+                    requestScope = nextScope,
+                )
+                nextProxy.start()
+            }
+            check(context == null || context.source.isCurrent(context)) { "Plugin document context expired" }
+            currentSourceContext = context
+            documentRequestScope = nextScope
+            proxyServer = nextProxy
+            if (refreshConfig) updateReaderDocumentConfig()
+        } catch (error: Throwable) {
+            currentSourceContext = previousContext
+            documentRequestScope = previousScope
+            proxyServer = previousProxy
+            nextProxy?.close()
+            nextScope?.close()
+            if (refreshConfig) runCatching { updateReaderDocumentConfig() }
+            throw error
+        }
+        previousProxy?.close()
+        previousScope?.close()
     }
 
     private fun needsScopedRequests(): Boolean {
@@ -3571,12 +3624,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             if (isDestroyed || currentDocumentPolicy !== owner || !isInfiniteScrollEnabled()) return@withContext false
             if (
                 prepared.requiresDocumentNavigation ||
+                prepared.sourceContext?.let { !it.source.isCurrent(it) } == true ||
                 prepared.directives.isVideo ||
                 prepared.directives.noPrefetch ||
                 !ContentTypeCapabilities.allowsInfiniteScroll(prepared.directives.contentType)
             ) {
                 markNextDocumentNavigationBoundary(chapter)
                 return@withContext false
+            }
+            if (!ReaderChapterPolicy.sharesRequestContext(currentSourceContext, prepared.sourceContext)) {
+                if (!canActivateDownloadedDocument(chapter, prepared.sourceContext, prepared.documentPolicy)) {
+                    markNextDocumentNavigationBoundary(chapter)
+                    return@withContext false
+                }
+                // The next online chapter has already opened this reader's existing workflow.
+                // Activate it in place rather than throwing away the downloaded chapters and scroll position.
+                bindDocumentRequests(requireNotNull(prepared.sourceContext), owner.origin, refreshConfig = true)
             }
             // Queue add and DOM insert share one guard so the same chapter cannot be inserted twice.
             if (!loadedChapterIds.contains(chapterId)) {

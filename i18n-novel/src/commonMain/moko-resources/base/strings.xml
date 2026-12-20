@@ -739,6 +739,7 @@
     <string name="novel_error_cat_source_unsupported">Source does not support this operation</string>
     <string name="novel_error_cat_out_of_memory">Out of memory — chapter may be too large</string>
     <string name="novel_error_cat_unknown">Error (%s)</string>
+    <string name="novel_error_chapter_link">Could not open the chapter link</string>
     <string name="novel_error_no_anchor_chapter">No chapter to continue from for infinite scroll</string>
     <string name="novel_error_chapter_no_id">Next chapter has no id</string>
     <string name="novel_error_no_page_in_next_chapter">No page found in next chapter</string>

@@ -6,7 +6,12 @@ import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 
 /** Decisions must be made before HTML is discarded; unknown policy is not cache authorization. */
 internal object ReaderChapterPolicy {
-    /** A local document has no plugin request owner. Neither direction may inherit the other scope. */
+    /** Bytes may be downloaded while their document still belongs to the active reader workflow. */
+    fun isReaderContext(context: JsSource.DocumentContext?, source: JsSource?, sourceId: Long): Boolean =
+        context != null && source != null && context.source === source && source.id == sourceId &&
+            context.sessionId != null && source.isCurrent(context)
+
+    /** Different live contexts still require navigation; an offline document is activated explicitly. */
     fun sharesRequestContext(current: JsSource.DocumentContext?, next: JsSource.DocumentContext?): Boolean =
         current?.sourceEpoch == next?.sourceEpoch &&
             current?.settingsStamp == next?.settingsStamp &&

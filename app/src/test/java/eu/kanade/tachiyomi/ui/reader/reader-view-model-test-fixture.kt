@@ -10,6 +10,7 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
+import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -55,6 +56,8 @@ internal class ReaderViewModelTestFixture(
     scheduler: TestCoroutineScheduler,
     initialPosition: Float? = null,
     restoredState: Map<String, Any?> = emptyMap(),
+    sourceId: Long = 3,
+    pluginWorkflowSessions: PluginWorkflowSessions = mockk(relaxed = true),
 ) : AutoCloseable {
     val preferences = InMemoryPreferenceStore()
     val savedState = SavedStateHandle(
@@ -75,7 +78,7 @@ internal class ReaderViewModelTestFixture(
     val viewer = mockk<Viewer>(relaxed = true)
     val domainChapter = Chapter.create().copy(id = 1, mangaId = 2, name = "One", url = "/one")
     val chapter = ReaderChapter(domainChapter)
-    val manga = Manga.create().copy(id = 2, source = 3, title = "Novel", url = "/novel", isNovel = true)
+    val manga = Manga.create().copy(id = 2, source = sourceId, title = "Novel", url = "/novel", isNovel = true)
     private val store = ViewModelStore()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val model: ReaderViewModel
@@ -126,7 +129,7 @@ internal class ReaderViewModelTestFixture(
             sensitiveContentPolicy = policy,
             appScope = appScope,
             jsPluginManager = mockk(relaxed = true),
-            pluginWorkflowSessions = mockk(relaxed = true),
+            pluginWorkflowSessions = pluginWorkflowSessions,
             syncPreferences = mockk(relaxed = true),
             networkHelper = mockk(relaxed = true),
             downloadCache = mockk(relaxed = true),

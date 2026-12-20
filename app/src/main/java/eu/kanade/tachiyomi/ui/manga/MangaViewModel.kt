@@ -121,7 +121,6 @@ import tachiyomi.domain.manga.model.applyFilter
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.model.NovelLayout
 import tachiyomi.domain.novel.model.NovelStructureSnapshot
-import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.model.SourceNotInstalledException
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
@@ -177,7 +176,6 @@ class MangaViewModel(
     private val getLibraryManga: GetLibraryManga,
     private val updateMangaFromRemote: UpdateMangaFromRemote,
     private val syncChaptersWithSource: SyncChaptersWithSource,
-    private val novelStructureRepository: NovelStructureRepository,
     private val refreshTracks: RefreshTracks,
     private val downloadProvider: DownloadProvider,
     private val coverCache: CoverCache,
@@ -226,7 +224,6 @@ class MangaViewModel(
         getLibraryManga: GetLibraryManga,
         updateMangaFromRemote: UpdateMangaFromRemote,
         syncChaptersWithSource: SyncChaptersWithSource,
-        novelStructureRepository: NovelStructureRepository,
         snackbarHostState: SnackbarHostState,
         refreshTracks: RefreshTracks,
         downloadProvider: DownloadProvider,
@@ -274,7 +271,6 @@ class MangaViewModel(
         getLibraryManga = getLibraryManga,
         updateMangaFromRemote = updateMangaFromRemote,
         syncChaptersWithSource = syncChaptersWithSource,
-        novelStructureRepository = novelStructureRepository,
         refreshTracks = refreshTracks,
         downloadProvider = downloadProvider,
         coverCache = coverCache,
@@ -379,27 +375,29 @@ class MangaViewModel(
     private fun sectionNames(structure: NovelStructureSnapshot?): List<String> =
         structure?.sectionNames.orEmpty()
 
-    init {
+    private fun observeChapters() {
         viewModelScope.launchIO {
             combine(
-                getMangaAndChapters.subscribe(mangaId, applyScanlatorFilter = true).distinctUntilChanged(),
+                getMangaAndChapters.subscribeWithStructure(mangaId, applyScanlatorFilter = true).distinctUntilChanged(),
                 downloadCache.changes,
                 downloadManager.queueState,
                 // Re-evaluate when translation progress changes (e.g. a chapter finishes translating)
                 translationService.progressState,
             ) { mangaAndChapters, _, _, _ -> mangaAndChapters }
-                .collectLatest { (manga, chapters) ->
+                .collectLatest { (manga, snapshot) ->
+                    val chapters = snapshot.chapters
                     val translatedChapterIds = translatedChapterIdsFor(manga, chapters)
-                    val novelStructure = novelStructureRepository.get(manga.id)
                     updateSuccessState {
                         it.copy(
                             manga = manga,
                             chapters = chapters.toChapterListItems(manga, translatedChapterIds),
-                        ).withNovelStructure(novelStructure)
+                        ).withNovelStructure(snapshot.structure)
                     }
                 }
         }
+    }
 
+    init {
         viewModelScope.launchIO {
             getExcludedScanlators.subscribe(mangaId)
                 .distinctUntilChanged()
@@ -440,14 +438,16 @@ class MangaViewModel(
 
         viewModelScope.launchIO {
             val mangaDeferred = async { getMangaAndChapters.awaitManga(mangaId) }
-            val chaptersDeferred = async { getMangaAndChapters.awaitChapters(mangaId, applyScanlatorFilter = true) }
+            val chaptersDeferred = async {
+                getMangaAndChapters.awaitChaptersWithStructure(mangaId, applyScanlatorFilter = true)
+            }
             val availableScanlatorsDeferred = async { getAvailableScanlators.await(mangaId) }
             val excludedScanlatorsDeferred = async { getExcludedScanlators.await(mangaId) }
             val categoriesDeferred = async { getCategories.await(mangaId) }
-            val novelStructureDeferred = async { novelStructureRepository.get(mangaId) }
 
             val manga = mangaDeferred.await()
-            val chapters = chaptersDeferred.await()
+            val chapterSnapshot = chaptersDeferred.await()
+            val chapters = chapterSnapshot.chapters
             val translatedChapterIds = translatedChapterIdsFor(manga, chapters)
             val chapterListItems = chapters.toChapterListItems(manga, translatedChapterIds)
 
@@ -462,7 +462,7 @@ class MangaViewModel(
             val rawSource = sourceManager.getOrStub(manga.source)
             val sourceDefaultContentType = (rawSource as? JsSource)?.defaultContentType
             val source = if (rawSource is JsSource) StubSource.from(rawSource) else rawSource
-            val novelStructure = novelStructureDeferred.await()
+            val novelStructure = chapterSnapshot.structure
             state.update {
                 State.Success(
                     manga = manga,
@@ -485,6 +485,10 @@ class MangaViewModel(
                     selectedSection = defaultSection(novelStructure),
                 )
             }
+
+            // Start after publishing Success. The first query emission rereads the database,
+            // including commits made while the initial snapshot was loading.
+            observeChapters()
 
             viewModelScope.launchIO {
                 sourceManager.observeMissingSource(manga.source).collect { missing ->
@@ -599,15 +603,7 @@ class MangaViewModel(
             viewModelScope.launch {
                 snackbarHostState.showSnackbar(message = message)
             }
-        } finally {
-            refreshNovelStructure()
         }
-    }
-
-    private suspend fun refreshNovelStructure() {
-        val current = successState ?: return
-        val structure = novelStructureRepository.get(current.manga.id)
-        updateSuccessState { it.withNovelStructure(structure) }
     }
 
     fun selectSection(section: String) {
@@ -656,17 +652,9 @@ class MangaViewModel(
                 val paged = source as? PagedNovelSource ?: throw SourceNotInstalledException()
                 val chapters = paged.getPage(current.manga.url, page, forceRefresh)
                 syncChaptersWithSource.awaitPage(chapters, current.manga, source, page)
-                val refreshedChapters = getMangaAndChapters.awaitChapters(
-                    current.manga.id,
-                    applyScanlatorFilter = true,
-                )
-                val translatedChapterIds = translatedChapterIdsFor(current.manga, refreshedChapters)
-                val structure = novelStructureRepository.get(current.manga.id)
+                // The committed chapter/structure snapshot is delivered by observeChapters.
                 updateSuccessState {
-                    it.copy(
-                        chapters = refreshedChapters.toChapterListItems(current.manga, translatedChapterIds),
-                        loadingSection = null,
-                    ).withNovelStructure(structure)
+                    if (it.loadingSection == page) it.copy(loadingSection = null) else it
                 }
             } catch (_: CancellationException) {
                 updateSuccessState {

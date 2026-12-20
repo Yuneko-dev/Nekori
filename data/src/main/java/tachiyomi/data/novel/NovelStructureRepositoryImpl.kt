@@ -59,6 +59,13 @@ class NovelStructureRepositoryImpl(
         chapters: List<Chapter>,
     ) {
         database.transaction {
+            val chapterUrls = chapters.map { it.url }.toSet()
+            require(chapterUrls.containsAll(structure.chapterPages.keys)) {
+                "Novel structure refers to chapters that were not stored"
+            }
+            require(structure.layout == NovelLayout.PAGED || chapterUrls == structure.chapterPages.keys) {
+                "A complete novel list must assign every chapter to a section"
+            }
             database.novel_structureQueries.upsertLayout(
                 mangaId = mangaId,
                 layout = structure.layout.value,

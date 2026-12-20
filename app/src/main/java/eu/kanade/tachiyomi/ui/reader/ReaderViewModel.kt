@@ -104,6 +104,7 @@ import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import mihon.core.common.extensions.toEpochMillisOrZero
 import mihon.core.metro.AppCoroutineScope
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
@@ -1771,6 +1772,23 @@ class ReaderViewModel(
         }
     }
 
+    // Source registration can finish after the downloaded chapter opens.
+    internal fun observeChapterLinkSupport(sourceId: Long?) = sourceManager.sources
+        .map { sources -> sources.any { it is JsSource && it.id == sourceId } }
+        .distinctUntilChanged()
+
+    // Unlike passive Assist/Discord lookups, a tap may start the existing plugin workflow.
+    internal suspend fun resolveChapterLink(chapter: Chapter): String? = withIOContext {
+        try {
+            requirePluginSource().resolveUrl(chapter.url).takeIf { it.toHttpUrlOrNull() != null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+            null
+        }
+    }
+
     suspend fun getChapterUrl(chapter: Chapter? = getCurrentChapter()?.chapter): String? {
         val sChapter = chapter ?: return null
         val source = getSource() ?: return null
@@ -2250,6 +2268,9 @@ class ReaderViewModel(
     ) {
         val currentChapter: ReaderChapter?
             get() = viewerChapters?.currChapter
+
+        internal val visibleChapter: Chapter?
+            get() = novelVisibleChapter ?: currentChapter?.chapter
 
         val totalPages: Int
             get() = currentChapter?.pages?.size ?: -1

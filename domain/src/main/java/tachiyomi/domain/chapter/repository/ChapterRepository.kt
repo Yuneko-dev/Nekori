@@ -2,8 +2,10 @@ package tachiyomi.domain.chapter.repository
 
 import kotlinx.coroutines.flow.Flow
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterListSnapshot
 import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterUpdate
+import tachiyomi.domain.novel.model.NovelStructure
 
 interface ChapterRepository {
 
@@ -13,7 +15,10 @@ interface ChapterRepository {
 
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
+    /** Commit a source chapter list and its section membership as one SQLite transaction. */
     suspend fun updateFromRemote(
+        mangaId: Long,
+        novelStructure: NovelStructure?,
         removedIds: List<Long>,
         added: List<Chapter>,
         updated: List<ChapterUpdate>,
@@ -24,6 +29,13 @@ interface ChapterRepository {
     suspend fun removeChaptersByMangaIds(mangaIds: List<Long>)
 
     suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean = false): List<Chapter>
+
+    suspend fun getChapterListSnapshot(mangaId: Long, applyScanlatorFilter: Boolean = false): ChapterListSnapshot
+
+    fun getChapterListSnapshotAsFlow(
+        mangaId: Long,
+        applyScanlatorFilter: Boolean = false,
+    ): Flow<ChapterListSnapshot>
 
     suspend fun getChapterSummaryByMangaId(mangaId: Long): ChapterSummary
 

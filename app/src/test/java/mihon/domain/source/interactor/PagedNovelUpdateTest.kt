@@ -1,6 +1,8 @@
 package mihon.domain.source.interactor
 
 import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.novel.NovelMangaUpdate
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,6 +65,13 @@ class PagedNovelUpdateTest {
         val requestedPages = mutableListOf<String>()
         val source = object : PagedNovelSource {
             override fun getNovelStructure(mangaUrl: String): NovelStructure? = null
+
+            override suspend fun getStructuredMangaUpdate(
+                manga: SManga,
+                chapters: List<SChapter>,
+                fetchDetails: Boolean,
+                fetchChapters: Boolean,
+            ): NovelMangaUpdate = error("This fixture only fetches individual pages")
 
             override suspend fun getPage(
                 mangaUrl: String,

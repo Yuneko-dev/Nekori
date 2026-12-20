@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
+import eu.kanade.tachiyomi.source.novel.getNovelMangaUpdate
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
 import mihon.domain.source.models.RemoteMangaUpdate
@@ -75,16 +76,17 @@ class UpdateMangaFromRemote(
             } else {
                 chapterRepository.getChapterByMangaId(manga.id).sortedBy { it.sourceOrder }
             }
-            val update = withIOContext {
-                source.getMangaUpdate(
+            val fetched = withIOContext {
+                source.getNovelMangaUpdate(
                     manga = manga.toSManga(),
                     chapters = chapters.map(Chapter::toSChapter),
                     fetchDetails = fetchDetails,
                     fetchChapters = fetchChapters,
                 )
             }
+            val update = fetched.update
             val pagedSource = source as? PagedNovelSource
-            val sourceStructure = if (fetchChapters) pagedSource?.getNovelStructure(manga.url) else null
+            val sourceStructure = fetched.structure
             val pagedUpdate = if (pagedSource != null && sourceStructure?.layout == NovelLayout.PAGED) {
                 pagedSource.fetchPagedNovelUpdate(
                     mangaUrl = manga.url,
@@ -107,7 +109,7 @@ class UpdateMangaFromRemote(
                 )
             } else if (fetchChapters && source is JsSource) {
                 // getChapterList already fetched plugin.details; backfill work.contentType at zero extra network cost.
-                val remoteContentType = source.cachedWorkContentType(manga.url)
+                val remoteContentType = fetched.workContentType
                 if (remoteContentType != null) {
                     mangaRepository.updateWithMemo(manga.id) { baseMemo ->
                         if (SourceMetadata.workContentType(baseMemo) == remoteContentType) {

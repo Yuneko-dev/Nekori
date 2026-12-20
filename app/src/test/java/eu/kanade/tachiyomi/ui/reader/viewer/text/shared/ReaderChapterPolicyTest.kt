@@ -18,12 +18,32 @@ class ReaderChapterPolicyTest {
     }
 
     @Test
-    fun `same origin cannot reuse a downloaded document for online requests or vice versa`() {
+    fun `raw offline and live contexts differ before deliberate reader activation`() {
         val online = context()
         assertFalse(ReaderChapterPolicy.sharesRequestContext(null, online))
         assertFalse(ReaderChapterPolicy.sharesRequestContext(online, null))
         assertTrue(ReaderChapterPolicy.sharesRequestContext(null, null))
         assertTrue(ReaderChapterPolicy.sharesRequestContext(online, context()))
+    }
+
+    @Test
+    fun `reader context is owned by the current source workflow not by download storage`() {
+        val source = mockk<JsSource> {
+            every { id } returns 7L
+            every { isCurrent(any()) } returns true
+        }
+        val active = context(session = "reader")
+        every { active.source } returns source
+        assertTrue(ReaderChapterPolicy.isReaderContext(active, source, 7L))
+        assertFalse(ReaderChapterPolicy.isReaderContext(null, source, 7L))
+        assertFalse(ReaderChapterPolicy.isReaderContext(active, null, 7L))
+        assertFalse(ReaderChapterPolicy.isReaderContext(active, source, 8L))
+        assertFalse(ReaderChapterPolicy.isReaderContext(active, mockk(), 7L))
+        every { active.sessionId } returns null
+        assertFalse(ReaderChapterPolicy.isReaderContext(active, source, 7L))
+        every { active.sessionId } returns "reader"
+        every { source.isCurrent(active) } returns false
+        assertFalse(ReaderChapterPolicy.isReaderContext(active, source, 7L))
     }
 
     @Test

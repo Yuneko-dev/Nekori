@@ -49,10 +49,10 @@ import tachiyomi.data.translation.TranslationDeletionTestFixture
 import tachiyomi.data.translation.translationChapterFileBase
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterListSnapshot
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.model.TranslationProgress
@@ -235,10 +235,12 @@ class MangaTranslationDeletionTest {
             every { source.toString() } returns "Source"
             val sources = mockk<SourceManager> { every { getOrStub(manga.source) } returns source }
             val mangaAndChapters = mockk<GetMangaWithChapters>()
-            coEvery { mangaAndChapters.subscribe(any(), any()) } returns emptyFlow()
+            coEvery { mangaAndChapters.subscribeWithStructure(any(), any()) } returns emptyFlow()
             // Keep unrelated initialization suspended; install a normal Success snapshot below.
             coEvery { mangaAndChapters.awaitManga(any()) } coAnswers { awaitCancellation() }
             coEvery { mangaAndChapters.awaitChapters(any(), any()) } returns emptyList()
+            coEvery { mangaAndChapters.awaitChaptersWithStructure(any(), any()) } returns
+                ChapterListSnapshot(emptyList(), null)
             val available = mockk<GetAvailableScanlators>()
             every { available.subscribe(any()) } returns emptyFlow()
             coEvery { available.await(any()) } returns emptySet()
@@ -248,8 +250,6 @@ class MangaTranslationDeletionTest {
             val categories = mockk<GetCategories>()
             every { categories.subscribe(any<Long>()) } returns emptyFlow()
             coEvery { categories.await(any<Long>()) } returns emptyList()
-            val structure = mockk<NovelStructureRepository>()
-            coEvery { structure.get(any()) } returns null
             val downloads = mockk<DownloadManager>()
             every { downloads.statusFlow() } returns emptyFlow()
             every { downloads.progressFlow() } returns emptyFlow()
@@ -315,7 +315,6 @@ class MangaTranslationDeletionTest {
                 getLibraryManga = mockk(relaxed = true),
                 updateMangaFromRemote = mockk(),
                 syncChaptersWithSource = mockk(),
-                novelStructureRepository = structure,
                 snackbarHostState = snackbar,
                 refreshTracks = mockk(),
                 downloadProvider = mockk(),

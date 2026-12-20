@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.jsplugin.source
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
@@ -557,6 +558,62 @@ class JsSourceChapterPageSyncTest {
             assertNull(db.chapters.getChapterById(removedFromPageOne.id))
             assertEquals(second, db.chapters.getChapterById(second.id))
             assertEquals(third, db.chapters.getChapterById(third.id))
+        }
+    }
+
+    @Test
+    fun `structured refresh retains the 54th chapter membership after unrelated cache eviction`() = runBlocking {
+        SourceMetadataSqlFixture.create().use { db ->
+            val work = db.work(path = RAW_WORK, source = source.id)
+            val saved = (1..53).map { db.chapter(work, "/chapter/$it") }
+            val section = "Volume 46-54"
+            db.structure.replace(
+                work.id,
+                NovelStructure(NovelLayout.VOLUME, 0, saved.associate { it.url to section }),
+                saved,
+            )
+            respond = {
+                chapterDetails("volume", (1..54).map { "/chapter/$it" to section }, pages = 0)
+            }
+            val fetched = source.getStructuredMangaUpdate(
+                work.toSManga(), saved.map(Chapter::toSChapter), fetchDetails = false, fetchChapters = true,
+            )
+            // More than eight other works used to evict structure independently of the chapter list.
+            repeat(16) { index ->
+                source.getChapterList(work.toSManga().apply { url = "/other-work/$index" })
+            }
+            db.sync().await(
+                fetched.update.chapters, work, source, novelStructureOverride = fetched.structure,
+            )
+
+            val rows = db.chapters.getChapterByMangaId(work.id)
+            assertEquals(54, rows.size)
+            assertEquals(rows.map { it.id }.toSet(), db.structure.get(work.id)!!.chapterIds(section))
+            saved.forEach { before ->
+                val after = rows.single { it.url == before.url }
+                assertEquals(before.id, after.id)
+                assertEquals(before.read, after.read)
+                assertEquals(before.bookmark, after.bookmark)
+                assertEquals(before.lastPageRead, after.lastPageRead)
+            }
+        }
+    }
+
+    @Test
+    fun `structured source without matching structure fails before inserting a chapter`() = runBlocking {
+        SourceMetadataSqlFixture.create().use { db ->
+            val work = db.work(path = RAW_WORK, source = source.id)
+            val saved = db.chapter(work, "/49")
+            val structure = NovelStructure(NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume"))
+            db.structure.replace(work.id, structure, listOf(saved))
+            val incoming = listOf(saved.toSChapter(), saved.toSChapter().apply { url = "/50" })
+
+            assertThrows<IllegalStateException> { db.sync().await(incoming, work, source) }
+            assertThrows<IllegalArgumentException> {
+                db.sync().await(incoming, work, source, novelStructureOverride = structure)
+            }
+            assertEquals(listOf(saved), db.chapters.getChapterByMangaId(work.id))
+            assertEquals(setOf(saved.id), db.structure.get(work.id)!!.chapterIds("Volume"))
         }
     }
 
