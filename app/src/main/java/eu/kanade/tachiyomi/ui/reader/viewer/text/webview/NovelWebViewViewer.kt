@@ -2212,8 +2212,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val incompatibleAppend = isAppend &&
             (
                 currentDocumentPolicy?.requiresDocumentNavigation(documentPolicy) != false ||
-                    (!ReaderChapterPolicy.sharesRequestContext(currentSourceContext, sourceContext) &&
-                        !canActivateDownloadedDocument(chapter, sourceContext, documentPolicy))
+                    (
+                        !ReaderChapterPolicy.sharesRequestContext(currentSourceContext, sourceContext) &&
+                            !canActivateDownloadedDocument(chapter, sourceContext, documentPolicy)
+                        )
                 )
         val cacheAllowed = ReaderChapterPolicy.translationCacheAllowed(page.chapterPolicy)
         val translator: (suspend (String) -> String)? =

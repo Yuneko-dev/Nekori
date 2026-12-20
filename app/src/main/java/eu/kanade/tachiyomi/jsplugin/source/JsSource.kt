@@ -405,7 +405,11 @@ class JsSource private constructor(
     // Novel source marker
     override val isNovelSource: Boolean = true
 
-    override fun getNovelStructure(mangaUrl: String): NovelStructure? = chaptersCache[cacheKey(mangaUrl)]?.first?.structure
+    override fun getNovelStructure(mangaUrl: String): NovelStructure? = chaptersCache[
+        cacheKey(
+            mangaUrl,
+        ),
+    ]?.first?.structure
 
     internal fun cachedWorkContentType(mangaUrl: String): String? = workContentTypes[cacheKey(mangaUrl)]
 

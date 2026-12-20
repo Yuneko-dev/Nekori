@@ -32,7 +32,9 @@ class ChapterStructureAtomicityTest {
                 val removed = db.chapter(work, "/removed")
                 val original = listOf(first, removed)
                 val beforeStructure = NovelStructure(
-                    NovelLayout.VOLUME, 0, original.associate { it.url to "Old volume" },
+                    NovelLayout.VOLUME,
+                    0,
+                    original.associate { it.url to "Old volume" },
                 )
                 db.structure.replace(work.id, beforeStructure, original)
                 val beforeRows = db.chapters.getChapterByMangaId(work.id)
@@ -47,7 +49,9 @@ class ChapterStructureAtomicityTest {
                 val repository = ChapterRepositoryImpl(db.database, failingStructure)
                 val added = Chapter.create().copy(mangaId = work.id, url = "/new", name = "New chapter")
                 val replacement = NovelStructure(
-                    NovelLayout.VOLUME, 0, mapOf(first.url to "New volume", added.url to "New volume"),
+                    NovelLayout.VOLUME,
+                    0,
+                    mapOf(first.url to "New volume", added.url to "New volume"),
                 )
                 val failure = assertThrows<IllegalStateException> {
                     repository.updateFromRemote(
@@ -70,7 +74,9 @@ class ChapterStructureAtomicityTest {
             val work = db.work()
             val saved = db.chapter(work, "/49")
             db.structure.replace(
-                work.id, NovelStructure(NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume")), listOf(saved),
+                work.id,
+                NovelStructure(NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume")),
+                listOf(saved),
             )
             val beforeSnapshot = db.structure.get(work.id)
             val cancellingStructure = object : NovelStructureRepository by db.structure {
@@ -84,7 +90,9 @@ class ChapterStructureAtomicityTest {
                     ChapterRepositoryImpl(db.database, cancellingStructure).updateFromRemote(
                         mangaId = work.id,
                         novelStructure = NovelStructure(
-                            NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume", "/50" to "Volume"),
+                            NovelLayout.VOLUME,
+                            0,
+                            mapOf(saved.url to "Volume", "/50" to "Volume"),
                         ),
                         removedIds = emptyList(),
                         added = listOf(Chapter.create().copy(mangaId = work.id, url = "/50", name = "Chapter 50")),
@@ -126,7 +134,9 @@ class ChapterStructureAtomicityTest {
             val work = db.work()
             val saved = db.chapter(work, "/49")
             db.structure.replace(
-                work.id, NovelStructure(NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume")), listOf(saved),
+                work.id,
+                NovelStructure(NovelLayout.VOLUME, 0, mapOf(saved.url to "Volume")),
+                listOf(saved),
             )
             val orphan = db.chapter(work, "/50")
             db.chapters.update(ChapterUpdate(orphan.id) { sourceOrder = 1L })

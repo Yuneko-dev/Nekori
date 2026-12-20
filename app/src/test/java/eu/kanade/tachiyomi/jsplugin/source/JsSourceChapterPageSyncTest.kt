@@ -576,14 +576,20 @@ class JsSourceChapterPageSyncTest {
                 chapterDetails("volume", (1..54).map { "/chapter/$it" to section }, pages = 0)
             }
             val fetched = source.getStructuredMangaUpdate(
-                work.toSManga(), saved.map(Chapter::toSChapter), fetchDetails = false, fetchChapters = true,
+                work.toSManga(),
+                saved.map(Chapter::toSChapter),
+                fetchDetails = false,
+                fetchChapters = true,
             )
             // More than eight other works used to evict structure independently of the chapter list.
             repeat(16) { index ->
                 source.getChapterList(work.toSManga().apply { url = "/other-work/$index" })
             }
             db.sync().await(
-                fetched.update.chapters, work, source, novelStructureOverride = fetched.structure,
+                fetched.update.chapters,
+                work,
+                source,
+                novelStructureOverride = fetched.structure,
             )
 
             val rows = db.chapters.getChapterByMangaId(work.id)

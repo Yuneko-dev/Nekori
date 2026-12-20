@@ -175,8 +175,13 @@ class NovelWebViewMixedChapterContextTest {
             val appendedIds = mutableListOf<Long>()
             every {
                 viewer["appendHtmlContent"](
-                    any<ProcessedContent>(), any<Long>(), any<String>(), any<Float>(), any<String>(),
-                    any<NovelContentDirection>(), any<String>(),
+                    any<ProcessedContent>(),
+                    any<Long>(),
+                    any<String>(),
+                    any<Float>(),
+                    any<String>(),
+                    any<NovelContentDirection>(),
+                    any<String>(),
                 )
             } answers {
                 appendedIds += secondArg<Long>()
@@ -272,12 +277,15 @@ class NovelWebViewMixedChapterContextTest {
         every { viewer["downloadedAppendContext"](any<ReaderChapter>()) } answers { callOriginal() }
         every {
             viewer["canActivateDownloadedDocument"](
-                any<ReaderChapter>(), any<JsSource.DocumentContext>(), any<NovelReaderDocumentPolicy>(),
+                any<ReaderChapter>(),
+                any<JsSource.DocumentContext>(),
+                any<NovelReaderDocumentPolicy>(),
             )
         } answers { callOriginal() }
-        every { viewer["bindDocumentRequests"](any<JsSource.DocumentContext>(), any<String>(), any<Boolean>()) } answers {
-            callOriginal()
-        }
+        every { viewer["bindDocumentRequests"](any<JsSource.DocumentContext>(), any<String>(), any<Boolean>()) } answers
+            {
+                callOriginal()
+            }
         every { viewer["updateReaderDocumentConfig"]() } returns Unit
         viewer.setField("activity", activity)
         viewer.setField("chapterQueue", queue)
@@ -294,14 +302,18 @@ class NovelWebViewMixedChapterContextTest {
         context: JsSource.DocumentContext,
         policy: NovelReaderDocumentPolicy,
     ): Boolean = NovelWebViewViewer::class.java.getDeclaredMethod(
-        "canActivateDownloadedDocument", ReaderChapter::class.java,
-        JsSource.DocumentContext::class.java, NovelReaderDocumentPolicy::class.java,
+        "canActivateDownloadedDocument",
+        ReaderChapter::class.java,
+        JsSource.DocumentContext::class.java,
+        NovelReaderDocumentPolicy::class.java,
     ).apply { isAccessible = true }.invoke(this, chapter, context, policy) as Boolean
 
     private fun NovelWebViewViewer.bindRequests(context: JsSource.DocumentContext) {
         try {
             NovelWebViewViewer::class.java.getDeclaredMethod(
-                "bindDocumentRequests", JsSource.DocumentContext::class.java, String::class.java,
+                "bindDocumentRequests",
+                JsSource.DocumentContext::class.java,
+                String::class.java,
                 Boolean::class.javaPrimitiveType,
             ).apply { isAccessible = true }.invoke(this, context, policy.origin, true)
         } catch (error: InvocationTargetException) {

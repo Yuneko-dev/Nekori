@@ -214,7 +214,9 @@ class ChapterRepositoryImpl(
         // be rendered with membership from another generation. asFlow also signals on subscribe.
         return merge(
             database.chapterQueries.getChaptersByMangaId(
-                mangaId, applyScanlatorFilter.toLong(), ::mapChapter,
+                mangaId,
+                applyScanlatorFilter.toLong(),
+                ::mapChapter,
             ).asFlow().map { Unit },
             database.novel_structureQueries.getLayoutByMangaId(mangaId).asFlow().map { Unit },
             database.novel_structureQueries.getSectionsByMangaId(mangaId).asFlow().map { Unit },

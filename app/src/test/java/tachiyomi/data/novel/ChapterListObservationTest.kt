@@ -21,36 +21,37 @@ import tachiyomi.domain.novel.model.NovelStructure
 
 class ChapterListObservationTest {
     @Test
-    fun `structure-only authoritative repair updates the displayed chapter list without a manual refresh`() = runBlocking {
-        SourceMetadataSqlFixture.create().use { db ->
-            val work = db.work()
-            val first = db.chapter(work, "/49")
-            db.structure.replace(work.id, structure(listOf(first)), listOf(first))
-            val orphan = db.chapter(work, "/50")
-            db.chapters.update(ChapterUpdate(orphan.id) { sourceOrder = 1L })
-            val rows = db.chapters.getChapterByMangaId(work.id)
-            val interactor = GetMangaWithChapters(db.works, db.chapters)
-            val observed = interactor.subscribeWithStructure(work.id, applyScanlatorFilter = true).produceIn(this)
-            try {
-                val initial = withTimeout(5_000) { observed.receive() }
-                assertEquals(listOf(first.id), displayedIds(initial.first, initial.second))
+    fun `structure-only authoritative repair updates the displayed chapter list without a manual refresh`() =
+        runBlocking {
+            SourceMetadataSqlFixture.create().use { db ->
+                val work = db.work()
+                val first = db.chapter(work, "/49")
+                db.structure.replace(work.id, structure(listOf(first)), listOf(first))
+                val orphan = db.chapter(work, "/50")
+                db.chapters.update(ChapterUpdate(orphan.id) { sourceOrder = 1L })
+                val rows = db.chapters.getChapterByMangaId(work.id)
+                val interactor = GetMangaWithChapters(db.works, db.chapters)
+                val observed = interactor.subscribeWithStructure(work.id, applyScanlatorFilter = true).produceIn(this)
+                try {
+                    val initial = withTimeout(5_000) { observed.receive() }
+                    assertEquals(listOf(first.id), displayedIds(initial.first, initial.second))
 
-                db.sync().await(
-                    rows.sortedBy { it.sourceOrder }.map(Chapter::toSChapter),
-                    work,
-                    mockk(relaxed = true),
-                    novelStructureOverride = structure(rows),
-                )
+                    db.sync().await(
+                        rows.sortedBy { it.sourceOrder }.map(Chapter::toSChapter),
+                        work,
+                        mockk(relaxed = true),
+                        novelStructureOverride = structure(rows),
+                    )
 
-                val repaired = withTimeout(5_000) { observed.receive() }
-                assertEquals(rows, repaired.second.chapters)
-                assertEquals(rows, db.chapters.getChapterByMangaId(work.id))
-                assertEquals(setOf(first.id, orphan.id), displayedIds(repaired.first, repaired.second).toSet())
-            } finally {
-                observed.cancel()
+                    val repaired = withTimeout(5_000) { observed.receive() }
+                    assertEquals(rows, repaired.second.chapters)
+                    assertEquals(rows, db.chapters.getChapterByMangaId(work.id))
+                    assertEquals(setOf(first.id, orphan.id), displayedIds(repaired.first, repaired.second).toSet())
+                } finally {
+                    observed.cancel()
+                }
             }
         }
-    }
 
     @Test
     fun `new subscriber sees a structure commit made after the initial screen read`() = runBlocking {
