@@ -85,8 +85,15 @@ test(
     });
     globalThis.require = requireNative;
     globalThis.__nekoriBridgeTest = platform;
-    t.mock.method(globalThis, 'fetch', async url => {
-      requests.push(String(url));
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const request = new Request(url, init);
+      requests.push({
+        url: request.url,
+        method: request.method,
+        body: await request.text(),
+        contentType: request.headers.get('Content-Type'),
+        hasSignal: init?.signal instanceof AbortSignal,
+      });
       return new Response('ok');
     });
     const hooks = registerHooks({
@@ -158,8 +165,16 @@ test(
         if(path === 'deny') await cookie.get('https://other.invalid/');
         await cookie.get('https://base.invalid/');
         await cookie.get(ctx.baseUrl+'/');
-        await ctx.fetch('https://other.invalid/a');
-        await fetchApi('https://other.invalid/b');
+        const form = Object.create({ method: 'POST' }, {
+          body: { value: 'aid=42' },
+          headers: { value: { 'Content-Type': 'application/x-www-form-urlencoded' } },
+        });
+        await ctx.fetch('https://other.invalid/a', form);
+        await fetchApi('https://other.invalid/b', {
+          method: 'POST',
+          body: 'aid=84',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
         return {state:'ready', html:'<p>Test</p>', origin:'https://other.invalid', injectDocumentStartJavaScript:'void 0'};
       }
     }, events => {
@@ -224,12 +239,16 @@ test(
       'https://base.invalid/',
       'https://active.invalid/',
     ]);
-    assert.deepEqual(requests, [
-      'https://other.invalid/a',
-      'https://other.invalid/b',
-      'https://other.invalid/a',
-      'https://other.invalid/b',
-    ]);
+    const expectedPair = [
+      { url: 'https://other.invalid/a', body: 'aid=42' },
+      { url: 'https://other.invalid/b', body: 'aid=84' },
+    ].map(request => ({
+      ...request,
+      method: 'POST',
+      contentType: 'application/x-www-form-urlencoded',
+      hasSignal: true,
+    }));
+    assert.deepEqual(requests, [...expectedPair, ...expectedPair]);
     const second = {
       ...first,
       code: source.replace('3.0.0', '3.0.1'),

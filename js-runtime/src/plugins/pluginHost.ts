@@ -39,7 +39,18 @@ export function createPluginFetch(
       }
     }
     // Omit Accept-Encoding so OkHttp handles transparent gzip; RN NetworkingModule does not decode deflate.
-    return baseFetch(input, { ...requestInit, headers });
+    const originalInit = requestInit ?? {};
+    // Scoped fetch exposes RequestInit through getters, not enumerable properties.
+    return baseFetch(
+      input,
+      new Proxy(
+        { headers },
+        {
+          get: (target, key) =>
+            key === 'headers' ? target.headers : Reflect.get(originalInit, key),
+        },
+      ),
+    );
   };
 }
 
