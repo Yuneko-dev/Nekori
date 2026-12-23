@@ -457,8 +457,6 @@
     <!-- MR
     -->
     <string name="pref_novel_infinite_scroll">Infinite scroll (auto-load next chapter)</string>
-    <string name="pref_novel_load_next_chapter_ahead">Load the next chapter in advance</string>
-    <string name="pref_novel_load_next_chapter_ahead_summary">While you read, the next chapter is fetched so it opens at once. Uses data for a chapter you may not read. Infinite scroll does this on its own.</string>
     <string name="pref_novel_progress_slider">Show progress slider</string>
     <string name="pref_novel_allow_lonely_lines">Allow lonely lines</string>
     <string name="pref_novel_allow_lonely_lines_summary">Allow a single line of a paragraph at the top or bottom of a page to reduce empty space</string>
@@ -1151,6 +1149,7 @@
     <string name="settings_reader_content_group">Content</string>
     <string name="settings_reader_infinite_scroll_summary">Load next chapter automatically while scrolling</string>
     <string name="settings_reader_auto_load_next_at_title">Auto-load next chapter at</string>
+    <string name="settings_reader_auto_load_next_at_summary">Without infinite scroll, the chapter is loaded in the background so that it opens at once</string>
     <string name="settings_reader_mark_as_read_at_title">Mark chapter as read at</string>
     <string name="settings_reader_auto_mark_short_title">Auto-mark short chapters as read</string>
     <string name="settings_reader_auto_mark_short_summary">If a chapter fits the screen without scrolling, mark it read immediately</string>

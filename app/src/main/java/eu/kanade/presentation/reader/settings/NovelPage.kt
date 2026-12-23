@@ -687,28 +687,29 @@ internal fun ColumnScope.NovelControlsTab(
             onCheckedChange = screenModel.preferences.novelInfiniteScroll::set,
         )
 
-        // Auto-load next chapter at percentage (only relevant when infinite scroll is enabled)
-        val autoLoadAt by screenModel.preferences.novelAutoLoadNextChapterAt.collectAsState()
-        if (infiniteScrollEnabled) {
-            if (!readingLayout.isPaged) {
-                ReaderSwitchItem(
-                    label = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
-                    pref = screenModel.preferences.novelHideChapterSeparator,
-                )
-            }
-            SliderItem(
-                label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
-                value = autoLoadAt,
-                // 0 keeps one chapter ready ahead at all times instead of waiting for a scroll position.
-                valueRange = 0..100 step 5,
-                valueString = if (autoLoadAt > 0) {
-                    "$autoLoadAt%"
-                } else {
-                    stringResource(TDMR.strings.pref_novel_auto_load_next_always)
-                },
-                onChange = { screenModel.preferences.novelAutoLoadNextChapterAt.set(it) },
+        if (infiniteScrollEnabled && !readingLayout.isPaged) {
+            ReaderSwitchItem(
+                label = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
+                pref = screenModel.preferences.novelHideChapterSeparator,
             )
         }
+    }
+
+    if (ContentTypeCapabilities.allowsScrollProgressEvents(chapterContentType)) {
+        // Infinite scroll appends the next chapter at this point; without it, the chapter is only loaded.
+        val autoLoadAt by screenModel.preferences.novelAutoLoadNextChapterAt.collectAsState()
+        SliderItem(
+            label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
+            value = autoLoadAt,
+            // 0 keeps one chapter ready ahead at all times instead of waiting for a scroll position.
+            valueRange = 0..100 step 5,
+            valueString = if (autoLoadAt > 0) {
+                "$autoLoadAt%"
+            } else {
+                stringResource(TDMR.strings.pref_novel_auto_load_next_always)
+            },
+            onChange = { screenModel.preferences.novelAutoLoadNextChapterAt.set(it) },
+        )
     }
 
     // Status Bar

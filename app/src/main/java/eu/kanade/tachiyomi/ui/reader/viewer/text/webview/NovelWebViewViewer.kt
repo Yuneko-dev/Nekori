@@ -419,6 +419,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val handoffState = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(scope)
     private var ttsChapterJob: Job? = null
 
+    // Without infinite scroll. Apart from the handoff, which stopping speech cancels.
+    private val nextChapterPreload = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(scope)
+
     // Survives ttsController.stop() - set when TTS triggers a non-inf-scroll chapter load.
     private var pendingTtsAutoStartOnLoad = false
 
@@ -1378,6 +1381,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ) {
             saveProgress()
         }
+        preloadNextChapter(lastSavedProgress)
     }
 
     private fun onScrollPreview(progress: Float) {
@@ -1395,6 +1399,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         readingEndProof = false
         lastSavedProgress = progress.coerceIn(0f, 1f)
         activity.onNovelProgressChanged(lastSavedProgress)
+        preloadNextChapter(lastSavedProgress)
     }
 
     private fun onChapterVisible(id: Long, progress: Float) {
@@ -3580,6 +3585,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         isRestoringScroll = false
         resumeTtsIfPending()
         resetChapterTracking()
+        // Pages report their position again only when one is turned, which a single page never is.
+        if (pagedController.enabled) {
+            preloadNextChapter(if (pagedController.position.value?.unitCount == 1) 1f else lastSavedProgress)
+        }
     }
 
     private fun resumeTtsIfPending() {
@@ -3663,9 +3672,32 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    /**
+     * Loads the next chapter once [progress] reaches the point where infinite scroll appends it.
+     * Without infinite scroll it is not shown, but opening it does not wait for the source.
+     */
+    private fun preloadNextChapter(progress: Float) {
+        // The document on screen is ready, so what it says about prefetching is known.
+        if (isInfiniteScrollEnabled() || !webChapterContentReady || isVideoChapter() ||
+            currentDocumentNoPrefetch || currentDocumentIsCheckpoint
+        ) {
+            return
+        }
+        val anchor = currentPage?.chapter ?: return
+        val anchorId = anchor.chapter.id ?: return
+        nextChapterPreload.prefetch(anchorId, progress, autoLoadThreshold()) { tryPrepareNextChapter(anchor) }
+    }
+
+    private fun autoLoadThreshold(): Float = preferences.novelAutoLoadNextChapterAt.get().coerceIn(0, 100) / 100f
+
     /** Native speech progress keeps read-ahead running even when WebView frames are suspended. */
     private fun preFetchNextChapterForTts() {
-        if (!ttsController.isTtsAutoPlay || !isInfiniteScrollEnabled() || !webChapterContentReady ||
+        if (!ttsController.isTtsAutoPlay) return
+        if (!isInfiniteScrollEnabled()) {
+            preloadNextChapter(ttsProgress())
+            return
+        }
+        if (!webChapterContentReady ||
             webChapterIsError || isLoadingNext || ttsChapterJob?.isActive == true ||
             reachedNovelEnd || nextRequiresDocumentNavigation
         ) {
@@ -3675,20 +3707,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (loadedChapters.getOrNull(index + 1) != null) return
         val anchor = loadedChapters.getOrNull(index) ?: currentChapters?.currChapter ?: return
         val anchorId = anchor.chapter.id ?: return
-        val progress = ttsController.ttsCurrentChunkIndex.toFloat() / ttsController.ttsChunks.size.coerceAtLeast(1)
-        val threshold = preferences.novelAutoLoadNextChapterAt.get().coerceIn(0, 100) / 100f
-        handoffState.prefetch(anchorId, progress, threshold) {
-            val preparation = try {
-                withTimeout(30_000L) { prepareTtsChapter(anchor) }
-            } catch (e: TimeoutCancellationException) {
-                logcat(LogPriority.WARN) { "TTS chapter prefetch timed out" }
-                TtsHandoffOutcome.RetryableFailure
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "TTS chapter prefetch failed: ${e.javaClass.simpleName}" }
-                TtsHandoffOutcome.RetryableFailure
-            }
+        handoffState.prefetch(anchorId, ttsProgress(), autoLoadThreshold()) {
+            val preparation = tryPrepareNextChapter(anchor)
             if (preparation is TtsHandoffOutcome.Ready &&
                 activity.isTranslationEnabled() && translationPreferences.autoTranslateNextChapter().get()
             ) {
@@ -3704,6 +3724,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
             preparation
         }
+    }
+
+    private fun ttsProgress(): Float =
+        ttsController.ttsCurrentChunkIndex.toFloat() / ttsController.ttsChunks.size.coerceAtLeast(1)
+
+    /** Loads the chapter after [anchor]. A failure is an outcome, so that it can be tried again later. */
+    private suspend fun tryPrepareNextChapter(
+        anchor: ReaderChapter,
+    ): TtsHandoffOutcome<Pair<ReaderChapter, ReaderPage>> = try {
+        withTimeout(30_000L) { prepareTtsChapter(anchor) }
+    } catch (e: TimeoutCancellationException) {
+        logcat(LogPriority.WARN) { "Next chapter prefetch timed out" }
+        TtsHandoffOutcome.RetryableFailure
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logcat(LogPriority.WARN) { "Next chapter prefetch failed: ${e.javaClass.simpleName}" }
+        TtsHandoffOutcome.RetryableFailure
     }
 
     private suspend fun prepareTtsChapter(
