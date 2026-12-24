@@ -306,6 +306,30 @@ class NovelWebViewTtsSessionTest {
     }
 
     @Test
+    fun `a timer started during handoff waits and focus loss disarms the pending start`() = runTest {
+        val controller = mockk<TtsController>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        val timer = TtsSleepTimer { testScheduler.currentTime }
+        viewer.setField("scope", backgroundScope)
+        viewer.setField("ttsController", controller)
+        viewer.setField("ttsSleepTimer", timer)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
+        viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("pendingTtsAutoStartOnLoad", true)
+        every { viewer["currentTtsState"]() } answers { callOriginal() }
+        every { viewer.startTtsSleepTimer(any()) } answers { callOriginal() }
+        every { viewer.pauseTts() } answers { callOriginal() }
+        every { viewer.stopTts() } answers { callOriginal() }
+        every { viewer["dispatchTtsState"]() } returns Unit
+        viewer.startTtsSleepTimer(TtsSleepTimer.Request.Time(1_000L))
+        advanceTimeBy(2_000L)
+        assertEquals(TtsSleepTimer.State.Time(1_000L, running = false), timer.state.value)
+        viewer.pauseTts()
+        assertFalse(viewer.getField<Boolean>("pendingTtsAutoStartOnLoad"))
+        verify { controller.stop() }
+    }
+
+    @Test
     fun `terminal load failure clears pending TTS session without changing real-load state`() = runTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
         val controller = mockk<TtsController>(relaxed = true)

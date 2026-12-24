@@ -63,7 +63,7 @@ class TtsSleepTimerTest {
     }
 
     @Test
-    fun `chapter and time events do not touch the other kind`() {
+    fun `time does not elapse while waiting for the next chapter`() {
         timer.start(Request.Chapters(2), speaking = true)
         now += 999_999L
         assertFalse(timer.tick())
@@ -71,8 +71,15 @@ class TtsSleepTimerTest {
         assertEquals(State.Chapters(2), timer.state.value)
 
         timer.start(Request.Time(5_000L), speaking = true)
+        now += 1_000L
         assertFalse(timer.onChapterFinished())
-        assertEquals(State.Time(5_000L, running = true), timer.state.value)
+        now += 60_000L
+        assertFalse(timer.tick())
+        assertEquals(State.Time(4_000L, running = false), timer.state.value)
+        timer.onSpeakingChanged(true)
+        now += 4_000L
+        assertTrue(timer.onChapterFinished())
+        assertEquals(State.Off, timer.state.value)
     }
 
     @Test

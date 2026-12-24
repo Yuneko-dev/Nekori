@@ -43,7 +43,7 @@ class TtsAudioFocusPolicyTest {
         play()
         policy.onFocusChange(FocusChange.LOSS_TRANSIENT)
         pausedState()
-        play()
+        play() shouldContainExactly listOf(Action.REQUEST_FOCUS)
         policy.onFocusChange(FocusChange.GAIN).shouldBeEmpty()
 
         policy.onFocusChange(FocusChange.LOSS_TRANSIENT)
@@ -84,7 +84,7 @@ class TtsAudioFocusPolicyTest {
     @Test
     fun `a refused request pauses speech and is asked again on the next play`() {
         play()
-        policy.onFocusRefused() shouldContainExactly listOf(Action.PAUSE)
+        policy.onFocusRefused() shouldContainExactly listOf(Action.ABANDON_FOCUS, Action.PAUSE)
         pausedState()
         play() shouldContainExactly listOf(Action.REQUEST_FOCUS)
     }

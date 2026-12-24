@@ -35,6 +35,7 @@ class TtsControllerTextTest {
         }
         engine = mockk<TextToSpeech>(relaxed = true)
         callbacks = mockk<TtsController.Callbacks>(relaxed = true)
+        every { callbacks.requestAudioFocus() } returns true
         every { callbacks.runOnUiThread(any()) } answers { firstArg<() -> Unit>().invoke() }
         controller = TtsController(
             context,
@@ -52,6 +53,18 @@ class TtsControllerTextTest {
         } finally {
             unmockkStatic(TextToSpeech::class)
         }
+    }
+
+    @Test
+    fun `refused focus prevents speech on start resume and seek`() = withEngine {
+        every { callbacks.requestAudioFocus() } returns false
+        controller.speak("First.")
+        assertTrue(controller.ttsChunks.isEmpty())
+        controller.speak("First.\nSecond.", stayPaused = true)
+        controller.resume()
+        controller.seekToParagraph(1)
+        assertTrue(controller.isPaused())
+        verify(exactly = 0) { engine.speak(any<String>(), any(), any(), any()) }
     }
 
     @Test

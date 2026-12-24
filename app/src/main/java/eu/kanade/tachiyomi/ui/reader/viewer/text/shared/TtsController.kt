@@ -7,6 +7,7 @@ import android.speech.tts.UtteranceProgressListener
 import eu.kanade.tachiyomi.ui.reader.setting.NovelTtsEngine
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -29,6 +30,7 @@ class TtsController(
     private val context = context.applicationContext
 
     interface Callbacks {
+        fun requestAudioFocus(): Boolean
         fun onInitialized(pendingRequest: StartRequest?)
         fun onChunkStarted(chunkIndex: Int, chunk: String, startOffset: Int, paragraphIndex: Int)
         fun onClearHighlights()
@@ -81,7 +83,7 @@ class TtsController(
     var hasViewportStartOverride: Boolean = false
     var pendingStartRequest: StartRequest? = null
 
-    fun ensureInitialized() {
+    fun ensureInitialized(): Boolean {
         val selectedEngine = selectedEngine()
         if (selectedEngine != activeEngine || systemDefaultChanged(selectedEngine)) {
             stop()
@@ -92,12 +94,16 @@ class TtsController(
         if (selectedEngine is NovelTtsEngine.TikTok) {
             if (tikTokTts == null) tikTokTts = TikTokTtsEngine(networkClient)
             ttsInitialized = true
-            return
+            return true
         }
         if (tts == null) {
             try {
                 val generation = ++initializationGeneration
-                val listener = TextToSpeech.OnInitListener { status -> onInit(generation, status) }
+                // Android may report failure before the constructor returns. Queue the result
+                // after the engine and the viewer's pending request have both been assigned.
+                val listener = TextToSpeech.OnInitListener { status ->
+                    scope.launch(Dispatchers.Main) { onInit(generation, status) }
+                }
                 tts = when (selectedEngine) {
                     is NovelTtsEngine.Android -> TextToSpeech(context, listener, selectedEngine.packageName)
                     else -> TextToSpeech(context, listener)
@@ -110,8 +116,10 @@ class TtsController(
                 logcat(LogPriority.DEBUG) { "TTS: Initialization started" }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR) { "TTS: Failed to create instance: ${e.message}" }
+                return false
             }
         }
+        return true
     }
 
     private fun onInit(generation: Long, status: Int) {
@@ -122,13 +130,12 @@ class TtsController(
             setupListener()
             val pending = pendingStartRequest
             pendingStartRequest = null
-            callbacks.runOnUiThread {
-                callbacks.onInitialized(pending)
-            }
+            callbacks.onInitialized(pending)
         } else {
             ttsInitialized = false
             tts?.shutdown()
             tts = null
+            stop()
             logcat(LogPriority.ERROR) { "TTS initialization failed with status: $status" }
         }
     }
@@ -160,6 +167,7 @@ class TtsController(
         val startOffset = ttsChunkStartOffsets.getOrElse(chunkIndex) { 0 }
         val paragraphIndex = ttsChunkParagraphIndexes.getOrElse(chunkIndex) { chunkIndex }
         callbacks.runOnUiThread {
+            if (utteranceId.chunkIndex() != chunkIndex || ttsPaused) return@runOnUiThread
             callbacks.onChunkStarted(chunkIndex, chunk, startOffset, paragraphIndex)
         }
     }
@@ -226,6 +234,7 @@ class TtsController(
             logcat(LogPriority.WARN) { "TTS not initialized, cannot speak" }
             return
         }
+        if (!stayPaused && !callbacks.requestAudioFocus()) return
         ttsPlaybackChapterIndex = chapterIndex
         ttsPlaybackChapterId = chapterId
         playbackGeneration++
@@ -341,6 +350,7 @@ class TtsController(
 
     fun resume() {
         if (ttsPaused && ttsChunks.isNotEmpty()) {
+            if (!callbacks.requestAudioFocus()) return
             ttsPaused = false
             val respeak = needsRespeakOnResume
             needsRespeakOnResume = false
@@ -403,6 +413,7 @@ class TtsController(
     }
 
     private fun startFromChunk(target: Int) {
+        if (!callbacks.requestAudioFocus()) return
         ttsResumeChunkIndex = target
         ttsCurrentChunkIndex = target
         ttsPaused = false
@@ -433,7 +444,6 @@ class TtsController(
     }
     fun isStarting(): Boolean =
         pendingStartRequest != null ||
-            (!ttsInitialized && (tts != null || tikTokTts != null)) ||
             (ttsChunks.isEmpty() && isTtsAutoPlay)
 
     /**

@@ -35,8 +35,9 @@ class TtsAudioFocusPolicy {
         playing = nowPlaying
         return when {
             nowPlaying -> {
+                val needsFocus = !holdsFocus || resumeOnGain
                 resumeOnGain = false
-                if (holdsFocus) {
+                if (!needsFocus) {
                     emptyList()
                 } else {
                     holdsFocus = true
@@ -59,8 +60,9 @@ class TtsAudioFocusPolicy {
 
     /** The system refused the focus request (for instance during a call). */
     fun onFocusRefused(): List<Action> {
+        // A manual resume during a transient loss can still own the previous request.
         holdsFocus = false
-        return if (playing) listOf(Action.PAUSE) else emptyList()
+        return if (playing) listOf(Action.ABANDON_FOCUS, Action.PAUSE) else emptyList()
     }
 
     fun onFocusChange(change: FocusChange): List<Action> = when (change) {
@@ -154,21 +156,22 @@ class TtsAudioFocus(
         abandon()
     }
 
-    private fun apply(actions: List<TtsAudioFocusPolicy.Action>) {
+    private fun apply(actions: List<TtsAudioFocusPolicy.Action>): Boolean {
         for (action in actions) {
             when (action) {
                 TtsAudioFocusPolicy.Action.REQUEST_FOCUS -> {
                     if (audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
                         apply(policy.onFocusRefused())
-                    } else {
-                        registerNoisy()
+                        return false
                     }
+                    registerNoisy()
                 }
                 TtsAudioFocusPolicy.Action.ABANDON_FOCUS -> abandon()
                 TtsAudioFocusPolicy.Action.PAUSE -> pause()
                 TtsAudioFocusPolicy.Action.RESUME -> resume()
             }
         }
+        return true
     }
 
     private fun abandon() {

@@ -524,6 +524,11 @@ class ReaderActivity : BaseActivity() {
             }
             .launchIn(lifecycleScope)
 
+        readerPreferences.novelTtsPauseForOtherAudio.changes()
+            .drop(1)
+            .onEach { syncTtsAudioFocus(currentNovelTtsState()) }
+            .launchIn(lifecycleScope)
+
         readerPreferences.novelTtsBackgroundPlayback.changes()
             .drop(1)
             .onEach { enabled ->
@@ -1391,7 +1396,7 @@ class ReaderActivity : BaseActivity() {
                 },
                 onToggleTts = toggleTts@{
                     if (!effectiveTtsEnabled) return@toggleTts
-                    if (novelViewer.isTtsSpeaking()) {
+                    if (novelViewer.isTtsActive() && !novelViewer.isTtsPaused()) {
                         novelViewer.pauseTts()
                         syncBackgroundTtsState()
                     } else if (novelViewer.isTtsPaused()) {
@@ -1571,10 +1576,18 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    internal fun requestTtsAudioFocus(): Boolean =
+        !readerPreferences.novelTtsPauseForOtherAudio.get() || ttsAudioFocus.onTtsState(active = true, paused = false)
+
     internal fun onNovelTtsStateChanged() {
+        if (isDestroyed) return
         val ttsState = currentNovelTtsState()
         if (ttsState?.active == true) startBackgroundTtsIfEnabled()
         syncBackgroundTtsState()
+        syncTtsAudioFocus(ttsState)
+    }
+
+    private fun syncTtsAudioFocus(ttsState: NovelTtsState?) {
         if (readerPreferences.novelTtsPauseForOtherAudio.get()) {
             ttsAudioFocus.onTtsState(active = ttsState?.active == true, paused = ttsState?.paused == true)
         } else {
@@ -1696,7 +1709,7 @@ class ReaderActivity : BaseActivity() {
     private fun pauseTtsFromNotification() {
         if (!readerPreferences.novelTtsEnabled.get()) return
         (viewModel.state.value.viewer as? NovelWebViewViewer)?.let { viewer ->
-            if (viewer.isTtsSpeaking()) viewer.pauseTts()
+            if (viewer.isTtsActive() && !viewer.isTtsPaused()) viewer.pauseTts()
         }
         syncBackgroundTtsState()
     }

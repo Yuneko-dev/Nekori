@@ -84,6 +84,9 @@ class TtsSleepTimer(private val clock: () -> Long) {
 
     /** A chapter finished; true when it was the last one to read (the timer is then off). */
     fun onChapterFinished(): Boolean {
+        // The last utterance may end after the deadline but before the next one-second tick.
+        if (tick()) return true
+        onSpeakingChanged(false)
         val current = _state.value as? State.Chapters ?: return false
         if (current.remaining <= 1) {
             cancel()

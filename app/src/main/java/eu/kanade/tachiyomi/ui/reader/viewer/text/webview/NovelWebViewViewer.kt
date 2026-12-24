@@ -639,6 +639,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             networkClient = networkHelper.client,
             scope = scope,
             callbacks = object : TtsController.Callbacks {
+                override fun requestAudioFocus(): Boolean = activity.requestTtsAudioFocus()
+
                 override fun onInitialized(pendingRequest: TtsController.StartRequest?) {
                     if (!isTtsEnabled || !allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
                         ttsController.pendingStartRequest = null
@@ -658,6 +660,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
 
                 override fun onChunkStarted(chunkIndex: Int, chunk: String, startOffset: Int, paragraphIndex: Int) {
+                    ttsSleepTimer.onSpeakingChanged(true)
                     if (preferences.novelTtsEnableHighlight.get()) applyTtsHighlight(chunkIndex, paragraphIndex)
                     saveTtsProgressForChunk(chunkIndex)
                     preFetchNextChapterForTts()
@@ -1757,7 +1760,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // wipe the chapter's saved progress.
         if (lastSavedProgress > 0f && !awaitingFirstScrollSample) saveProgress()
 
-        resumeTtsAfterRestore = false
+        clearPendingTts()
         ttsController.destroy()
         curlController.destroy()
         imageCache.clear()
@@ -3194,9 +3197,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (state == TtsPlaybackState.STOPPED) {
             cancelTtsSleepTimer()
         } else {
-            ttsSleepTimer.onSpeakingChanged(state == TtsPlaybackState.PLAYING)
+            ttsSleepTimer.onSpeakingChanged(ttsController.isSpeaking() && state == TtsPlaybackState.PLAYING)
         }
         activity.onNovelTtsStateChanged()
+        // Focus refusal can synchronously stop this session.
+        if (_ttsPlaybackState.value != state) return
         patchReaderState(buildJsonObject { put("ttsState", state.wireValue) }, event = "ttsstatechange")
     }
 
@@ -3309,6 +3314,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.isPaused()
         if (!forceStop && !hasPendingTts) return
 
+        clearPendingTts()
+        ttsController.stop()
+        dispatchTtsState()
+    }
+
+    private fun clearPendingTts() {
         pendingTtsAutoStartOnLoad = false
         resumeTtsAfterRestore = false
         pendingTtsParagraphIndex = null
@@ -3316,8 +3327,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         pendingImageModeRestart = null
         ttsChunksImageMode = null
         cancelTtsChapterPreparation()
-        ttsController.stop()
-        dispatchTtsState()
     }
 
     override fun moveToPage(page: ReaderPage) {
@@ -4185,8 +4194,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         setChapters(chapters)
     }
 
-    private fun ensureTtsInitialized() {
-        ttsController.ensureInitialized()
+    private fun prepareTtsStart(): Boolean {
+        if (!isTtsEnabled) return false
+        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR || !ttsController.ensureInitialized()) {
+            stopTts()
+            return false
+        }
+        return true
     }
 
     fun setTtsEnabled(enabled: Boolean) {
@@ -4196,13 +4210,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun startTts() {
-        if (!isTtsEnabled) return
+        if (!prepareTtsStart()) return
         resetReadingEndProof()
-        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
-            stopTts()
-            return
-        }
-        ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS (WebView): Not initialized yet, waiting..." }
@@ -4214,6 +4223,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.pendingStartRequest = null
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
+        if (!ttsController.isTtsAutoPlay) return
         if (!webChapterContentReady) {
             pendingTtsAutoStartOnLoad = true
             return
@@ -4229,34 +4239,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ) {
                 return@executeReaderCommand
             }
-            val text = unescapeJsResult(result ?: return@executeReaderCommand)
-
-            if (text.isNotBlank() && text != "null") {
-                logcat(LogPriority.DEBUG) { "TTS (WebView): Starting to speak ${text.length} characters" }
-                ttsChunksImageMode = imageMode
-                ttsController.speak(text, chapterIdx, chapterId)
-
-                preFetchNextChapterForTts()
-                dispatchTtsState()
-            } else {
-                logcat(LogPriority.WARN) { "TTS (WebView): No text to speak" }
-            }
+            val text = extractedTtsText(result) ?: return@executeReaderCommand
+            ttsChunksImageMode = imageMode
+            ttsController.speak(text, chapterIdx, chapterId)
+            preFetchNextChapterForTts()
+            dispatchTtsState()
         }
+    }
+
+    private fun extractedTtsText(result: String?): String? {
+        val text = result?.let(::unescapeJsResult)
+        if (!text.isNullOrBlank() && text != "null") return text
+        stopTts()
+        return null
     }
 
     fun stopTts() {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): stopTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
-        resumeTtsAfterRestore = false
-        pendingTtsAutoStartOnLoad = false
-        pendingTtsParagraphIndex = null
-        ++ttsStartGeneration
-        pendingImageModeRestart = null
-        ttsChunksImageMode = null
+        clearPendingTts()
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
-        cancelTtsChapterPreparation()
         dispatchTtsState()
         // An active append owns the loading latch and releases it when it completes.
         if (appendJob?.isActive != true) {
@@ -4276,7 +4280,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun startTtsSleepTimer(request: TtsSleepTimer.Request) {
         stopTtsAtChapterEnd = false
         ttsSleepTimerJob?.cancel()
-        ttsSleepTimer.start(request, speaking = currentTtsState() == TtsPlaybackState.PLAYING)
+        ttsSleepTimer.start(request, speaking = ttsController.isSpeaking() && !ttsController.isPaused())
         if (request is TtsSleepTimer.Request.Time) {
             ttsSleepTimerJob = scope.launch {
                 while (isActive && ttsSleepTimer.state.value is TtsSleepTimer.State.Time) {
@@ -4304,7 +4308,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ++ttsStartGeneration
         pendingImageModeRestart = null
         ttsController.pause()
-        dispatchTtsState()
+        // While loading a chapter or initializing the engine there is no utterance to pause.
+        // Stop also invalidates queued callbacks and disarms autoplay for the next document.
+        if (ttsController.isPaused()) dispatchTtsState() else stopTts()
     }
 
     fun resumeTts() {
@@ -4425,41 +4431,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun startTtsFromViewport() {
-        if (!isTtsEnabled) return
-        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
-            stopTts()
-            return
-        }
-        ensureTtsInitialized()
-
-        if (!ttsController.ttsInitialized) {
-            logcat(LogPriority.WARN) { "TTS (WebView): Not initialized yet" }
-            pendingTtsParagraphIndex = null
-            ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
-            dispatchTtsState()
-            return
-        }
-
-        ttsController.pendingStartRequest = null
-        if (!webChapterContentReady) {
+        if (!prepareTtsStart()) return
+        if (!ttsController.ttsInitialized || !webChapterContentReady) {
             // Still loading; defer so onPageFinished re-runs the viewport start once content is in.
             pendingTtsParagraphIndex = null
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             dispatchTtsState()
             return
         }
-        val chapterId = getTtsChapterContext().second
-        val generation = ++ttsStartGeneration
-        pendingImageModeRestart = null
-        executeReaderCommand(
-            NovelWebViewTtsDomScripts.firstVisibleParagraph(chapterId),
-        ) { rawIndex ->
-            if (generation != ttsStartGeneration || !isTtsAllowedForCurrentDocument() || rawIndex == null) {
-                return@executeReaderCommand
-            }
-            val firstVisibleParagraphIndex = rawIndex.trim('"').toIntOrNull() ?: 0
-            startTtsAtParagraph(firstVisibleParagraphIndex)
-        }
+        ttsController.pendingStartRequest = null
+        resolveTtsParagraph(NovelWebViewTtsDomScripts.firstVisibleParagraph(getTtsChapterContext().second), 0)
     }
 
     /**
@@ -4472,35 +4453,33 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      */
     private fun startTtsAtTaggedParagraph() {
         if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
-        val chapterId = getTtsChapterContext().second
+        resolveTtsParagraph(NovelWebViewTtsDomScripts.taggedParagraph(getTtsChapterContext().second), -1)
+    }
+
+    private fun resolveTtsParagraph(command: ReaderCommand, fallback: Int) {
+        val startSession = !isTtsActive()
         val generation = ++ttsStartGeneration
         pendingImageModeRestart = null
-        executeReaderCommand(NovelWebViewTtsDomScripts.taggedParagraph(chapterId)) { result ->
-            if (generation != ttsStartGeneration || !isTtsAllowedForCurrentDocument() || result == null) {
-                return@executeReaderCommand
+        if (startSession) {
+            ttsController.isTtsAutoPlay = true
+            dispatchTtsState()
+            if (generation != ttsStartGeneration) return
+        }
+        executeReaderCommand(command) { result ->
+            if (generation != ttsStartGeneration || !isTtsAllowedForCurrentDocument()) return@executeReaderCommand
+            val index = result?.trim()?.trim('"')?.toIntOrNull() ?: fallback
+            if (result != null && index >= 0) {
+                startTtsAtParagraph(index)
+            } else if (startSession) {
+                stopTts()
             }
-            val index = result.trim().trim('"').toIntOrNull() ?: -1
-            if (index >= 0) startTtsAtParagraph(index)
         }
     }
 
     private fun startTtsAtParagraph(index: Int) {
         resetReadingEndProof()
-        if (!isTtsEnabled) return
-        if (!allowsTtsForCurrentDocument() || docState == DocState.ERROR) {
-            stopTts()
-            return
-        }
-        ensureTtsInitialized()
-
-        if (!ttsController.ttsInitialized) {
-            pendingTtsParagraphIndex = index.coerceAtLeast(0)
-            ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
-            dispatchTtsState()
-            return
-        }
-
-        if (!webChapterContentReady) {
+        if (!prepareTtsStart()) return
+        if (!ttsController.ttsInitialized || !webChapterContentReady) {
             pendingTtsParagraphIndex = index.coerceAtLeast(0)
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             dispatchTtsState()
@@ -4511,6 +4490,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.pendingStartRequest = null
         ttsController.isTtsAutoPlay = true
         if (!ttsController.isPaused()) dispatchTtsState()
+        if (!ttsController.isTtsAutoPlay) return
         val (chapterIdx, chapterId) = getTtsChapterContext()
         val generation = ++ttsStartGeneration
         pendingImageModeRestart = null
@@ -4542,14 +4522,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ) {
                 return@executeReaderCommand
             }
-            val text = unescapeJsResult(result ?: return@executeReaderCommand)
-            if (text.isBlank() || text == "null") {
-                logcat(LogPriority.WARN) { "TTS (WebView): No text available for selected paragraph" }
-                if (ttsController.isSpeaking() || ttsController.isPaused() || ttsController.isTtsAutoPlay) {
-                    stopTts()
-                }
-                return@executeReaderCommand
-            }
+            val text = extractedTtsText(result) ?: return@executeReaderCommand
             ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
             ttsController.hasViewportStartOverride = true
             ttsChunksImageMode = imageMode
