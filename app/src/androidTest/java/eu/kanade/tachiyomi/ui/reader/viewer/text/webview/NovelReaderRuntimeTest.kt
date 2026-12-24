@@ -74,7 +74,13 @@ class NovelReaderRuntimeTest {
                 )
                 bridgeRef.set(bridge)
                 val chapterIds = listOf(CHAPTER_ID.toLong(), NEXT_CHAPTER_ID.toLong())
+                val previous = bridge.beginDocument(SOURCE_BASE, chapterIds)
+                var cancelled = false
+                bridge.execute(ReaderCommand("selection.read", JsonObject(emptyMap()))) { cancelled = it == null }
+                bridge.invalidateDocument()
+                check(cancelled && bridge.documentId == null)
                 val documentId = bridge.beginDocument(SOURCE_BASE, chapterIds)
+                check(documentId != previous)
                 documentIdRef.set(documentId)
                 webView.loadDataWithBaseURL(
                     SOURCE_BASE,

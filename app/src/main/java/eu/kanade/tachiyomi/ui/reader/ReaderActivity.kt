@@ -1299,7 +1299,6 @@ class ReaderActivity : BaseActivity() {
                 verticalProgressSliderSize = verticalProgressSliderSize,
                 currentProgress = novelProgressFromState,
                 onProgressChange = { newProgress ->
-                    viewModel.updateNovelProgressPercent(newProgress)
                     // A seek is an explicit position choice; a running autoscroll would immediately
                     // scroll away from it, so stop it first and reflect that in the toggle state.
                     if (novelViewer.isAutoScrollActive()) {

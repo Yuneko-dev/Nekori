@@ -179,6 +179,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var readerConfigJson: JsonObject? = null
     private var pendingErrorFeedback: JsonObject? = null
     private var expectingBridgeDocumentStart = false
+    private var pendingSkeletonStart = false
     private lateinit var documentStartScript: NovelReaderDocumentStartScript
     private var currentDocumentPolicy: NovelReaderDocumentPolicy? = null
 
@@ -254,6 +255,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ).also { summaryControllerInstance = it }
 
     private var loadJob: Job? = null
+    private var shownLoadError: Throwable? = null
     private var contentJob: Job? = null
     private var appendJob: Job? = null
     private var chapterRecoveryJob: Job? = null
@@ -262,6 +264,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var pendingChapterRecoveryId: Long? = null
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
+        set(value) {
+            if (field !== value) {
+                // A seek and its delayed scroll echo belong to one page, including within a shared DOM.
+                pendingSeekPercent = null
+                lastUserSeekAt = 0L
+            }
+            field = value
+        }
     private var currentChapters: ViewerChapters? = null
     private var storedDocumentContentType: String? = null
     private var currentDocumentContentType: String
@@ -348,6 +358,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // Timestamp of the last slider seek; scroll->slider echoes are ignored briefly after so a stale
     // async onScrollUpdate can't overwrite the value the user is dragging to.
     private var lastUserSeekAt = 0L
+    private var pendingSeekPercent: Int? = null
 
     // Latched once the novel has no further chapter to append.
     private var reachedNovelEnd = false
@@ -427,9 +438,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // together on every load/error/finish. Only these four combinations were ever legal; the enum
     // makes the illegal ones unrepresentable.
     //   LOADING       loading-indicator page up, or a base load queued but not yet issued
-    //   LOADING_REAL  real-chapter loadDataWithBaseURL issued, awaiting its onPageFinished
+    //   LOADING_REAL  real-chapter load issued, awaiting the document-scoped ready message
     //   READY         real content committed; TTS may read the body and appends may splice onto it
-    //   ERROR         error placeholder committed; body counts as ready but has no DOM to append onto
+    //   ERROR         error placeholder, with no readable chapter or append target
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
     private var docState = DocState.LOADING
 
@@ -761,7 +772,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         nextChapter.pages?.firstOrNull()?.let { page ->
-            currentPage = page
+            switchProgressPage(page)
             activity.viewModel.setNovelVisibleChapter(nextChapter.chapter)
             activity.onPageSelected(page)
             activity.onNovelProgressChanged(0f)
@@ -968,6 +979,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    // A late skeleton start must not consume the next real/error document's start.
+                    if (pendingSkeletonStart && url == "about:blank") {
+                        pendingSkeletonStart = false
+                        return
+                    }
+                    pendingSkeletonStart = false
                     if (::styler.isInitialized) styler.resetScriptState()
                     if (!expectingBridgeDocumentStart) {
                         readerBridge.endDocument()
@@ -977,16 +994,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     protectedMediaPlaybackArmed = false
                     // The new document has not installed the reader gesture module yet.
                     pageOwnsGestures = false
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-
-                    // The loading skeleton uses loadDataWithBaseURL too. Its callback can arrive
-                    // after loadHtmlContent has already switched the state to LOADING_REAL, so the
-                    // state alone cannot identify the real chapter document.
-                    if (docState != DocState.LOADING_REAL) return
-                    // Runtime readiness is reported through the document-scoped typed bridge.
                 }
             }
 
@@ -1360,6 +1367,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun onScrollProgress(progress: Float, atEnd: Boolean) {
         if (
+            !webChapterContentReady ||
             !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
             currentDocumentIsCheckpoint ||
             isVideoChapter() ||
@@ -1382,6 +1390,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun onScrollPreview(progress: Float) {
         if (
+            !webChapterContentReady ||
             !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
             currentDocumentIsCheckpoint ||
             isVideoChapter() ||
@@ -1399,6 +1408,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun onChapterVisible(id: Long, progress: Float) {
         if (
+            !webChapterContentReady ||
             !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
             currentDocumentIsCheckpoint ||
             isRestoringScroll ||
@@ -1754,7 +1764,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         container.removeView(webView)
         webView.stopLoading()
-        webView.loadUrl("about:blank")
         readerBridge.endDocument()
         webView.webViewClient = WebViewClient()
         webView.webChromeClient = null
@@ -1897,16 +1906,34 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ) {
             return
         }
-        if (lastSavedProgress > 0f &&
+        if ((lastSavedProgress > 0f || pendingSeekPercent == 0) &&
             (NovelProgress.progressToPercent(lastSavedProgress) != lastPersistedPercent || readingEndProof)
         ) {
             saveProgress()
         }
     }
 
+    // The last JS sample or slider seek belongs to the outgoing page, even if the next fetch fails.
+    private fun switchProgressPage(page: ReaderPage?) {
+        if (currentPage?.chapter?.chapter?.id != page?.chapter?.chapter?.id) {
+            if (currentPage != null) flushProgress()
+            ++scrollRestoreToken
+            isRestoringScroll = false
+            lastSavedProgress = 0f
+            lastPersistedPercent = -1
+            awaitingFirstScrollSample = true
+            resetReadingEndProof()
+            geometricEndChapterId = null
+            shortChapterFitId = null
+            activity.onNovelProgressChanged(0f)
+        }
+        currentPage = page
+    }
+
     private var lastPersistedPercent = -1
     private fun saveProgress() {
         if (
+            !webChapterContentReady ||
             !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
             currentDocumentIsCheckpoint
         ) {
@@ -1915,13 +1942,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         currentPage?.let { page ->
             val progressValue = NovelProgress.progressToPercent(lastSavedProgress)
             lastPersistedPercent = progressValue
+            // A deliberate slider jump can span more than one spread, including back to the first.
+            val explicitSeek = pendingSeekPercent == progressValue
+            pendingSeekPercent = null
             val unitCount = pagedController.position.value
                 ?.takeIf { pagedController.enabled && it.chapterId == page.chapter.chapter.id }
                 ?.unitCount
             activity.saveNovelProgress(
                 page,
                 progressValue,
-                NovelProgress.backwardJumpAllowancePercent(unitCount),
+                if (explicitSeek) 100 else NovelProgress.backwardJumpAllowancePercent(unitCount),
                 readingEndProof,
             )
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Saving progress $progressValue%" }
@@ -1987,27 +2017,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     override fun setChapters(chapters: ViewerChapters) {
         val chapterId = chapters.currChapter.chapter.id ?: return
-        loadJob?.cancel()
-
-        if (currentChapters?.currChapter?.chapter?.id != chapterId) {
-            launchedVideoChapterId = null
-        }
-
+        val sameChapter = currentChapters?.currChapter?.chapter?.id == chapterId
         currentChapters = chapters
         val chapterError = chapters.currChapter.state as? ReaderChapter.State.Error
+        val page = chapters.currChapter.pages?.firstOrNull()
+        val error = chapterError?.error ?: (page?.status as? Page.State.Error)?.error
+        // Re-publishing the same failure (e.g. orientation preference) is not a Retry.
+        if (sameChapter && error != null) {
+            if (webChapterIsError && error === shownLoadError && (chapterError != null || page === currentPage)) return
+            if (chapterError == null && page === currentPage && loadJob?.isActive == true) return
+        }
+        loadJob?.cancel()
+        if (!sameChapter) launchedVideoChapterId = null
         if (chapterError != null) {
             contentJob?.cancel()
             appendJob?.cancel()
             abortPendingTtsOnLoadFailure(forceStop = true)
-            currentPage = null
-            chapterQueue.clear()
-            editTargets.clear()
-            readerBridge.updateChapters(emptyList())
+            switchProgressPage(null)
             displayError(chapterError.error)
             return
         }
-        val page = chapters.currChapter.pages?.firstOrNull() ?: return
-        currentPage = page
+        if (page == null) return
+        switchProgressPage(page)
 
         if (loadedChapterIds.contains(chapterId)) {
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Chapter $chapterId already loaded, skipping" }
@@ -2019,7 +2050,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
 
-        cancelTtsChapterPreparation()
+        contentJob?.cancel()
+        appendJob?.cancel()
+        // A full navigation replaces the entire DOM, including any infinite-scroll chapters.
+        invalidateLoadedChapters()
         if (!keepPausedTtsOnReload) {
             ++ttsStartGeneration
             pendingImageModeRestart = null
@@ -2027,12 +2061,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.stop()
         }
 
-        if (!isInfiniteScrollEnabled() || loadedChapterIds.isEmpty()) {
-            chapterQueue.clear()
-            editTargets.clear()
-            readerBridge.updateChapters(emptyList())
-            currentChapterIndex = 0
-        }
         if (page.status == Page.State.Ready && page.text.isNullOrBlank() &&
             page.chapterContent?.isDocumentProducer != true
         ) {
@@ -2062,9 +2090,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
             page.statusFlow.collectLatest { state ->
                 when (state) {
-                    Page.State.Queue, Page.State.LoadPage -> {
-                        showLoadingIndicator()
-                    }
                     Page.State.Ready -> {
                         displayContent(chapters.currChapter, page)
                         activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
@@ -2423,9 +2448,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val html = withContext(Dispatchers.Default) {
             NovelWebViewDocumentBuilder.assemble(input)
         }
+        if (readerBridge.documentId != documentId) throw CancellationException("Reader document replaced")
 
-        // Signal to onPageFinished that the next callback is for real chapter content, not
-        // the loading-indicator page (which also fires onPageFinished with url="about:blank").
+        // Only a ready message from this document completes the load.
         docState = DocState.LOADING_REAL
         dispatchLoadingChapter(true)
         // New document: hold scroll callbacks and clear the baseline so a stale flush can't write
@@ -2433,6 +2458,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         isRestoringScroll = true
         lastSavedProgress = 0f
         lastPersistedPercent = -1
+        pendingSeekPercent = null
         protectedMediaPlaybackOrigin = baseUrl?.let(Uri::parse)?.let {
             protectedMediaOrigin(it.scheme, it.host, it.port)
         }
@@ -3132,7 +3158,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val index = chapterQueue.indexOf(chapterId)
             val chapter = loadedChapters.getOrNull(index) ?: return@withContext false
             currentChapterIndex = index
-            currentPage = chapter.pages?.firstOrNull() ?: currentPage
+            switchProgressPage(chapter.pages?.firstOrNull())
             updateReaderDocumentConfig()
             true
         }
@@ -3163,7 +3189,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun showLoadingIndicator(message: String = activity.stringResource(MR.strings.loading)) {
         beginDocumentTransition(false)
         activity.closeFindInPage(this)
-        readerBridge.endDocument()
+        readerBridge.invalidateDocument()
         pendingErrorFeedback = null
 
         val (backgroundColor, _) = getThemeColors(preferences.novelTheme.get())
@@ -3182,11 +3208,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         docState = DocState.LOADING
         expectingBridgeDocumentStart = false
+        pendingSkeletonStart = true
         webView.loadDataWithBaseURL(null, loadingHtml, "text/html", "UTF-8", null)
     }
 
     private fun displayError(error: Throwable) {
         beginDocumentTransition(false)
+        invalidateLoadedChapters()
         activity.closeFindInPage(this)
         inlineFeedback.clear()
         pagedController.disable()
@@ -3203,9 +3231,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val formatted = ErrorFormatter.format(error)
         logcat(LogPriority.ERROR) { "NovelWebViewViewer: Chapter load failed\n${formatted.stackTrace}" }
         docState = DocState.ERROR
+        shownLoadError = error
         abortPendingTtsOnLoadFailure()
-        protectedMediaPlaybackArmed = false
-        protectedMediaPlaybackOrigin = null
 
         val baseUrl = NovelWebViewChapterMeta.READER_DOCUMENT_BASE_URL
         val documentId = try {
@@ -3376,6 +3403,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun beginDocumentTransition(hasChapter: Boolean) {
+        shownLoadError = null
+        protectedMediaPlaybackArmed = false
+        protectedMediaPlaybackOrigin = null
+        pageOwnsGestures = false
         hideFullscreenVideo()
         summaryControllerInstance?.cancelAll()
         retireDocumentPolicy()
@@ -4034,31 +4065,36 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun isPagedMode(): Boolean = pagedController.enabled
 
     fun setPagedUnit(unitIndex: Int) {
-        if (
-            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
-            currentDocumentIsCheckpoint
-        ) {
-            return
-        }
-        noteReadingInteraction()
+        val position = pagePosition.value ?: return
+        if (!pagedController.enabled || position.chapterId != currentPage?.chapter?.chapter?.id) return
+        val lastUnit = position.unitCount - 1
+        if (lastUnit <= 0) return
+        val target = unitIndex.coerceIn(0, lastUnit)
+        if (!recordSeek(target.toFloat() / lastUnit)) return
         stopAutoScroll()
-        pagedController.seekUnit(unitIndex)
+        pagedController.seekUnit(target)
     }
 
-    fun setProgressPercent(percent: Int) {
-        if (
-            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType) ||
-            currentDocumentIsCheckpoint
+    // Keep the selected position even if navigation wins the race with the WebView's scroll event.
+    private fun recordSeek(progress: Float): Boolean {
+        if (!webChapterContentReady || currentDocumentIsCheckpoint ||
+            !ContentTypeCapabilities.allowsScrollProgressEvents(currentDocumentContentType)
         ) {
-            return
+            return false
         }
         noteReadingInteraction()
         readingEndProof = false
-        val progress = percent.coerceIn(0, 100)
-        lastSavedProgress = progress / 100f
+        lastSavedProgress = progress
         awaitingFirstScrollSample = false
+        pendingSeekPercent = NovelProgress.progressToPercent(progress)
         lastUserSeekAt = System.currentTimeMillis()
+        activity.onNovelProgressChanged(progress)
+        return true
+    }
 
+    fun setProgressPercent(percent: Int) {
+        val progress = percent.coerceIn(0, 100)
+        if (!recordSeek(progress / 100f)) return
         if (pagedController.enabled) {
             pagedController.seekPercent(progress)
             return
