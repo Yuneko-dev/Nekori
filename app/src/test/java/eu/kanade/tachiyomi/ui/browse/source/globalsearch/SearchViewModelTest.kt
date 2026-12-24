@@ -3,8 +3,11 @@ package eu.kanade.tachiyomi.ui.browse.source.globalsearch
 import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.source.ReactivePreferenceStore
+import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
+import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
+import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -19,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -115,6 +119,7 @@ class SearchViewModelTest {
         getManga = mockk(relaxed = true)
         jsPluginManager = mockk {
             every { contentWarningForSource(any()) } answers { contentWarnings[firstArg<Long?>()] }
+            every { installedPlugins } returns MutableStateFlow(emptyList())
         }
     }
 
@@ -177,24 +182,79 @@ class SearchViewModelTest {
         )
     }
 
-    @Test
-    fun `the query novel global search opens with is remembered unless incognito mode is on`() = runBlocking {
-        val basePreferences = BasePreferences(store)
+    private fun globalSearch(initial: String = "") = NovelGlobalSearchViewModel(
+        initialQuery = initial,
+        preferences = preferences,
+        getIncognitoState = GetIncognitoState(BasePreferences(store), preferences, jsPluginManager),
+        sourceManager = sourceManager,
+        networkToLocalManga = networkToLocalManga,
+        getManga = getManga,
+        jsPluginManager = jsPluginManager,
+    ).also { model = it }
 
-        listOf(true to emptyList<String>(), false to listOf("hero")).forEach { (incognito, remembered) ->
-            basePreferences.incognitoMode.set(incognito)
-            val viewModel = NovelGlobalSearchViewModel(
-                initialQuery = "hero",
-                preferences = preferences,
-                basePreferences = basePreferences,
-                sourceManager = sourceManager,
-                networkToLocalManga = networkToLocalManga,
-                getManga = getManga,
-                jsPluginManager = jsPluginManager,
-            )
-            assertEquals(remembered, preferences.novelRecentSearches.get())
-            viewModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+    private fun installPrivateSource(): CatalogueSource {
+        val plugin = JsPlugin("private", "Private", "https://example.com", "English", "1")
+        val source = fakeCatalogueSource(plugin.sourceId(), "Private")
+        every { sourceManager.getAll() } returns listOf(js0, source)
+        every { jsPluginManager.installedPlugins } returns MutableStateFlow(
+            listOf(InstalledJsPlugin(plugin, "", "1", "")),
+        )
+        preferences.incognitoExtensions.set(setOf(plugin.pkgName()))
+        return source
+    }
+
+    @Test
+    fun `prefilled searches run without saving and global incognito skips explicit queries`() {
+        preferences.pinnedSources.set(setOf(js0.id.toString()))
+        val viewModel = globalSearch("prefilled")
+        assertEquals(setOf(js0), viewModel.state.value.items.keys)
+        assertEquals(emptyList<String>(), preferences.novelRecentSearches.get())
+        BasePreferences(store).incognitoMode.set(true)
+        viewModel.searchRecent("private")
+        assertEquals(emptyList<String>(), preferences.novelRecentSearches.get())
+    }
+
+    @Test
+    fun `submitted queries stay private when any selected plugin is incognito`() = runBlocking {
+        val privateSource = installPrivateSource()
+        val selections = listOf(
+            emptySet<Long>() to false,
+            setOf(privateSource.id) to false,
+            setOf(js0.id, privateSource.id) to false,
+            setOf(js0.id) to true,
+        )
+        for ((selected, remember) in selections) {
+            preferences.novelRecentSearches.delete()
+            preferences.pinnedSources.set(selected.mapTo(mutableSetOf()) { it.toString() })
+            val viewModel = globalSearch()
+            try {
+                viewModel.searchRecent("test query")
+                assertEquals(
+                    if (remember) listOf("test query") else emptyList<String>(),
+                    preferences.novelRecentSearches.get(),
+                    "Selected=$selected",
+                )
+                assertEquals(selected, viewModel.state.value.items.keys.mapTo(mutableSetOf()) { it.id })
+            } finally {
+                viewModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            }
         }
+    }
+
+    @Test
+    fun `history privacy follows the selected group and all source filters`() {
+        val privateSource = installPrivateSource()
+        preferences.groupPinnedSources.set(setOf("public|${js0.id}", "private|${privateSource.id}"))
+        val viewModel = globalSearch()
+
+        viewModel.setSourceFilter(SourceFilter.Group("public"))
+        viewModel.searchRecent("public query")
+        viewModel.setSourceFilter(SourceFilter.Group("private"))
+        viewModel.searchRecent("private group query")
+        viewModel.setSourceFilter(SourceFilter.All)
+        viewModel.searchRecent("mixed query")
+
+        assertEquals(listOf("public query"), preferences.novelRecentSearches.get())
     }
 
     @Test
@@ -203,15 +263,7 @@ class SearchViewModelTest {
             preferences.showNsfwSource.set(true)
             preferences.pinnedSources.set(setOf("1", "50", "100", "101", "102", "103"))
 
-            val viewModel = NovelGlobalSearchViewModel(
-                initialQuery = "hero",
-                preferences = preferences,
-                basePreferences = BasePreferences(store),
-                sourceManager = sourceManager,
-                networkToLocalManga = networkToLocalManga,
-                getManga = getManga,
-                jsPluginManager = jsPluginManager,
-            ).also { model = it }
+            val viewModel = globalSearch("hero")
 
             val initialItems = awaitIo {
                 viewModel.state.first { state ->
@@ -292,15 +344,7 @@ class SearchViewModelTest {
                 migrateModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
             }
 
-            val globalModel = NovelGlobalSearchViewModel(
-                initialQuery = "hero",
-                preferences = preferences,
-                basePreferences = BasePreferences(store),
-                sourceManager = sourceManager,
-                networkToLocalManga = networkToLocalManga,
-                getManga = getManga,
-                jsPluginManager = jsPluginManager,
-            ).also { model = it }
+            val globalModel = globalSearch("hero")
             val globalState = awaitIo {
                 globalModel.state.first { state ->
                     state.items.size == 4 && state.items.values.all { it is SearchItemResult.Success }

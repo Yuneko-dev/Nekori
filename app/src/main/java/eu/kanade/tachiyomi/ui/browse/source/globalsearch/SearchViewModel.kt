@@ -146,7 +146,9 @@ abstract class SearchViewModel(
         preferences.globalSearchFilterState.toggle()
     }
 
-    fun search() {
+    fun search() = search(getEnabledSources())
+
+    protected fun search(sources: List<Source>) {
         val query = state.value.searchQuery
         val sourceFilter = state.value.sourceFilter
 
@@ -159,8 +161,6 @@ abstract class SearchViewModel(
         this.lastSourceFilter = sourceFilter
 
         searchJob?.cancel()
-
-        val sources = getEnabledSources()
 
         // Reuse previous results if possible
         if (sameQuery) {

@@ -8,7 +8,7 @@ import dev.zacsweers.metro.AssistedInject
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
-import eu.kanade.domain.base.BasePreferences
+import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.CatalogueSource
@@ -24,7 +24,7 @@ import tachiyomi.domain.source.service.SourceManager
 class NovelGlobalSearchViewModel(
     @Assisted initialQuery: String,
     private val preferences: SourcePreferences,
-    private val basePreferences: BasePreferences,
+    private val getIncognitoState: GetIncognitoState,
     sourceManager: SourceManager,
     networkToLocalManga: NetworkToLocalManga,
     getManga: GetManga,
@@ -48,13 +48,14 @@ class NovelGlobalSearchViewModel(
     val recentSearches: StateFlow<List<String>> = preferences.novelRecentSearches.changes()
         .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.novelRecentSearches.get())
 
-    /** Runs the search and remembers its query, unless incognito mode is on. */
+    /** A shared query is private if any selected source is incognito. */
     fun searchAndRemember() {
         val query = state.value.searchQuery
-        if (!query.isNullOrBlank() && !basePreferences.incognitoMode.get()) {
+        val sources = getEnabledSources()
+        if (!query.isNullOrBlank() && sources.isNotEmpty() && sources.none { getIncognitoState.await(it.id) }) {
             preferences.novelRecentSearches.run { set(RecentSearches.add(get(), query)) }
         }
-        search()
+        search(sources)
     }
 
     fun searchRecent(query: String) {
@@ -71,9 +72,8 @@ class NovelGlobalSearchViewModel(
     }
 
     init {
-        if (initialQuery.isNotBlank()) {
-            searchAndRemember()
-        }
+        // Prefilled queries can come from a private work or a restored screen.
+        if (initialQuery.isNotBlank()) search()
     }
 
     override fun getEnabledSources(): List<CatalogueSource> {

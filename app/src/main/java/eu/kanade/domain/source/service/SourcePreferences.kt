@@ -125,7 +125,7 @@ class SourcePreferences(
     private val presetJson = Json { ignoreUnknownKeys = true }
 
     val novelRecentSearches: Preference<List<String>> = preferenceStore.getObjectFromString(
-        "novel_recent_searches",
+        Preference.appStateKey("novel_recent_searches"),
         emptyList(),
         RecentSearches::encode,
         RecentSearches::decode,

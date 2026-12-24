@@ -1,8 +1,13 @@
 package eu.kanade.tachiyomi.ui.browse.source.globalsearch
 
+import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.core.common.preference.Preference
 
 class RecentSearchesTest {
 
@@ -47,5 +52,18 @@ class RecentSearchesTest {
     fun `an unreadable stored value reads as empty`() {
         RecentSearches.decode("not json").shouldContainExactly(emptyList())
         RecentSearches.decode("").shouldContainExactly(emptyList())
+    }
+
+    @Test
+    fun `recent searches are app state and excluded from ordinary and sensitive backups`() {
+        val store = InMemoryPreferenceStore()
+        val history = SourcePreferences(store).novelRecentSearches
+        history.set(listOf("private reading interests"))
+        Preference.isAppState(history.key()) shouldBe true
+
+        val backupCreator = PreferenceBackupCreator(mockk(), store)
+        for (includePrivate in listOf(false, true)) {
+            backupCreator.createApp(includePrivate).map { it.key }.contains(history.key()) shouldBe false
+        }
     }
 }

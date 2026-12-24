@@ -102,7 +102,7 @@ private fun RecentSearchesList(
     onClear: () -> Unit,
 ) {
     LazyColumn(contentPadding = contentPadding) {
-        item(key = "header") {
+        item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
