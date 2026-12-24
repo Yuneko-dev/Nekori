@@ -98,6 +98,7 @@ import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.service.TtsAudioFocus
 import eu.kanade.tachiyomi.ui.reader.service.TtsPlaybackService
 import eu.kanade.tachiyomi.ui.reader.setting.NovelBackgroundSettings
 import eu.kanade.tachiyomi.ui.reader.setting.NovelPagePosition
@@ -266,6 +267,14 @@ class ReaderActivity : BaseActivity() {
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
     private var activeActionMode: ActionMode? = null
+
+    private val ttsAudioFocus by lazy {
+        TtsAudioFocus(
+            context = this,
+            pause = ::pauseTtsFromNotification,
+            resume = ::resumeTtsFromNotification,
+        )
+    }
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -513,6 +522,11 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
             }
+            .launchIn(lifecycleScope)
+
+        readerPreferences.novelTtsPauseForOtherAudio.changes()
+            .drop(1)
+            .onEach { syncTtsAudioFocus(currentNovelTtsState()) }
             .launchIn(lifecycleScope)
 
         readerPreferences.novelTtsBackgroundPlayback.changes()
@@ -925,6 +939,7 @@ class ReaderActivity : BaseActivity() {
         debuggerTarget = null
         binding.devtoolsOverlay.disposeComposition()
         stopBackgroundTtsIfRunning()
+        ttsAudioFocus.release()
         ttsNotificationSyncJob?.cancel()
         unregisterReceiver(ttsNotificationControlReceiver)
         super.onDestroy()
@@ -1221,6 +1236,8 @@ class ReaderActivity : BaseActivity() {
             val pagedProgress by novelViewer.pagePosition.collectAsState()
 
             val ttsPlaybackState by novelViewer.ttsPlaybackState.collectAsState()
+            val ttsSleepTimer by novelViewer.ttsSleepTimerState.collectAsState()
+            val ttsAutoNextChapter by readerPreferences.novelTtsAutoNextChapter.collectAsState()
             val isTtsActive = ttsPlaybackState != NovelWebViewViewer.TtsPlaybackState.STOPPED
             val isTtsPaused = ttsPlaybackState == NovelWebViewViewer.TtsPlaybackState.PAUSED
             val ttsEnabled by readerPreferences.novelTtsEnabled.collectAsState()
@@ -1379,7 +1396,7 @@ class ReaderActivity : BaseActivity() {
                 },
                 onToggleTts = toggleTts@{
                     if (!effectiveTtsEnabled) return@toggleTts
-                    if (novelViewer.isTtsSpeaking()) {
+                    if (novelViewer.isTtsActive() && !novelViewer.isTtsPaused()) {
                         novelViewer.pauseTts()
                         syncBackgroundTtsState()
                     } else if (novelViewer.isTtsPaused()) {
@@ -1392,6 +1409,10 @@ class ReaderActivity : BaseActivity() {
                         syncBackgroundTtsState()
                     }
                 },
+                ttsSleepTimer = ttsSleepTimer,
+                ttsAutoNextChapter = ttsAutoNextChapter,
+                onStartTtsSleepTimer = novelViewer::startTtsSleepTimer,
+                onCancelTtsSleepTimer = novelViewer::cancelTtsSleepTimer,
                 onLongPressTts = {
                     // Force stop without hiding panel
                     stopBackgroundTtsIfRunning()
@@ -1555,9 +1576,23 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    internal fun requestTtsAudioFocus(): Boolean =
+        !readerPreferences.novelTtsPauseForOtherAudio.get() || ttsAudioFocus.onTtsState(active = true, paused = false)
+
     internal fun onNovelTtsStateChanged() {
-        if (currentNovelTtsState()?.active == true) startBackgroundTtsIfEnabled()
+        if (isDestroyed) return
+        val ttsState = currentNovelTtsState()
+        if (ttsState?.active == true) startBackgroundTtsIfEnabled()
         syncBackgroundTtsState()
+        syncTtsAudioFocus(ttsState)
+    }
+
+    private fun syncTtsAudioFocus(ttsState: NovelTtsState?) {
+        if (readerPreferences.novelTtsPauseForOtherAudio.get()) {
+            ttsAudioFocus.onTtsState(active = ttsState?.active == true, paused = ttsState?.paused == true)
+        } else {
+            ttsAudioFocus.release()
+        }
     }
 
     private fun stopBackgroundTtsIfRunning() {
@@ -1674,7 +1709,7 @@ class ReaderActivity : BaseActivity() {
     private fun pauseTtsFromNotification() {
         if (!readerPreferences.novelTtsEnabled.get()) return
         (viewModel.state.value.viewer as? NovelWebViewViewer)?.let { viewer ->
-            if (viewer.isTtsSpeaking()) viewer.pauseTts()
+            if (viewer.isTtsActive() && !viewer.isTtsPaused()) viewer.pauseTts()
         }
         syncBackgroundTtsState()
     }

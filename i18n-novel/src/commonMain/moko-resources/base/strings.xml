@@ -174,6 +174,9 @@
     <string name="chapter_search_range_from">From chapter</string>
     <string name="chapter_search_range_to">To chapter</string>
     <string name="chapter_search_regex_hint">RE2 syntax: lookaround and backreferences are not supported.</string>
+    <string name="recent_searches">Recent searches</string>
+    <string name="recent_searches_clear">Clear</string>
+    <string name="recent_search_remove">Remove %1$s</string>
     <string name="action_word_count">Word count</string>
     <string name="word_count_progress">Counting words in %1$d of %2$d chapters…</string>
     <string name="word_count_no_downloads">No downloaded chapters to count. Download some chapters first.</string>
@@ -1149,6 +1152,7 @@
     <string name="settings_reader_content_group">Content</string>
     <string name="settings_reader_infinite_scroll_summary">Load next chapter automatically while scrolling</string>
     <string name="settings_reader_auto_load_next_at_title">Auto-load next chapter at</string>
+    <string name="settings_reader_auto_load_next_at_summary">Without infinite scroll, the chapter is loaded in the background so that it opens at once</string>
     <string name="settings_reader_mark_as_read_at_title">Mark chapter as read at</string>
     <string name="settings_reader_auto_mark_short_title">Auto-mark short chapters as read</string>
     <string name="settings_reader_auto_mark_short_summary">If a chapter fits the screen without scrolling, mark it read immediately</string>
@@ -1161,6 +1165,8 @@
     <string name="settings_reader_tts_pitch_title">TTS pitch</string>
     <string name="settings_reader_tts_auto_next_title">TTS auto-next chapter</string>
     <string name="settings_reader_tts_auto_next_summary">Automatically continue to next chapter when TTS finishes</string>
+    <string name="pref_novel_tts_pause_for_other_audio">Pause for other audio and unplugged headphones</string>
+    <string name="pref_novel_tts_pause_for_other_audio_summary">Speech pauses for calls, alarms and audio from other apps, and comes back after short interruptions. It also pauses when headphones are unplugged.</string>
 
     <!-- Settings: tracking -->
     <string name="settings_tracking_min_chapters_title">Minimum chapters before tracking</string>
@@ -1396,6 +1402,21 @@
     <string name="tts_notification_progress">Paragraph %1$d of %2$d</string>
     <string name="tts_stop">Stop</string>
     <string name="novel_tts_background_playback_summary">Continue while the reader stays open; closing it or removing the app from recents stops playback.</string>
+    <!-- TTS sleep timer -->
+    <string name="tts_sleep_timer">Sleep timer</string>
+    <string name="tts_sleep_timer_time">Time</string>
+    <string name="tts_sleep_timer_chapters">Chapters</string>
+    <string name="tts_sleep_timer_hours">Hours</string>
+    <string name="tts_sleep_timer_minutes">Minutes</string>
+    <string name="tts_sleep_timer_chapter_count">Number of chapters</string>
+    <string name="tts_sleep_timer_start">Start timer</string>
+    <string name="tts_sleep_timer_cancel">Cancel timer</string>
+    <string name="tts_sleep_timer_invalid_time">Enter a time between 1 minute and 23 hours 59 minutes.</string>
+    <string name="tts_sleep_timer_invalid_chapters">Enter between 1 and 999 chapters.</string>
+    <string name="tts_sleep_timer_auto_next_needed">More than 1 chapter is read only when Auto-play next chapter is on.</string>
+    <string name="tts_sleep_timer_left_time">Speech pauses in %1$s.</string>
+    <string name="tts_sleep_timer_left_chapters">Speech stops after %1$d more chapter(s), this one included.</string>
+    <string name="tts_sleep_timer_chapters_short">%1$d ch</string>
     <string name="novel_tts_highlight_style">Highlight style</string>
     <string name="novel_tts_highlight_style_background">Background</string>
     <string name="novel_tts_highlight_style_underline">Underline</string>

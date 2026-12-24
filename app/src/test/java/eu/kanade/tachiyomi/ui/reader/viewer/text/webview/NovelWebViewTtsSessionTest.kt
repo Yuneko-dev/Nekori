@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsSleepTimer
 import eu.kanade.tachiyomi.util.system.toast
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -107,6 +108,7 @@ class NovelWebViewTtsSessionTest {
             every { viewer getProperty "translationPreferences" } returns translations
             coEvery { viewer["awaitPageText"](any<ReaderPage>(), any<PageLoader>(), any<Long>()) } returns true
             coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+            coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
             val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
             val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(backgroundScope)
             viewer.setField("activity", activity)
@@ -168,6 +170,7 @@ class NovelWebViewTtsSessionTest {
         every { viewer getProperty "translationPreferences" } returns translations
         coEvery { viewer["awaitPageText"](any<ReaderPage>(), any<PageLoader>(), any<Long>()) } returns true
         coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+        coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
         val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
             scope = backgroundScope,
@@ -223,6 +226,7 @@ class NovelWebViewTtsSessionTest {
         every { viewer.isInfiniteScrollEnabled() } returns true
         every { viewer getProperty "preferences" } returns preferences
         coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+        coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
         val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
             scope = backgroundScope,
@@ -302,6 +306,32 @@ class NovelWebViewTtsSessionTest {
     }
 
     @Test
+    fun `a timer started during handoff waits and focus loss disarms the pending start`() = runTest {
+        val controller = mockk<TtsController>(relaxed = true)
+        val viewer = spyk(mockk<NovelWebViewViewer>(relaxed = true), recordPrivateCalls = true)
+        val timer = TtsSleepTimer { testScheduler.currentTime }
+        viewer.setField("scope", backgroundScope)
+        viewer.setField("ttsController", controller)
+        viewer.setField("ttsSleepTimer", timer)
+        viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
+        viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("pendingTtsAutoStartOnLoad", true)
+        every { viewer["currentTtsState"]() } answers { callOriginal() }
+        every { viewer.startTtsSleepTimer(any()) } answers { callOriginal() }
+        every { viewer.pauseTts() } answers { callOriginal() }
+        every { viewer.stopTts() } answers { callOriginal() }
+        every { viewer["dispatchTtsState"]() } returns Unit
+        viewer.startTtsSleepTimer(TtsSleepTimer.Request.Time(1_000L))
+        advanceTimeBy(2_000L)
+        assertEquals(TtsSleepTimer.State.Time(1_000L, running = false), timer.state.value)
+        every { controller.isSpeaking() } returns true
+        viewer.pauseTts()
+        assertFalse(viewer.getField<Boolean>("pendingTtsAutoStartOnLoad"))
+        verify(exactly = 0) { controller.pause() }
+        verify { controller.stop() }
+    }
+
+    @Test
     fun `terminal load failure clears pending TTS session without changing real-load state`() = runTest {
         val activity = mockk<ReaderActivity>(relaxed = true)
         val controller = mockk<TtsController>(relaxed = true)
@@ -312,6 +342,7 @@ class NovelWebViewTtsSessionTest {
         every { viewer["patchReaderState"](any<kotlinx.serialization.json.JsonObject>(), any<String>()) } returns Unit
         viewer.setField("activity", activity)
         viewer.setField("ttsController", controller)
+        viewer.setField("ttsSleepTimer", TtsSleepTimer { 0L })
         viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
         viewer.setField("pendingTtsAutoStartOnLoad", true)
         viewer.setField("resumeTtsAfterRestore", true)
@@ -358,6 +389,7 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("scope", backgroundScope)
         viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
         viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("nextChapterPreload", TtsHandoffState<Any>(backgroundScope))
         viewer.setField("ttsController", mockk<TtsController>(relaxed = true))
         viewer.setField("readerBridge", mockk<NovelReaderBridge>(relaxed = true))
 
@@ -399,10 +431,13 @@ class NovelWebViewTtsSessionTest {
         val state = MutableStateFlow(NovelWebViewViewer.TtsPlaybackState.STOPPED)
         every { viewer["currentTtsState"]() } answers { callOriginal() }
         every { viewer["dispatchTtsState"]() } answers { callOriginal() }
+        every { viewer.cancelTtsSleepTimer() } answers { callOriginal() }
         every { viewer["patchReaderState"](any<kotlinx.serialization.json.JsonObject>(), any<String>()) } returns Unit
         viewer.setField("activity", activity)
         viewer.setField("ttsController", controller)
         viewer.setField("_ttsPlaybackState", state)
+        val sleepTimer = TtsSleepTimer { 0L }
+        viewer.setField("ttsSleepTimer", sleepTimer)
 
         every { controller.isStarting() } returns true
         val dispatch = NovelWebViewViewer::class.java.getDeclaredMethod("dispatchTtsState")
@@ -411,10 +446,12 @@ class NovelWebViewTtsSessionTest {
         assertEquals(NovelWebViewViewer.TtsPlaybackState.PLAYING, state.value)
         verify(exactly = 1) { activity.onNovelTtsStateChanged() }
 
+        sleepTimer.start(TtsSleepTimer.Request.Chapters(2), speaking = true)
         every { controller.isStarting() } returns false
         dispatch.invoke(viewer)
         assertEquals(NovelWebViewViewer.TtsPlaybackState.STOPPED, state.value)
         verify(exactly = 2) { activity.onNovelTtsStateChanged() }
+        assertEquals(TtsSleepTimer.State.Off, sleepTimer.state.value, "Stopping TTS ends its sleep timer")
     }
 
     @Test

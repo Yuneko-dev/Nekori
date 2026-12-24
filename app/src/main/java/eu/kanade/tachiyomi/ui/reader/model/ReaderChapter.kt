@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import tachiyomi.domain.chapter.model.Chapter
 import java.io.InputStream
@@ -14,6 +15,12 @@ data class ReaderChapter(var chapter: Chapter) {
 
     val stateFlow = MutableStateFlow<State>(State.Wait)
     val wordCount = MutableStateFlow<Int?>(null)
+
+    /**
+     * Held while the pages are loaded to open the chapter or ahead of that. Whoever comes second
+     * waits and finds them loaded, instead of asking the source again.
+     */
+    internal val pageLoadMutex = Mutex()
 
     // Retain checkpoint policy after no-cache HTML or recycled pages have been discarded.
     var isCheckpoint: Boolean = false

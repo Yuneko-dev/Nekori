@@ -824,6 +824,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     // position, which is what makes a run of short chapters append without stalling.
                     valueRange = 0..100 step 5,
                     title = stringResource(TDMR.strings.settings_reader_auto_load_next_at_title),
+                    subtitle = stringResource(TDMR.strings.settings_reader_auto_load_next_at_summary),
                     valueString = if (autoLoadNextAt > 0) {
                         "$autoLoadNextAt%"
                     } else {
@@ -922,6 +923,11 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     ),
                     title = stringResource(TDMR.strings.pref_novel_tts_read_images),
                     subtitleProvider = { value, entries -> entries[TtsImageAnnouncement.wireMode(value)] },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.novelTtsPauseForOtherAudio,
+                    title = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio),
+                    subtitle = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio_summary),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsBackgroundPlayback,

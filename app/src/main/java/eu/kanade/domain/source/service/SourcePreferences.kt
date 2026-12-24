@@ -5,6 +5,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.interactor.SetMigrateSorting
 import eu.kanade.domain.source.model.FilterPresetList
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.RecentSearches
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.serialization.json.Json
 import mihon.domain.migration.models.MigrationFlag
@@ -122,4 +123,11 @@ class SourcePreferences(
     )
 
     private val presetJson = Json { ignoreUnknownKeys = true }
+
+    val novelRecentSearches: Preference<List<String>> = preferenceStore.getObjectFromString(
+        Preference.appStateKey("novel_recent_searches"),
+        emptyList(),
+        RecentSearches::encode,
+        RecentSearches::decode,
+    )
 }

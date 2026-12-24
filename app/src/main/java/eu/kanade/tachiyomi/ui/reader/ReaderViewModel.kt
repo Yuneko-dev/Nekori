@@ -636,7 +636,7 @@ class ReaderViewModel(
         // Keep the errored chapter in ViewerChapters so the viewer can render its actionable
         // error state. The caller still receives the failure after the navigation commit.
         val loadError = try {
-            loader.loadChapter(chapter, forceFromSource)
+            chapter.pageLoadMutex.withLock { loader.loadChapter(chapter, forceFromSource) }
             null
         } catch (e: CancellationException) {
             throw e
@@ -922,7 +922,7 @@ class ReaderViewModel(
         }
         try {
             withIOContext {
-                loader.loadChapter(chapter)
+                chapter.pageLoadMutex.withLock { loader.loadChapter(chapter) }
             }
             logcat(LogPriority.INFO) {
                 "ReaderViewModel: prepare finished for chapter ${chapter.chapter.id}/${chapter.chapter.name}, state=${chapter.state}, pages=${chapter.pages?.size ?: 0}"

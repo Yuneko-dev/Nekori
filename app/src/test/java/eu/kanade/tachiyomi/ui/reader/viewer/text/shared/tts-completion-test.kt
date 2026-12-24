@@ -81,6 +81,7 @@ class TtsCompletionTest {
             every { novelTtsAutoNextChapter.get() } returns false
         }
         val callbacks = mockk<TtsController.Callbacks>(relaxed = true)
+        every { callbacks.requestAudioFocus() } returns true
         val pending = ArrayDeque<() -> Unit>()
         every { callbacks.runOnUiThread(any()) } answers { pending.addLast(firstArg()) }
         val controller = TtsController(context, preferences, mockk(), CoroutineScope(Dispatchers.Unconfined), callbacks)

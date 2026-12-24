@@ -20,6 +20,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ## [Unreleased]
 
 ### Added
+- Choose when to preload the next reader chapter, respecting source restrictions on prefetching.
+- Set a TTS sleep timer by listening time or number of chapters.
+- Optionally pause TTS when another app takes audio focus or headphones are unplugged.
+- Recall up to 10 searches submitted in Global Search. History stays on this device and skips searches with no sources or any incognito source.
 - Show optional chapter thumbnails beside chapter titles, with a per-entry display setting and source-provided aspect ratios. Keep thumbnail changes through chapter refresh and backups.
 - Support Nekori API 3 plugins alongside LNReader and Nekori v1/v2 plugins. Add native homepage actions, search filters, plugin settings and request cancellation. Plugins can use Android WebView through `@nekori/webview` and the LNReader `fetchViaWebview` adapter. Showing an interactive WebView requires Nekori in the foreground.
 - Keep other sources and downloaded chapters usable when a source fails. Allow retrying failed filter loads or requests, show progress while filters and settings load, and make long checkbox groups collapsible and searchable.
