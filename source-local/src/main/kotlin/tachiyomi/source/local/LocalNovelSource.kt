@@ -435,8 +435,8 @@ class LocalNovelSource(
     fun openChapterTextReader(chapterUrls: List<String>): LocalChapterTextReader = LocalChapterTextReader(
         chapterUrls = chapterUrls,
         resolveFile = fileSystem::getChapterFile,
-        openEpub = {
-            val archive = it.archiveReader(context)
+        openEpub = { file, indexEntries ->
+            val archive = file.archiveReader(context, indexEntries)
             try {
                 EpubReader(archive)
             } catch (error: Throwable) {

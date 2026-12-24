@@ -32,6 +32,35 @@ import java.util.concurrent.atomic.AtomicInteger
 class LocalChapterTextReaderTest {
 
     @Test
+    fun `only admitted shared EPUB readers request an index`() = runBlocking<Unit> {
+        val shared = (1..3).map { "Book$it.epub" }
+        val paths = shared + "Single.epub"
+        val urls = shared.flatMap { listOf("$it#one", "$it#two") } + "Single.epub#one"
+        val opens = mutableListOf<Pair<String?, Boolean>>()
+        LocalChapterTextReader(
+            urls,
+            paths.associateWith { file(it) }::get,
+            { file, index ->
+                opens += file.name to index
+                epub()
+            },
+            { error("Not an archive") },
+            { "Missing chapter" },
+        ).use { reader -> urls.forEach { reader.read(it) } }
+
+        assertEquals(
+            listOf(
+                "Book1.epub" to true,
+                "Book2.epub" to true,
+                "Book3.epub" to false,
+                "Book3.epub" to false,
+                "Single.epub" to false,
+            ),
+            opens,
+        )
+    }
+
+    @Test
     fun `shared EPUB reuses one reader across raw hrefs and closes once`() = runBlocking<Unit> {
         val file = file(" Book+100%.epub")
         val epub = epub()
@@ -45,7 +74,7 @@ class LocalChapterTextReaderTest {
                 resolved += it
                 file
             },
-            {
+            { _, _ ->
                 opens++
                 epub
             },
@@ -109,7 +138,7 @@ class LocalChapterTextReaderTest {
                 resolved += it
                 file
             },
-            { epub().also(opened::add) },
+            { _, _ -> epub().also(opened::add) },
             { error("Not an archive") },
             { "Missing chapter" },
         ).use { session ->
@@ -147,7 +176,7 @@ class LocalChapterTextReaderTest {
                 resolved += it
                 null
             },
-            { epub().also(opened::add) },
+            { _, _ -> epub().also(opened::add) },
             { error("Not an archive") },
             { "Missing chapter" },
         ).use { reader ->
@@ -211,7 +240,7 @@ class LocalChapterTextReaderTest {
         LocalChapterTextReader(
             listOf("Series/Chapter.zip"),
             { file("Chapter.zip") },
-            { error("Not an EPUB") },
+            { _, _ -> error("Not an EPUB") },
             { archive },
             { "Missing chapter" },
         ).use {
@@ -328,7 +357,7 @@ class LocalChapterTextReaderTest {
                 resolutions.incrementAndGet()
                 file
             },
-            {
+            { _, _ ->
                 opens.incrementAndGet()
                 opening.countDown()
                 check(release.await(10, TimeUnit.SECONDS))
@@ -497,7 +526,13 @@ class LocalChapterTextReaderTest {
         urls: List<String>,
         files: Map<String, UniFile>,
         openEpub: (UniFile) -> EpubReader = { error("Not an EPUB") },
-    ) = LocalChapterTextReader(urls, files::get, openEpub, { error("Not an archive") }, { "Missing chapter" })
+    ) = LocalChapterTextReader(
+        urls,
+        files::get,
+        { file, _ -> openEpub(file) },
+        { error("Not an archive") },
+        { "Missing chapter" },
+    )
 
     private fun file(filename: String, input: ByteArrayInputStream? = null): UniFile = mockk {
         every { name } returns filename
