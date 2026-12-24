@@ -925,6 +925,11 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     subtitleProvider = { value, entries -> entries[TtsImageAnnouncement.wireMode(value)] },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.novelTtsPauseForOtherAudio,
+                    title = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio),
+                    subtitle = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio_summary),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsBackgroundPlayback,
                     title = stringResource(TDMR.strings.novel_tts_background_playback),
                     subtitle = stringResource(TDMR.strings.novel_tts_background_playback_summary),
