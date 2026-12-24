@@ -432,7 +432,7 @@ class TtsController(
         )
     }
 
-    fun isSpeaking(): Boolean = ttsInitialized && if (usesTikTok()) {
+    fun isSpeaking(): Boolean = ttsInitialized && ttsChunks.isNotEmpty() && if (usesTikTok()) {
         tikTokTts?.isSpeaking == true
     } else {
         tts?.isSpeaking == true

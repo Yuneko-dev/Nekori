@@ -324,8 +324,10 @@ class NovelWebViewTtsSessionTest {
         viewer.startTtsSleepTimer(TtsSleepTimer.Request.Time(1_000L))
         advanceTimeBy(2_000L)
         assertEquals(TtsSleepTimer.State.Time(1_000L, running = false), timer.state.value)
+        every { controller.isSpeaking() } returns true
         viewer.pauseTts()
         assertFalse(viewer.getField<Boolean>("pendingTtsAutoStartOnLoad"))
+        verify(exactly = 0) { controller.pause() }
         verify { controller.stop() }
     }
 

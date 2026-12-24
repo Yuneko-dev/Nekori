@@ -4302,14 +4302,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun pauseTts() {
+        // A pending start belongs to the next document, even if the engine still reports
+        // speech from the previous one. Pausing that utterance must not leave autoplay armed.
+        if (pendingTtsAutoStartOnLoad || resumeTtsAfterRestore || ttsController.pendingStartRequest != null) {
+            stopTts()
+            return
+        }
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
         ++ttsStartGeneration
         pendingImageModeRestart = null
         ttsController.pause()
-        // While loading a chapter or initializing the engine there is no utterance to pause.
-        // Stop also invalidates queued callbacks and disarms autoplay for the next document.
+        // A queued extraction has no resumable utterance yet.
         if (ttsController.isPaused()) dispatchTtsState() else stopTts()
     }
 

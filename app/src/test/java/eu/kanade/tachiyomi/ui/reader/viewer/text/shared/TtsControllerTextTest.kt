@@ -56,6 +56,17 @@ class TtsControllerTextTest {
     }
 
     @Test
+    fun `a stale speaking signal cannot keep a stopped session active`() = withEngine {
+        every { engine.isSpeaking } returns true
+        controller.speak("Reading.")
+        assertTrue(controller.isSpeaking())
+        controller.stop()
+        assertFalse(controller.isSpeaking())
+        controller.pause()
+        assertFalse(controller.isPaused())
+    }
+
+    @Test
     fun `refused focus prevents speech on start resume and seek`() = withEngine {
         every { callbacks.requestAudioFocus() } returns false
         controller.speak("First.")
