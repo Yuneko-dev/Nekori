@@ -1009,6 +1009,8 @@
     <string name="settings_reader_tts_pitch_title">Cao độ TTS</string>
     <string name="settings_reader_tts_auto_next_title">TTS tự động sang chương tiếp theo</string>
     <string name="settings_reader_tts_auto_next_summary">Tự động chuyển sang chương tiếp theo khi TTS đọc xong</string>
+    <string name="pref_novel_tts_pause_for_other_audio">Tạm dừng khi có âm thanh khác hoặc khi rút tai nghe</string>
+    <string name="pref_novel_tts_pause_for_other_audio_summary">Tự đọc tiếp sau gián đoạn ngắn.</string>
 
     <!-- Settings: tracking -->
     <string name="settings_tracking_min_chapters_title">Số chương tối thiểu trước khi theo dõi</string>
@@ -1243,6 +1245,20 @@
     <string name="tts_notification_reading">Đang đọc nền</string>
     <string name="tts_notification_progress">Đoạn %1$d trên %2$d</string>
     <string name="tts_stop">Dừng</string>
+    <string name="tts_sleep_timer">Hẹn giờ ngừng đọc</string>
+    <string name="tts_sleep_timer_time">Thời gian</string>
+    <string name="tts_sleep_timer_chapters">Số chương</string>
+    <string name="tts_sleep_timer_hours">Giờ</string>
+    <string name="tts_sleep_timer_minutes">Phút</string>
+    <string name="tts_sleep_timer_chapter_count">Số chương cần đọc</string>
+    <string name="tts_sleep_timer_start">Bắt đầu hẹn giờ</string>
+    <string name="tts_sleep_timer_cancel">Hủy hẹn giờ</string>
+    <string name="tts_sleep_timer_invalid_time">Nhập thời gian từ 1 phút đến 23 giờ 59 phút.</string>
+    <string name="tts_sleep_timer_invalid_chapters">Nhập số chương từ 1 đến 999.</string>
+    <string name="tts_sleep_timer_auto_next_needed">Để nghe nhiều hơn một chương, hãy bật “Tự động đọc chương tiếp theo”.</string>
+    <string name="tts_sleep_timer_left_time">Sẽ tạm dừng đọc sau %1$s.</string>
+    <string name="tts_sleep_timer_left_chapters">Sẽ dừng sau %1$d chương, tính cả chương hiện tại.</string>
+    <string name="tts_sleep_timer_chapters_short">%1$d ch.</string>
     <string name="novel_tts_background_playback_summary">Tiếp tục khi trình đọc còn mở; đóng trình đọc hoặc xóa ứng dụng khỏi màn hình gần đây sẽ dừng phát.</string>
     <string name="novel_tts_highlight_style">Kiểu tô sáng</string>
     <string name="novel_tts_highlight_style_background">Nền</string>
@@ -1478,6 +1494,9 @@
     <string name="word_density_indicator_range">Bậc mật độ từ %1$d trên %2$d: trung bình %3$s–%4$s từ mỗi chương.</string>
     <string name="word_density_indicator_range_top">Bậc mật độ từ %1$d trên %2$d: trung bình trên %3$s từ mỗi chương.</string>
     <string name="chapter_search_regex_hint">Cú pháp RE2: không hỗ trợ lookaround và tham chiếu ngược.</string>
+    <string name="recent_searches">Tìm kiếm gần đây</string>
+    <string name="recent_searches_clear">Xóa tất cả</string>
+    <string name="recent_search_remove">Xóa %1$s</string>
     <string name="novel_background_title">Nền tùy chỉnh</string>
     <string name="novel_background_import">Nhập ảnh</string>
     <string name="novel_background_import_summary">PNG, JPEG, WebP, GIF hoặc SVG · tối đa 20 MB. Lưu trong thư mục backgrounds.</string>
