@@ -22,12 +22,14 @@ class ReaderViewModelLoadAheadTest {
     fun `opening a chapter that is being loaded ahead waits for that load`() = test { ahead, open ->
         val loading = ahead()
         until { calls.get() == 1 }
+        val secondPreparation = ahead()
         val opening = open()
         letOthersRun()
+        secondPreparation.isCompleted shouldBe false
         opening.isCompleted shouldBe false
 
         answer.complete(Unit)
-        finish(loading, opening)
+        finish(loading, secondPreparation, opening)
         calls.get() shouldBe 1
         openedText() shouldBe "two"
     }

@@ -696,7 +696,6 @@ internal fun ColumnScope.NovelControlsTab(
     }
 
     if (ContentTypeCapabilities.allowsScrollProgressEvents(chapterContentType)) {
-        // Infinite scroll appends the next chapter at this point; without it, the chapter is only loaded.
         val autoLoadAt by screenModel.preferences.novelAutoLoadNextChapterAt.collectAsState()
         SliderItem(
             label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
@@ -1069,6 +1068,11 @@ internal fun ColumnScope.NovelTtsTab(screenModel: ReaderSettingsViewModel) {
         pref = screenModel.preferences.novelTtsAutoStartOnPanelOpen,
     )
 
+    ReaderSwitchItem(
+        label = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio),
+        pref = screenModel.preferences.novelTtsPauseForOtherAudio,
+        summary = stringResource(TDMR.strings.pref_novel_tts_pause_for_other_audio_summary),
+    )
     ReaderSwitchItem(
         label = stringResource(TDMR.strings.novel_tts_background_playback),
         pref = screenModel.preferences.novelTtsBackgroundPlayback,

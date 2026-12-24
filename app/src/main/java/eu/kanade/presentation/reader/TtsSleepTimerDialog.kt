@@ -78,18 +78,17 @@ fun TtsSleepTimerDialog(
                     )
                 }
                 if (byChapters) {
-                    OutlinedTextField(
+                    TimerNumberField(
                         value = chapters,
+                        maxDigits = 3,
+                        label = stringResource(TDMR.strings.tts_sleep_timer_chapter_count),
                         onValueChange = {
                             chapters = it
                             invalid = false
                         },
-                        label = { Text(stringResource(TDMR.strings.tts_sleep_timer_chapter_count)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!autoNextChapter) {
+                    if (!autoNextChapter && (chapters.toIntOrNull() ?: 0) > 1) {
                         Text(
                             stringResource(TDMR.strings.tts_sleep_timer_auto_next_needed),
                             style = MaterialTheme.typography.bodySmall,
@@ -97,26 +96,24 @@ fun TtsSleepTimerDialog(
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        TimerNumberField(
                             value = hours,
+                            maxDigits = 2,
+                            label = stringResource(TDMR.strings.tts_sleep_timer_hours),
                             onValueChange = {
                                 hours = it
                                 invalid = false
                             },
-                            label = { Text(stringResource(TDMR.strings.tts_sleep_timer_hours)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
+                        TimerNumberField(
                             value = minutes,
+                            maxDigits = 2,
+                            label = stringResource(TDMR.strings.tts_sleep_timer_minutes),
                             onValueChange = {
                                 minutes = it
                                 invalid = false
                             },
-                            label = { Text(stringResource(TDMR.strings.tts_sleep_timer_minutes)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -171,5 +168,23 @@ fun TtsSleepTimerDialog(
                 }
             }
         },
+    )
+}
+
+@Composable
+private fun TimerNumberField(
+    value: String,
+    maxDigits: Int,
+    label: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { if (it.length <= maxDigits && it.all(Char::isDigit)) onValueChange(it) },
+        label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier = modifier,
     )
 }

@@ -30,11 +30,9 @@ class TtsAudioFocusPolicy {
 
     /** Speech is now playing ([active] and not [paused]), paused, or stopped (not [active]). */
     fun onTtsState(active: Boolean, paused: Boolean): List<Action> {
-        val nowPlaying = active && !paused
-        val wasPlaying = playing
-        playing = nowPlaying
+        playing = active && !paused
         return when {
-            nowPlaying -> {
+            playing -> {
                 val needsFocus = !holdsFocus || resumeOnGain
                 resumeOnGain = false
                 if (!needsFocus) {
@@ -48,7 +46,7 @@ class TtsAudioFocusPolicy {
             active && resumeOnGain -> emptyList()
             else -> {
                 resumeOnGain = false
-                if (holdsFocus || wasPlaying) {
+                if (holdsFocus) {
                     holdsFocus = false
                     listOf(Action.ABANDON_FOCUS)
                 } else {
@@ -153,7 +151,6 @@ class TtsAudioFocus(
 
     fun release() {
         apply(policy.onTtsState(active = false, paused = false))
-        abandon()
     }
 
     private fun apply(actions: List<TtsAudioFocusPolicy.Action>): Boolean {

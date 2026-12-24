@@ -56,7 +56,7 @@ class TtsAudioFocusPolicyTest {
     fun `losing focus for good pauses without resuming`() {
         play()
         policy.onFocusChange(FocusChange.LOSS) shouldContainExactly listOf(Action.PAUSE, Action.ABANDON_FOCUS)
-        pausedState()
+        pausedState().shouldBeEmpty()
         policy.onFocusChange(FocusChange.GAIN).shouldBeEmpty()
     }
 
@@ -85,7 +85,7 @@ class TtsAudioFocusPolicyTest {
     fun `a refused request pauses speech and is asked again on the next play`() {
         play()
         policy.onFocusRefused() shouldContainExactly listOf(Action.ABANDON_FOCUS, Action.PAUSE)
-        pausedState()
+        pausedState().shouldBeEmpty()
         play() shouldContainExactly listOf(Action.REQUEST_FOCUS)
     }
 

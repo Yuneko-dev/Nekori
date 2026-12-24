@@ -911,12 +911,7 @@ class ReaderViewModel(
      */
     private suspend fun preloadChapterPages(chapter: ReaderChapter) {
         val loader = loader ?: return
-        if (chapter.state is ReaderChapter.State.Loaded || chapter.state == ReaderChapter.State.Loading) {
-            logcat(LogPriority.DEBUG) {
-                "ReaderViewModel: prepare skipped for chapter ${chapter.chapter.id}/${chapter.chapter.name}, already state=${chapter.state}"
-            }
-            return
-        }
+        if (chapter.state is ReaderChapter.State.Loaded) return
         logcat(LogPriority.DEBUG) {
             "ReaderViewModel: prepare starting for chapter ${chapter.chapter.id}/${chapter.chapter.name}, state=${chapter.state}"
         }

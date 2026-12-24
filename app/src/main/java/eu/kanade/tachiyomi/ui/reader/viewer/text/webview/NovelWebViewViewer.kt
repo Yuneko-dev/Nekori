@@ -439,7 +439,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val handoffState = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(scope)
     private var ttsChapterJob: Job? = null
 
-    // Without infinite scroll. Apart from the handoff, which stopping speech cancels.
+    // Stopping TTS must not cancel regular reading ahead.
     private val nextChapterPreload = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(scope)
 
     // Survives ttsController.stop() - set when TTS triggers a non-inf-scroll chapter load.
@@ -3734,10 +3734,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    /**
-     * Loads the next chapter once [progress] reaches the point where infinite scroll appends it.
-     * Without infinite scroll it is not shown, but opening it does not wait for the source.
-     */
     private fun preloadNextChapter(progress: Float) {
         // The document on screen is ready, so what it says about prefetching is known.
         if (isInfiniteScrollEnabled() || !webChapterContentReady || isVideoChapter() ||

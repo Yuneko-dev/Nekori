@@ -824,7 +824,6 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     // position, which is what makes a run of short chapters append without stalling.
                     valueRange = 0..100 step 5,
                     title = stringResource(TDMR.strings.settings_reader_auto_load_next_at_title),
-                    subtitle = stringResource(TDMR.strings.settings_reader_auto_load_next_at_summary),
                     valueString = if (autoLoadNextAt > 0) {
                         "$autoLoadNextAt%"
                     } else {
