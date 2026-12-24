@@ -3607,8 +3607,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun liftRestoreGuard(token: Int) {
-        if (token != scrollRestoreToken) return
+        if (token != scrollRestoreToken || !isRestoringScroll) return
         isRestoringScroll = false
+        // The WebView may already have sent its only progress event while restoration suppressed it.
+        if (pendingSeekPercent != null) flushProgress()
         resumeTtsIfPending()
         resetChapterTracking()
     }

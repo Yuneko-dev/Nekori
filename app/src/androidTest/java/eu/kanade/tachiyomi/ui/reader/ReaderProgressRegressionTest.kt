@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.setting.NovelReadingLayout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,23 @@ class ReaderProgressRegressionTest {
     @After
     fun cleanUp() {
         fixture?.close()
+    }
+
+    @Test
+    fun earlyPagedSeekPersistsBeforeBackground() = with(test) {
+        seed()
+        preferences.novelReadingLayout.set(NovelReadingLayout.PAGED)
+        open(waitForRestore = false)
+        await("paged layout") { main { (viewer.pagePosition.value?.unitCount ?: 0) > 2 } }
+        val last = main {
+            val position = checkNotNull(viewer.pagePosition.value)
+            assertEquals(chapters.first().id, position.chapterId)
+            assertTrue("Seek must occur during restoration", restoring)
+            (position.unitCount - 1).also { viewer.setPagedUnit(it) }
+        }
+        await("last page shown") { main { viewer.pagePosition.value?.unitIndex == last } }
+        await("foreground seek persisted") { main { !restoring } && chapter(0).lastPageRead == 100 }
+        assertStable { assertDatabase(100) }
     }
 
     @Test

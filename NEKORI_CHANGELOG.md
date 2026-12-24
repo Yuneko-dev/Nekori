@@ -90,7 +90,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
 - Preserve saved reading percentages when opening text chapters from search, replay submitted chapter searches after initialization, and use the displayed search text when changing search options.
-- Keep reading progress and slider seeks attached to the correct chapter during navigation, show the failed chapter's title, and keep load errors available for explicit retry without marking them read.
+- Save page selections made while the reader restores a chapter, even when the reader stays open.
+- Keep reading progress attached to the correct chapter during navigation, show the failed chapter's title, and keep load errors available for explicit retry without marking them read.
 - Reprocess chapter headings when changing the reader's hide-title setting so the current chapter updates immediately.
 - Reject wholly blank translation chunks instead of saving empty text as a completed translation.
 - Keep pending TTS session state from surviving a terminal chapter-load failure.

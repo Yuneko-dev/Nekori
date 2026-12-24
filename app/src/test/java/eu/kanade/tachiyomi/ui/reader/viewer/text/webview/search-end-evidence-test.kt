@@ -20,6 +20,40 @@ import tachiyomi.domain.chapter.model.Chapter
 
 class SearchEndEvidenceTest {
     @Test
+    fun `only the current restore completion flushes the last explicit paged seek once`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(1, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.set("isRestoringScroll", true)
+        fixture.set("scrollRestoreToken", 2)
+        fixture.viewer.setPagedUnit(3)
+        fixture.viewer.setPagedUnit(12)
+        fixture.persist(0f, false)
+        fixture.call("liftRestoreGuard", 1)
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+
+        fixture.call("liftRestoreGuard", 2)
+        fixture.call("liftRestoreGuard", 2)
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 100, 100, false) }
+    }
+
+    @Test
+    fun `restoring a saved position does not write it but an explicit seek to zero does`() {
+        val fixture = Fixture()
+        fixture.set("lastSavedProgress", 0.75f)
+        fixture.set("isRestoringScroll", true)
+        fixture.call("liftRestoreGuard", 0)
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+
+        fixture.set("isRestoringScroll", true)
+        fixture.position.value = NovelPagePosition(1, 10, 10, 13, 9, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.viewer.setPagedUnit(0)
+        fixture.call("liftRestoreGuard", 0)
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 0, 100, false) }
+    }
+
+    @Test
     fun `chapter handoff flushes outgoing slider seek before resetting and cannot save it to the next chapter`() {
         val fixture = Fixture()
         val second = ReaderPage(0).apply { chapter = ReaderChapter(Chapter.create().copy(id = 2)) }
@@ -216,6 +250,7 @@ class SearchEndEvidenceTest {
             every { viewer["saveProgress"]() } answers { callOriginal() }
             every { viewer["switchProgressPage"](any<ReaderPage>()) } answers { callOriginal() }
             every { viewer["recordSeek"](any<Float>()) } answers { callOriginal() }
+            every { viewer["liftRestoreGuard"](any<Int>()) } answers { callOriginal() }
             every { viewer.setProgressPercent(any()) } answers { callOriginal() }
             every { viewer.setPagedUnit(any()) } answers { callOriginal() }
             every { viewer.getProgressPercent() } answers { callOriginal() }

@@ -38,6 +38,7 @@ internal class ReaderProgressRegressionFixture : AutoCloseable {
     val viewer get() = reader.viewModel.state.value.viewer as NovelWebViewViewer
     val state get() = reader.viewModel.state.value
     val phase get() = nativeField("docState").toString()
+    val restoring get() = nativeField("isRestoringScroll") == true
     val documentId get() = (nativeField("readerConfigJson") as? JsonObject)?.get("documentId").toString()
 
     init {
@@ -101,7 +102,7 @@ internal class ReaderProgressRegressionFixture : AutoCloseable {
         }
     }
 
-    fun open(chapter: Chapter = chapters.first(), error: Boolean = false) {
+    fun open(chapter: Chapter = chapters.first(), error: Boolean = false, waitForRestore: Boolean = true) {
         // A shell launch brings only this isolated app forward before Android's background launch check.
         val command = "am start -W -n $QA_PACKAGE/eu.kanade.tachiyomi.ui.main.MainActivity"
         val descriptor = instrumentation.uiAutomation.executeShellCommand(command)
@@ -111,13 +112,13 @@ internal class ReaderProgressRegressionFixture : AutoCloseable {
             ReaderActivity.newIntent(context, chapter.mangaId, chapter.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as ReaderActivity
         webView = ReaderActivityFeedbackTestSupport.findReaderWebView(reader)
-        if (error) awaitError() else awaitReady(chapter)
+        if (error) awaitError() else awaitReady(chapter, waitForRestore = waitForRestore)
     }
 
-    fun awaitReady(chapter: Chapter, previousDocument: String? = null) {
+    fun awaitReady(chapter: Chapter, previousDocument: String? = null, waitForRestore: Boolean = true) {
         await("chapter ${chapter.name} ready") {
             main {
-                phase == "READY" && nativeField("isRestoringScroll") == false &&
+                phase == "READY" && (!waitForRestore || !restoring) &&
                     state.currentChapter?.chapter?.id == chapter.id && documentId != previousDocument
             }
         }
