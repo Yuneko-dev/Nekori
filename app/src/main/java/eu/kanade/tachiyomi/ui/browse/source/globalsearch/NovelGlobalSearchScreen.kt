@@ -30,12 +30,13 @@ class NovelGlobalSearchScreen(
             create(searchQuery)
         }
         val state by viewModel.state.collectAsState()
+        val recentSearches by viewModel.recentSearches.collectAsState()
 
         GlobalSearchScreen(
             state = state,
             navigateUp = navigator::pop,
             onChangeSearchQuery = viewModel::updateSearchQuery,
-            onSearch = { viewModel.search() },
+            onSearch = { viewModel.searchAndRemember() },
             getManga = { viewModel.getManga(it) },
             onChangeSearchFilter = viewModel::setSourceFilter,
             onToggleResults = viewModel::toggleFilterResults,
@@ -44,6 +45,10 @@ class NovelGlobalSearchScreen(
             },
             onClickItem = { navigator.push(MangaScreen(it.id, true)) },
             onLongClickItem = { navigator.push(MangaScreen(it.id, true)) },
+            recentSearches = recentSearches,
+            onClickRecentSearch = viewModel::searchRecent,
+            onRemoveRecentSearch = viewModel::removeRecentSearch,
+            onClearRecentSearches = viewModel::clearRecentSearches,
         )
     }
 }

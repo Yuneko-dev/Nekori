@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.source.globalsearch
 
 import androidx.lifecycle.viewModelScope
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.source.ReactivePreferenceStore
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
@@ -177,6 +178,26 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `the query novel global search opens with is remembered unless incognito mode is on`() = runBlocking {
+        val basePreferences = BasePreferences(store)
+
+        listOf(true to emptyList<String>(), false to listOf("hero")).forEach { (incognito, remembered) ->
+            basePreferences.incognitoMode.set(incognito)
+            val viewModel = NovelGlobalSearchViewModel(
+                initialQuery = "hero",
+                preferences = preferences,
+                basePreferences = basePreferences,
+                sourceManager = sourceManager,
+                networkToLocalManga = networkToLocalManga,
+                getManga = getManga,
+                jsPluginManager = jsPluginManager,
+            )
+            assertEquals(remembered, preferences.novelRecentSearches.get())
+            viewModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun `toggling showNsfwSource prunes hidden results and resets lastQuery for NovelGlobalSearchViewModel`() =
         runBlocking {
             preferences.showNsfwSource.set(true)
@@ -185,6 +206,7 @@ class SearchViewModelTest {
             val viewModel = NovelGlobalSearchViewModel(
                 initialQuery = "hero",
                 preferences = preferences,
+                basePreferences = BasePreferences(store),
                 sourceManager = sourceManager,
                 networkToLocalManga = networkToLocalManga,
                 getManga = getManga,
@@ -273,6 +295,7 @@ class SearchViewModelTest {
             val globalModel = NovelGlobalSearchViewModel(
                 initialQuery = "hero",
                 preferences = preferences,
+                basePreferences = BasePreferences(store),
                 sourceManager = sourceManager,
                 networkToLocalManga = networkToLocalManga,
                 getManga = getManga,
