@@ -51,6 +51,7 @@ import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.service.TranslationPreferences
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicReference
 
 internal class ReaderViewModelTestFixture(
     scheduler: TestCoroutineScheduler,
@@ -139,9 +140,10 @@ internal class ReaderViewModelTestFixture(
         store.put("reader", model)
     }
 
-    fun installChapter(withLoader: Boolean = true) {
-        val current = ViewerChapters(chapter, null, null).also { it.ref() }
+    fun installChapter(withLoader: Boolean = true, next: ReaderChapter? = null) {
+        val current = ViewerChapters(chapter, null, next).also { it.ref() }
         state.value = state.value.copy(manga = manga, viewerChapters = current, viewer = viewer)
+        setField("chapterListRef", AtomicReference(listOfNotNull(chapter, next)))
         if (withLoader) setField("loader", loader)
     }
 

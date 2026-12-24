@@ -107,6 +107,7 @@ class NovelWebViewTtsSessionTest {
             every { viewer getProperty "translationPreferences" } returns translations
             coEvery { viewer["awaitPageText"](any<ReaderPage>(), any<PageLoader>(), any<Long>()) } returns true
             coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+            coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
             val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
             val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(backgroundScope)
             viewer.setField("activity", activity)
@@ -168,6 +169,7 @@ class NovelWebViewTtsSessionTest {
         every { viewer getProperty "translationPreferences" } returns translations
         coEvery { viewer["awaitPageText"](any<ReaderPage>(), any<PageLoader>(), any<Long>()) } returns true
         coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+        coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
         val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
             scope = backgroundScope,
@@ -223,6 +225,7 @@ class NovelWebViewTtsSessionTest {
         every { viewer.isInfiniteScrollEnabled() } returns true
         every { viewer getProperty "preferences" } returns preferences
         coEvery { viewer["prepareTtsChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
+        coEvery { viewer["tryPrepareNextChapter"](any<ReaderChapter>()) } coAnswers { callOriginal() }
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(anchor) }
         val handoff = TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
             scope = backgroundScope,

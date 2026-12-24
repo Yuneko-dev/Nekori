@@ -1149,6 +1149,7 @@
     <string name="settings_reader_content_group">Content</string>
     <string name="settings_reader_infinite_scroll_summary">Load next chapter automatically while scrolling</string>
     <string name="settings_reader_auto_load_next_at_title">Auto-load next chapter at</string>
+    <string name="settings_reader_auto_load_next_at_summary">Without infinite scroll, the chapter is loaded in the background so that it opens at once</string>
     <string name="settings_reader_mark_as_read_at_title">Mark chapter as read at</string>
     <string name="settings_reader_auto_mark_short_title">Auto-mark short chapters as read</string>
     <string name="settings_reader_auto_mark_short_summary">If a chapter fits the screen without scrolling, mark it read immediately</string>
