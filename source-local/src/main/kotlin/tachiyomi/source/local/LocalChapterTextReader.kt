@@ -15,12 +15,12 @@ import java.io.Closeable
  *
  * Only repeatedly used EPUB paths can retain a reader, and admission stops at
  * [MAX_CACHED_EPUB_READERS]. Other EPUBs open and close per read; readers are never evicted.
- * Named archive lookups still use the ordinary archive scan, not a ZIP entry index.
+ * Only admitted shared readers request a ZIP entry index; temporary readers keep ordinary lookups.
  */
 class LocalChapterTextReader internal constructor(
     chapterUrls: List<String>,
     private val resolveFile: (String) -> UniFile?,
-    private val openEpub: (UniFile) -> EpubReader,
+    private val openEpub: (UniFile, Boolean) -> EpubReader,
     private val openArchive: (UniFile) -> ArchiveReader,
     private val chapterNotFound: () -> String,
 ) : Closeable {
@@ -134,7 +134,7 @@ class LocalChapterTextReader internal constructor(
                     cachedEpubs[filePath] ?: if (
                         filePath in sharedEpubPaths && cachedEpubs.size < MAX_CACHED_EPUB_READERS
                     ) {
-                        openEpub(chapterFile).also { cachedEpubs[filePath] = it }
+                        openEpub(chapterFile, true).also { cachedEpubs[filePath] = it }
                     } else {
                         null
                     }
@@ -142,7 +142,7 @@ class LocalChapterTextReader internal constructor(
                 if (cached != null) {
                     readEpub(cached, chapterFragment)
                 } else {
-                    openEpub(chapterFile).use {
+                    openEpub(chapterFile, false).use {
                         // Cancellation during a blocking native read must be primary if close also fails.
                         readEpub(it, chapterFragment).also { context.ensureActive() }
                     }

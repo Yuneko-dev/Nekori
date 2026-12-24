@@ -55,7 +55,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ### Improved
 - Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.
-- Reuse a bounded set of local EPUB readers within each chapter search or word count, preserving the selected chapter scope.
+- Reuse a bounded set of local EPUB readers and ZIP entry indexes within each chapter search or word count, preserving the selected chapter scope and avoiding repeated archive scans.
 - Reopen novel reader settings on the last used tab within the current app session.
 - Bound synchronous find-and-replace work with shared, finite worker capacity; report skipped rules, defer optional translation when containment skips rules, and disclose affected chapters in original EPUB export notifications.
 - Resume interrupted background translations only from checkpoints matching their source, chunk boundary, recipe and forced-task ownership, while retaining the previous completed translation until replacement succeeds. Keep queued work active across handoffs, count only confirmed translation temporary-file deletions, surface cleanup failures, and preserve known translation status when storage reports a read failure.
@@ -90,6 +90,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep duplicate-analysis filter changes idle until Start Analysis is pressed.
 - Limit Novels-tab Library refreshes to novels and suppress duplicate manual refresh submissions.
 - Preserve saved reading percentages when opening text chapters from search, replay submitted chapter searches after initialization, and use the displayed search text when changing search options.
+- Save page selections made while the reader restores a chapter, even when the reader stays open.
+- Keep reading progress attached to the correct chapter during navigation, show the failed chapter's title, and keep load errors available for explicit retry without marking them read.
+- Reprocess chapter headings when changing the reader's hide-title setting so the current chapter updates immediately.
 - Reject wholly blank translation chunks instead of saving empty text as a completed translation.
 - Keep pending TTS session state from surviving a terminal chapter-load failure.
 - Preserve draft filter values when migration filter dialogs are canceled or reset, and reject empty category names without trimming authored whitespace.

@@ -24,9 +24,8 @@ internal class NovelReaderBridge(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var proxy: JavaScriptReplyProxy? = null
-    private var registered = false
     private var ready = false
-    private var origin: String? = null
+    private var registeredOrigin: String? = null
     private var chapterIds = emptySet<String>()
     private val pending = mutableMapOf<String, (String?) -> Unit>()
     private val queued = mutableListOf<String>()
@@ -35,7 +34,7 @@ internal class NovelReaderBridge(
 
     fun beginDocument(baseUrl: String, chapters: Collection<Long>): String {
         val nextOrigin = requireNotNull(NovelReaderProtocol.origin(baseUrl))
-        resetDocument(removeListener = origin != nextOrigin)
+        if (registeredOrigin == nextOrigin) invalidateDocument() else endDocument()
         check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             "Nekori reader requires Android WebView 138.0.7204.181 with web messaging support."
         }
@@ -44,18 +43,17 @@ internal class NovelReaderBridge(
         ) {
             "Nekori reader requires Android WebView 138.0.7204.181 or newer."
         }
-        origin = nextOrigin
         documentId = UUID.randomUUID().toString()
         updateChapters(chapters)
         // Keep the same-origin listener alive while the previous document finishes posting messages.
-        if (registered) return requireNotNull(documentId)
+        if (registeredOrigin == nextOrigin) return requireNotNull(documentId)
         WebViewCompat.addWebMessageListener(
             webView,
             NovelReaderProtocol.TRANSPORT_NAME,
-            setOf(requireNotNull(origin)),
+            setOf(nextOrigin),
         ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
-            if (!isMainFrame ||
-                NovelReaderProtocol.origin(sourceOrigin.toString()) != origin
+            if (!isMainFrame || registeredOrigin != nextOrigin ||
+                NovelReaderProtocol.origin(sourceOrigin.toString()) != nextOrigin
             ) {
                 return@addWebMessageListener
             }
@@ -64,7 +62,7 @@ internal class NovelReaderBridge(
                 ?: return@addWebMessageListener
             receive(decoded, replyProxy)
         }
-        registered = true
+        registeredOrigin = nextOrigin
         return requireNotNull(documentId)
     }
 
@@ -147,23 +145,25 @@ internal class NovelReaderBridge(
         }
     }
 
-    fun endDocument() = resetDocument(removeListener = true)
-
-    private fun resetDocument(removeListener: Boolean) {
+    // A loading skeleton has no document ID. Keep the exact-origin listener dormant until the next load.
+    fun invalidateDocument() {
         ready = false
         proxy = null
-        origin = null
         documentId = null
         chapterIds = emptySet()
         queued.clear()
         val callbacks = pending.values.toList()
         pending.clear()
         handler.removeCallbacksAndMessages(null)
-        if (registered && removeListener) {
-            WebViewCompat.removeWebMessageListener(webView, NovelReaderProtocol.TRANSPORT_NAME)
-            registered = false
-        }
         callbacks.forEach { it(null) }
+    }
+
+    fun endDocument() {
+        invalidateDocument()
+        if (registeredOrigin != null) {
+            WebViewCompat.removeWebMessageListener(webView, NovelReaderProtocol.TRANSPORT_NAME)
+            registeredOrigin = null
+        }
     }
 
     private fun send(wire: String) {

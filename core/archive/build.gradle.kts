@@ -13,4 +13,6 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.archive)
     implementation(libs.unifile)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }

@@ -53,7 +53,6 @@ internal class NovelWebViewPreferenceObserver(
                 preferences.novelParagraphSpacing.changes().drop(1),
                 preferences.novelCustomCss.changes().drop(1),
                 preferences.novelCustomCssSnippets.changes().drop(1),
-                preferences.novelHideChapterTitle.changes().drop(1).filter { allowsNovelTextTransforms() },
                 preferences.novelTextSelectable.changes().drop(1),
                 preferences.novelBionicReading.changes().drop(1).filter { allowsNovelTextTransforms() },
             ).debounce(STYLE_DEBOUNCE_MS).collect { onStyleChanged() }
@@ -70,6 +69,8 @@ internal class NovelWebViewPreferenceObserver(
             merge(
                 preferences.enableEpubStyles.changes().drop(1),
                 preferences.enableEpubJs.changes().drop(1),
+                // The content pipeline removes the heading before the WebView receives the HTML.
+                preferences.novelHideChapterTitle.changes().drop(1).filter { allowsNovelTextTransforms() },
                 preferences.novelForceTextLowercase.changes().drop(1).filter { allowsNovelTextTransforms() },
                 preferences.novelRegexReplacements.changes().drop(1).filter { allowsNovelTextTransforms() },
                 preferences.novelRegexReplacementsAfterTranslation.changes().drop(1)

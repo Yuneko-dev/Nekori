@@ -294,7 +294,12 @@ android {
 
     buildTypes {
         val debug = getByName("debug") {
-            applicationIdSuffix = ".dev"
+            // Destructive reader fixtures must never share storage with a developer's library.
+            applicationIdSuffix = if (providers.gradleProperty("upstreamQa").orNull == "true") {
+                ".dev.upstreamqa"
+            } else {
+                ".dev"
+            }
             isPseudoLocalesEnabled = true
         }
         val release = getByName("release") {

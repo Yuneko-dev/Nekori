@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Added
+- Novel reader find & replace, CSS snippet and JS snippet sections each have a switch to turn the whole section off without changing which entries are on; adding, sorting and new categories moved to an overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
 - Add find in chapter to the novel reader [@prabinpanta0](https://github.com/prabinpanta0)
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
@@ -34,6 +35,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 
 ### Changed
+- Novel reader find & replace rules start as plain text instead of regex, and the section is titled Find & Replace [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
+- Novel reader Advanced tab shows the embedded CSS/JS and source CSS priority checkboxes above the find & replace rules [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
 - Novel reader ids, classes, attributes and CSS variables now all use the `td-` prefix (`tsundoku-chapter` is now `td-chapter`) [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Novel reader events and `TsundokuTheme` keys now use the `td` prefix (`tsundoku:*` is now `td:*`, `tsundokuReader*` and `tsundokuApp*` are now `tdReader*` and `tdApp*`) [@mrissaoussama](https://github.com/mrissaoussama) [#525](https://github.com/tsundoku-otaku/tsundoku/pull/525)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
@@ -48,12 +51,14 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ### Improved
 - Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)
+- Chapter search and word count stay fast on EPUBs whose entries store their sizes after their data [@mrissaoussama](https://github.com/mrissaoussama) [#537](https://github.com/tsundoku-otaku/tsundoku/pull/537)
 
 ### Removed
 - Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
 ### Fixed
 - Fix JS plugins failing with "not a function" and support the newer plugin API [@mrissaoussama](https://github.com/mrissaoussama) [#532](https://github.com/tsundoku-otaku/tsundoku/pull/532)
+- Fix JS plugins failing to open chapters because `Parser.pause()` was missing [@Katsuexe](https://github.com/Katsuexe) [#534](https://github.com/tsundoku-otaku/tsundoku/pull/534)
 - Browse keeps source URLs as returned instead of dropping the trailing slash [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 - Filter chips no longer start a duplicate scan before Start Analysis [@mrissaoussama](https://github.com/mrissaoussama) [#497](https://github.com/tsundoku-otaku/tsundoku/pull/497)
 - Delete in the Local novels source now removes single-file novels, not only novel folders [@RibatTRW](https://github.com/RibatTRW) [#480](https://github.com/tsundoku-otaku/tsundoku/pull/480)
@@ -84,6 +89,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Chapter downloads miss lazy-loaded, `srcset`, CSS background and relative images [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 - TextView reader images cut at the sides and followed by a blank gap [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 - Changing text settings in the TextView reader jumps to the top of the chapter [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- Novel chapter load waiting for its full timeout when the chapter is closed while loading [@mrissaoussama](https://github.com/mrissaoussama) [#533](https://github.com/tsundoku-otaku/tsundoku/pull/533)
+- A novel chapter that fails to load loading a second time after showing its error [@mrissaoussama](https://github.com/mrissaoussama) [#535](https://github.com/tsundoku-otaku/tsundoku/pull/535)
+- A novel chapter that fails to load after finishing the previous one being marked read when leaving the reader [@mrissaoussama](https://github.com/mrissaoussama) [#535](https://github.com/tsundoku-otaku/tsundoku/pull/535)
+- The novel reader's title showing the previous chapter when the next one fails to load [@mrissaoussama](https://github.com/mrissaoussama) [#535](https://github.com/tsundoku-otaku/tsundoku/pull/535)
+- A TextView novel chapter that finishes loading after its timeout error staying on the error [@mrissaoussama](https://github.com/mrissaoussama) [#535](https://github.com/tsundoku-otaku/tsundoku/pull/535)
 
 ### Other
 - Merged v0.21.3 from Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#526](https://github.com/tsundoku-otaku/tsundoku/pull/526)

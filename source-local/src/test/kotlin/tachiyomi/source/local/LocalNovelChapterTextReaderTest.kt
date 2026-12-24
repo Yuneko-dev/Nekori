@@ -56,7 +56,7 @@ class LocalNovelChapterTextReaderTest {
         context = mockk()
         mockkStatic("tachiyomi.core.common.i18n.LocalizeKt", "mihon.core.archive.UniFileExtensionsKt")
         every { context.stringResource(any<StringResource>()) } returns "Local chapter not found"
-        every { any<UniFile>().archiveReader(context) } answers { archive(bookEntries) }
+        every { any<UniFile>().archiveReader(context, any()) } answers { archive(bookEntries) }
         val base = mockk<UniFile> {
             every { findFile(any()) } answers { novels[firstArg<String>()] }
             every { listFiles() } answers { novels.values.toTypedArray() }
@@ -108,6 +108,8 @@ class LocalNovelChapterTextReaderTest {
         archives.forEach { verify(exactly = 1) { it.close() } }
         assertTrue(streams.isNotEmpty())
         assertTrue(streams.all { it.closed }, "Probe/package/chapter streams must all close")
+        verify(exactly = 2) { any<UniFile>().archiveReader(context, false) }
+        verify(exactly = 1) { any<UniFile>().archiveReader(context, true) }
     }
 
     @Test
@@ -123,6 +125,8 @@ class LocalNovelChapterTextReaderTest {
         assertEquals(2, archives.size)
         archives.forEach { verify(exactly = 1) { it.close() } }
         assertTrue(streams.all { it.closed })
+        verify(exactly = 2) { any<UniFile>().archiveReader(context, false) }
+        verify(exactly = 0) { any<UniFile>().archiveReader(context, true) }
     }
 
     @ParameterizedTest
@@ -143,6 +147,8 @@ class LocalNovelChapterTextReaderTest {
         }
         assertTrue(expected.contains("First chapter"))
         verify(exactly = 0) { root.findFile(any()) }
+        verify(exactly = 1) { any<UniFile>().archiveReader(context, false) }
+        verify(exactly = 1) { any<UniFile>().archiveReader(context, true) }
     }
 
     @ParameterizedTest
@@ -220,6 +226,8 @@ class LocalNovelChapterTextReaderTest {
             assertTrue(streams.all { it.closed })
         }
         verify(exactly = 1) { archives.single().close() }
+        verify(exactly = 1) { any<UniFile>().archiveReader(context, true) }
+        verify(exactly = 0) { any<UniFile>().archiveReader(context, false) }
     }
 
     @ParameterizedTest
@@ -233,7 +241,7 @@ class LocalNovelChapterTextReaderTest {
         val failed = archive(bookEntries)
         every { failed.getInputStream("META-INF\\container.xml") } throws primary
         var attempts = 0
-        every { any<UniFile>().archiveReader(context) } answers {
+        every { any<UniFile>().archiveReader(context, shared) } answers {
             if (attempts++ == 0) failed else archive(bookEntries)
         }
 
@@ -255,6 +263,8 @@ class LocalNovelChapterTextReaderTest {
 
         verify(exactly = 1) { failed.close() }
         archives.forEach { verify(exactly = 1) { it.close() } }
+        verify(exactly = attempts) { any<UniFile>().archiveReader(context, shared) }
+        verify(exactly = 0) { any<UniFile>().archiveReader(context, !shared) }
     }
 
     @ParameterizedTest
@@ -273,7 +283,7 @@ class LocalNovelChapterTextReaderTest {
             val failed = archive(bookEntries)
             every { failed.getInputStream("META-INF\\container.xml") } throws primary
             every { failed.close() } throws cleanup
-            every { any<UniFile>().archiveReader(context) } returns failed
+            every { any<UniFile>().archiveReader(context, shared) } returns failed
             val reader = source.openChapterTextReader(urls)
 
             reader.use {
@@ -282,7 +292,7 @@ class LocalNovelChapterTextReaderTest {
                 verify(exactly = 1) { failed.close() }
 
                 // Even a failed close must not publish the failed constructor as a cached EPUB.
-                every { any<UniFile>().archiveReader(context) } answers { archive(bookEntries) }
+                every { any<UniFile>().archiveReader(context, shared) } answers { archive(bookEntries) }
                 assertTrue(it.read(firstUrl).contains("First chapter"))
                 verify(exactly = if (shared) 0 else 1) { archives.last().close() }
             }
@@ -294,6 +304,8 @@ class LocalNovelChapterTextReaderTest {
             verify(exactly = 1) { failed.getInputStream("META-INF\\container.xml") }
             verify(exactly = 0) { failed.getInputStream("META-INF/container.xml") }
         }
+        verify(exactly = 2 * failures.size) { any<UniFile>().archiveReader(context, shared) }
+        verify(exactly = 0) { any<UniFile>().archiveReader(context, !shared) }
     }
 
     private fun assertPrimaryFailure(primary: Throwable, thrown: Throwable) {

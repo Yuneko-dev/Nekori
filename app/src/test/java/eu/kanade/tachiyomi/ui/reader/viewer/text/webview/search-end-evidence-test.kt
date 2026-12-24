@@ -12,11 +12,127 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
 
 class SearchEndEvidenceTest {
+    @Test
+    fun `only the current restore completion flushes the last explicit paged seek once`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(1, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.set("isRestoringScroll", true)
+        fixture.set("scrollRestoreToken", 2)
+        fixture.viewer.setPagedUnit(3)
+        fixture.viewer.setPagedUnit(12)
+        fixture.persist(0f, false)
+        fixture.call("liftRestoreGuard", 1)
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+
+        fixture.call("liftRestoreGuard", 2)
+        fixture.call("liftRestoreGuard", 2)
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 100, 100, false) }
+    }
+
+    @Test
+    fun `restoring a saved position does not write it but an explicit seek to zero does`() {
+        val fixture = Fixture()
+        fixture.set("lastSavedProgress", 0.75f)
+        fixture.set("isRestoringScroll", true)
+        fixture.call("liftRestoreGuard", 0)
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+
+        fixture.set("isRestoringScroll", true)
+        fixture.position.value = NovelPagePosition(1, 10, 10, 13, 9, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.viewer.setPagedUnit(0)
+        fixture.call("liftRestoreGuard", 0)
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 0, 100, false) }
+    }
+
+    @Test
+    fun `chapter handoff flushes outgoing slider seek before resetting and cannot save it to the next chapter`() {
+        val fixture = Fixture()
+        val second = ReaderPage(0).apply { chapter = ReaderChapter(Chapter.create().copy(id = 2)) }
+        fixture.viewer.setProgressPercent(96)
+
+        fixture.call("switchProgressPage", second)
+        fixture.viewer.flushProgress()
+
+        assertEquals(0, fixture.viewer.getProgressPercent())
+        verifyOrder {
+            fixture.activity.onNovelProgressChanged(0.96f)
+            fixture.activity.saveNovelProgress(fixture.page, 96, any(), false)
+            fixture.activity.onNovelProgressChanged(0f)
+        }
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(second, any(), any(), any()) }
+    }
+
+    @Test
+    fun `error document rejects percent and paged slider seeks`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(1, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+        every { fixture.viewer getProperty "webChapterContentReady" } answers { callOriginal() }
+        fixture.documentState("ERROR")
+
+        fixture.viewer.setProgressPercent(96)
+        fixture.viewer.setPagedUnit(12)
+        fixture.viewer.flushProgress()
+
+        verify(exactly = 0) { fixture.paged.seekPercent(any()) }
+        verify(exactly = 0) { fixture.paged.seekUnit(any()) }
+        verify(exactly = 0) { fixture.activity.onNovelProgressChanged(any()) }
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `thirteen unit slider seeks its last explicit unit and flushes one hundred without completion proof`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(1, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+
+        fixture.viewer.setPagedUnit(12)
+        fixture.viewer.flushProgress()
+
+        verify(exactly = 1) { fixture.paged.seekUnit(12) }
+        verify(exactly = 0) { fixture.paged.seekPercent(any()) }
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 100, any(), false) }
+    }
+
+    @Test
+    fun `a slider seek to the first spread survives a chapter change before the JS callback`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(1, 25, 26, 26, 12, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.set("lastPersistedPercent", 100)
+        fixture.viewer.setPagedUnit(0)
+        fixture.call(
+            "switchProgressPage",
+            ReaderPage(0).apply {
+                chapter = ReaderChapter(Chapter.create().copy(id = 2))
+            },
+        )
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(fixture.page, 0, 100, false) }
+    }
+
+    @Test
+    fun `paged slider rejects a position from another chapter`() {
+        val fixture = Fixture()
+        fixture.position.value = NovelPagePosition(2, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+
+        fixture.viewer.setPagedUnit(12)
+        fixture.viewer.flushProgress()
+
+        verify(exactly = 0) { fixture.paged.seekUnit(any()) }
+        verify(exactly = 0) { fixture.activity.onNovelProgressChanged(any()) }
+        verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), any()) }
+    }
+
     @Test
     fun `ordinary TTS completion does not force progress to one hundred`() {
         val fixture = Fixture()
@@ -83,9 +199,10 @@ class SearchEndEvidenceTest {
     }
 
     @Test
-    fun `chapter handoff does not inherit a previous chapters touch or short fit`() {
+    fun `infinite scroll handoff does not inherit the outgoing seek or reading end evidence`() {
         val fixture = Fixture()
         val second = ReaderPage(0).apply { chapter = ReaderChapter(Chapter.create().copy(id = 2)) }
+        second.chapter.state = ReaderChapter.State.Loaded(listOf(second))
         val queue = ChapterQueue<ReaderChapter> { it.chapter.id }.apply {
             append(fixture.page.chapter)
             append(second.chapter)
@@ -97,9 +214,12 @@ class SearchEndEvidenceTest {
         every { fixture.viewer["onChapterVisible"](any<Long>(), any<Float>()) } answers { callOriginal() }
         every { fixture.activity.viewModel.state } returns MutableStateFlow(ReaderViewModel.State())
         fixture.call("markCurrentChapterShort")
-        fixture.call("noteReadingInteraction")
+        fixture.viewer.setProgressPercent(0)
         fixture.call("onChapterVisible", 2L, 0f)
-        fixture.set("currentPage", second)
+        fixture.position.value = NovelPagePosition(2, 1, 1, 13, 0, 13)
+        every { fixture.paged.enabled } returns true
+        fixture.persist(0f, false)
+        verify(exactly = 1) { fixture.activity.saveNovelProgress(second, 0, 10, false) }
         fixture.viewer.onManualChapterAdvance()
         fixture.persist(1f, true)
         verify(exactly = 0) { fixture.activity.saveNovelProgress(any(), any(), any(), true) }
@@ -113,10 +233,13 @@ class SearchEndEvidenceTest {
         val tts = mockk<TtsController>(relaxed = true)
         val viewer = mockk<NovelWebViewViewer>(relaxed = true)
         val page = ReaderPage(0).apply { chapter = ReaderChapter(Chapter.create().copy(id = 1)) }
+        val paged = mockk<NovelWebViewPagedController>(relaxed = true)
+        val position = MutableStateFlow<NovelPagePosition?>(null)
 
         init {
-            val paged = mockk<NovelWebViewPagedController>(relaxed = true)
-            every { paged.position } returns MutableStateFlow<NovelPagePosition?>(null)
+            every { paged.position } returns position
+            every { viewer.pagePosition } answers { callOriginal() }
+            every { viewer setProperty "currentPage" value any<ReaderPage>() } answers { callOriginal() }
             every { activity.viewModel.isSearchJumpGuarded(any()) } returns true
             every { tts.ttsPlaybackChapterId } returns 1L
             every { viewer getProperty "loadedChapters" } answers { callOriginal() }
@@ -125,6 +248,12 @@ class SearchEndEvidenceTest {
             every { viewer getProperty "webChapterContentReady" } returns true
             every { viewer["onScrollProgress"](any<Float>(), any<Boolean>()) } answers { callOriginal() }
             every { viewer["saveProgress"]() } answers { callOriginal() }
+            every { viewer["switchProgressPage"](any<ReaderPage>()) } answers { callOriginal() }
+            every { viewer["recordSeek"](any<Float>()) } answers { callOriginal() }
+            every { viewer["liftRestoreGuard"](any<Int>()) } answers { callOriginal() }
+            every { viewer.setProgressPercent(any()) } answers { callOriginal() }
+            every { viewer.setPagedUnit(any()) } answers { callOriginal() }
+            every { viewer.getProgressPercent() } answers { callOriginal() }
             every { viewer["noteReadingInteraction"]() } answers { callOriginal() }
             every { viewer["resetReadingEndProof"]() } answers { callOriginal() }
             every { viewer["markCurrentChapterShort"]() } answers { callOriginal() }
@@ -137,9 +266,13 @@ class SearchEndEvidenceTest {
             set("currentPage", page)
             set("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id }.apply { reset(page.chapter) })
             set("lastPersistedPercent", -1)
-            val ready = NovelWebViewViewer::class.java.declaredClasses.single { it.simpleName == "DocState" }
-                .enumConstants.single { it.toString() == "READY" }
-            set("docState", ready)
+            documentState("READY")
+        }
+
+        fun documentState(name: String) {
+            val state = NovelWebViewViewer::class.java.declaredClasses.single { it.simpleName == "DocState" }
+                .enumConstants!!.single { it.toString() == name }
+            set("docState", state)
         }
 
         fun persist(progress: Float, atEnd: Boolean) = call("onScrollProgress", progress, atEnd)
