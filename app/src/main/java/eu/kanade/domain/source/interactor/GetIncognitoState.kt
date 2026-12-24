@@ -23,6 +23,14 @@ class GetIncognitoState(
         return packageName in sourcePreferences.incognitoExtensions.get()
     }
 
+    fun anyIncognito(sourceIds: Set<Long>): Boolean {
+        if (basePreferences.incognitoMode.get()) return true
+        val privatePackages = sourcePreferences.incognitoExtensions.get()
+        return privatePackages.isNotEmpty() && pluginManager.installedPlugins.value.any {
+            it.plugin.pkgName() in privatePackages && it.plugin.sourceId() in sourceIds
+        }
+    }
+
     fun subscribe(sourceId: Long?): Flow<Boolean> {
         if (sourceId == null) return basePreferences.incognitoMode.changes()
 

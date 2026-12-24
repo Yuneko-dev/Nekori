@@ -13,9 +13,6 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.source.service.SourceManager
@@ -45,14 +42,13 @@ class NovelGlobalSearchViewModel(
         fun create(initialQuery: String): NovelGlobalSearchViewModel
     }
 
-    val recentSearches: StateFlow<List<String>> = preferences.novelRecentSearches.changes()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.novelRecentSearches.get())
+    val recentSearches = preferences.novelRecentSearches.stateIn(viewModelScope)
 
     /** A shared query is private if any selected source is incognito. */
     fun searchAndRemember() {
-        val query = state.value.searchQuery
+        val query = state.value.searchQuery?.takeIf { it.isNotBlank() } ?: return
         val sources = getEnabledSources()
-        if (!query.isNullOrBlank() && sources.isNotEmpty() && sources.none { getIncognitoState.await(it.id) }) {
+        if (sources.isNotEmpty() && !getIncognitoState.anyIncognito(sources.mapTo(hashSetOf()) { it.id })) {
             preferences.novelRecentSearches.run { set(RecentSearches.add(get(), query)) }
         }
         search(sources)

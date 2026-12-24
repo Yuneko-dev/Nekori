@@ -48,10 +48,10 @@ fun GlobalSearchScreen(
     onClickSource: (Source) -> Unit,
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
-    recentSearches: List<String> = emptyList(),
-    onClickRecentSearch: (String) -> Unit = {},
-    onRemoveRecentSearch: (String) -> Unit = {},
-    onClearRecentSearches: () -> Unit = {},
+    recentSearches: List<String>,
+    onClickRecentSearch: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
 ) {
     Scaffold(
         topBar = { scrollBehavior ->

@@ -9,6 +9,7 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -134,6 +135,13 @@ abstract class SearchViewModel(
     }
 
     fun updateSearchQuery(query: String?) {
+        // Clearing global search returns to history. Migration keeps its source results.
+        if (query.isNullOrEmpty() && state.value.from == null) {
+            searchJob?.cancel()
+            lastQuery = null
+            state.update { it.copy(searchQuery = query, items = emptyMap()) }
+            return
+        }
         state.update { it.copy(searchQuery = query) }
     }
 
@@ -193,21 +201,15 @@ abstract class SearchViewModel(
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
 
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Success(titles))
-                        }
+                        updateItem(source, SearchItemResult.Success(titles))
                     } catch (e: Exception) {
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Error(e))
-                        }
+                        updateItem(source, SearchItemResult.Error(e))
                     } catch (e: LinkageError) {
                         // Outdated/incompatible extensions throw LinkageError subtypes
                         // (NoClassDefFoundError, NoSuchMethodError, etc.) rather than Exception.
                         // Catching only Exception let one broken source crash the whole global
                         // search instead of failing just that source.
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Error(e))
-                        }
+                        updateItem(source, SearchItemResult.Error(e))
                     }
                 }
             }
@@ -224,9 +226,10 @@ abstract class SearchViewModel(
         }
     }
 
-    private fun updateItem(source: Source, result: SearchItemResult) {
-        if (source !in getEnabledSources()) return
+    private fun CoroutineScope.updateItem(source: Source, result: SearchItemResult) {
+        if (!isActive || source !in getEnabledSources()) return
         state.update { currentState ->
+            if (!isActive) return@update currentState
             if (filterNsfwSources && !preferences.showNsfwSource.get() && !isSourceAllowedByNsfw(source)) {
                 return@update currentState
             }

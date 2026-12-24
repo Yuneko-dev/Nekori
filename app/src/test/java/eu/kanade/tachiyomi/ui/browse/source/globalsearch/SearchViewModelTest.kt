@@ -18,9 +18,11 @@ import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSearchViewModel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -204,6 +206,44 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `clearing a pending global search cancels the source without clearing history`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        preferences.pinnedSources.set(setOf(js0.id.toString()))
+        coEvery { js0.getSearchManga(any(), "slow", any()) } coAnswers {
+            started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        val viewModel = globalSearch()
+        viewModel.searchRecent("slow")
+        awaitIo { started.await() }
+        viewModel.updateSearchQuery("")
+        awaitIo { cancelled.await() }
+        assertEquals(0, viewModel.state.value.total)
+        assertEquals(listOf("slow"), viewModel.recentSearches.value)
+    }
+
+    @Test
+    fun `clearing global search reveals history and allows replaying the same query`() = runBlocking {
+        preferences.pinnedSources.set(setOf(js0.id.toString()))
+        val viewModel = globalSearch()
+        repeat(2) {
+            viewModel.searchRecent("hero")
+            awaitIo { viewModel.state.first { it.items[js0] is SearchItemResult.Success } }
+            viewModel.updateSearchQuery("")
+            assertEquals(0, viewModel.state.value.total)
+            assertEquals(listOf("hero"), viewModel.recentSearches.value)
+        }
+        assertEquals(2, searchCalls[js0.id]?.get())
+        viewModel.clearRecentSearches()
+        assertEquals(emptyList<String>(), viewModel.recentSearches.value)
+    }
+
+    @Test
     fun `prefilled searches run without saving and global incognito skips explicit queries`() {
         preferences.pinnedSources.set(setOf(js0.id.toString()))
         val viewModel = globalSearch("prefilled")
@@ -332,6 +372,7 @@ class SearchViewModelTest {
                 )
 
                 // Toggling showNsfwSource while MigrateSearchViewModel is active must not prune configured targets.
+                migrateModel.updateSearchQuery("")
                 preferences.showNsfwSource.set(true)
                 yield()
                 preferences.showNsfwSource.set(false)
