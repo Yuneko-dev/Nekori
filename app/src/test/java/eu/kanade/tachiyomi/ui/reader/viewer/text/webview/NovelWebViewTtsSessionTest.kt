@@ -387,6 +387,7 @@ class NovelWebViewTtsSessionTest {
         viewer.setField("scope", backgroundScope)
         viewer.setField("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
         viewer.setField("handoffState", TtsHandoffState<Any>(backgroundScope))
+        viewer.setField("nextChapterPreload", TtsHandoffState<Any>(backgroundScope))
         viewer.setField("ttsController", mockk<TtsController>(relaxed = true))
         viewer.setField("readerBridge", mockk<NovelReaderBridge>(relaxed = true))
 
