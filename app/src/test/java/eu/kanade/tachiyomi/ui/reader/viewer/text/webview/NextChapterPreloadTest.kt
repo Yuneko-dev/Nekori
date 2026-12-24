@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import io.kotest.matchers.shouldBe
@@ -19,6 +20,19 @@ import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.domain.chapter.model.Chapter
 
 class NextChapterPreloadTest {
+
+    @Test
+    fun `leaving below threshold and returning prepares the recycled chapter again`() = runTest {
+        val reader = Reader(this, loadAt = 80)
+        reader.readTo(0.9f)
+        reader.loads shouldBe 1
+        reader.open(chapterId = 14L)
+        reader.readTo(0.1f)
+        reader.loads shouldBe 1
+        reader.open(chapterId = 10L)
+        reader.readTo(0.8f, 0.9f)
+        reader.loads shouldBe 2
+    }
 
     @Test
     fun `the next chapter is loaded once, at the point set for auto-loading`() = runTest {
@@ -116,6 +130,11 @@ class NextChapterPreloadTest {
                 outcome
             }
             viewer.set("docState", docState("READY"))
+            viewer.set("readerBridge", mockk<NovelReaderBridge>(relaxed = true))
+            viewer.set("chapterQueue", ChapterQueue<ReaderChapter> { it.chapter.id })
+            viewer.set("editTargets", mutableMapOf<Long, Any>())
+            viewer.set("handoffState", TtsHandoffState<Any>(scope.backgroundScope))
+            every { viewer.invalidateLoadedChapters() } answers { callOriginal() }
             viewer.set(
                 "nextChapterPreload",
                 TtsHandoffState<Pair<ReaderChapter, ReaderPage>>(
@@ -128,6 +147,7 @@ class NextChapterPreloadTest {
         }
 
         fun open(chapterId: Long) {
+            viewer.invalidateLoadedChapters()
             val opened = ReaderChapter(Chapter.create().copy(id = chapterId))
             viewer.set("currentPage", ReaderPage(0).apply { chapter = opened })
         }

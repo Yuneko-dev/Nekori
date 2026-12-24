@@ -4168,6 +4168,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * taking the already-loaded early return.
      */
     fun invalidateLoadedChapters() {
+        // The adjacent page can be recycled even if we later return to the same chapter id.
+        nextChapterPreload.cancel()
         cancelTtsChapterPreparation()
         chapterQueue.clear()
         editTargets.clear()
