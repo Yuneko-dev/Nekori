@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -80,6 +81,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffOutcome
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsSleepTimer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
@@ -167,11 +169,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val IMAGE_URL_REGEX = Regex("\\.(?:avif|gif|jpe?g|png|svg|webp)$", RegexOption.IGNORE_CASE)
         const val MAX_IMAGE_ERRORS = 256
         const val AUTO_SCROLL_MAX_START_ATTEMPTS = 3
+        const val SLEEP_TIMER_TICK_MS = 1_000L
     }
 
     private val container = FrameLayout(activity)
     private val _ttsPlaybackState = MutableStateFlow(TtsPlaybackState.STOPPED)
     val ttsPlaybackState: StateFlow<TtsPlaybackState> = _ttsPlaybackState.asStateFlow()
+    private val ttsSleepTimer = TtsSleepTimer(SystemClock::elapsedRealtime)
+    val ttsSleepTimerState: StateFlow<TtsSleepTimer.State> = ttsSleepTimer.state
+    private var ttsSleepTimerJob: Job? = null
+
+    /** The sleep timer's last chapter finished: stop instead of going on to the next one. */
+    private var stopTtsAtChapterEnd = false
     private lateinit var webView: WebView
     val devToolsTarget: WebView?
         get() = if (::webView.isInitialized && !isDestroyed) webView else null
@@ -661,10 +670,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 override fun onLastChunkDone() {
                     if (!isTtsEnabled || !isTtsAllowedForCurrentDocument()) return
+                    if (stopTtsAtChapterEnd) {
+                        stopTtsAtChapterEnd = false
+                        stopTts()
+                        return
+                    }
                     loadNextChapterForTts()
                 }
 
                 override fun onChapterCompleted(chapterId: Long) {
+                    if (ttsSleepTimer.onChapterFinished()) stopTtsAtChapterEnd = true
                     onTtsChapterCompleted(chapterId)
                 }
 
@@ -3176,6 +3191,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun dispatchTtsState() {
         val state = currentTtsState()
         _ttsPlaybackState.value = state
+        if (state == TtsPlaybackState.STOPPED) {
+            cancelTtsSleepTimer()
+        } else {
+            ttsSleepTimer.onSpeakingChanged(state == TtsPlaybackState.PLAYING)
+        }
         activity.onNovelTtsStateChanged()
         patchReaderState(buildJsonObject { put("ttsState", state.wireValue) }, event = "ttsstatechange")
     }
@@ -4248,6 +4268,31 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (!reachedNovelEnd && !nextRequiresDocumentNavigation) {
             setJsNoMoreChapters(false)
         }
+    }
+
+    /** Starts or replaces the sleep timer; time counts only while speech plays. */
+    fun startTtsSleepTimer(request: TtsSleepTimer.Request) {
+        stopTtsAtChapterEnd = false
+        ttsSleepTimerJob?.cancel()
+        ttsSleepTimer.start(request, speaking = currentTtsState() == TtsPlaybackState.PLAYING)
+        if (request is TtsSleepTimer.Request.Time) {
+            ttsSleepTimerJob = scope.launch {
+                while (isActive && ttsSleepTimer.state.value is TtsSleepTimer.State.Time) {
+                    delay(SLEEP_TIMER_TICK_MS)
+                    if (ttsSleepTimer.tick()) {
+                        pauseTts()
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelTtsSleepTimer() {
+        ttsSleepTimerJob?.cancel()
+        ttsSleepTimerJob = null
+        stopTtsAtChapterEnd = false
+        ttsSleepTimer.cancel()
     }
 
     fun pauseTts() {
