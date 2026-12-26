@@ -19,6 +19,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+- Export the library to a backup file that LNReader can restore, with chapter progress, categories, reading history, custom covers, compatible plugins, local novels and, optionally, downloaded chapters.
+
 ## [v0.2.0] - 2026-12-29
 
 > [!TIP]

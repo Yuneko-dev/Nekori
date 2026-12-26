@@ -56,6 +56,7 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.data.CreateBackupScreen
+import eu.kanade.presentation.more.settings.screen.data.LNReaderExportScreen
 import eu.kanade.presentation.more.settings.screen.data.LNReaderImportScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.more.settings.screen.data.StorageInfo
@@ -303,6 +304,11 @@ object SettingsDataScreen : SearchableSettings {
                     onClick = {
                         chooseLNReaderBackup.launch("application/zip")
                     },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(TDMR.strings.lnreader_export_title),
+                    subtitle = stringResource(TDMR.strings.lnreader_export_summary),
+                    onClick = { navigator.push(LNReaderExportScreen()) },
                 ),
 
                 // Automatic backups

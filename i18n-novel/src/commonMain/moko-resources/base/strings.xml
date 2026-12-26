@@ -843,6 +843,18 @@
     <string name="lnreader_import_ai_keys">AI API keys</string>
     <string name="lnreader_import_action">Import</string>
     <string name="lnreader_import_started">Import started. Progress is shown in notifications.</string>
+    <string name="lnreader_export_title">Export to LNReader</string>
+    <string name="lnreader_export_summary">Create a backup file of your library that LNReader can restore</string>
+    <string name="lnreader_export_info">Restore the file in LNReader under Settings → Backup. LNReader 2.1.1 or newer is required. App settings and tracker links are not included.\n\nPlugins made only for Nekori don\'t run in LNReader. Their novels are exported and open there once LNReader has a plugin with the same id.</string>
+    <string name="lnreader_export_covers">Custom and local covers</string>
+    <string name="lnreader_export_plugins">Plugins that run in LNReader</string>
+    <string name="lnreader_export_action">Export</string>
+    <string name="lnreader_export_started">Export started. Progress is shown in notifications.</string>
+    <string name="lnreader_export_progress">Exporting to LNReader</string>
+    <string name="lnreader_export_show_notes">Show notes</string>
+    <string name="lnreader_export_note_plugins">These plugins only run in Nekori. Install them from a repository in LNReader, if it has them:</string>
+    <string name="lnreader_export_note_skipped">Not exported, because LNReader has no such source:</string>
+    <string name="lnreader_export_note_errors">Could not be read:</string>
     <!-- Reading statistics -->
     <string name="pref_novel_read_tracking_group">Reading statistics</string>
     <string name="pref_novel_read_tracking">Reading session tracking</string>
