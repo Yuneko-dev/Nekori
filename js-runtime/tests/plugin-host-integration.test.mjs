@@ -159,7 +159,7 @@ test(
         if (settings.choice !== 'off' || baseUrl !== 'https://active.invalid') throw new Error('Wrong load snapshot');
         return [{ permits: 2, match: url => {
           globalThis.__nekoriBridgeTest.matched.push(url.pathname);
-          return true;
+          return 2;
         }}];
       },
       renderHomepage(){return [{type:'popular'}]},
