@@ -41,6 +41,7 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.library.repository.LibraryAiRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.model.Manga
@@ -74,6 +75,7 @@ class LibraryBatchTranslationTest {
         val mixed = mockk<JsSource>(relaxed = true) { every { defaultContentType } returns "mixed" }
         val sources = mockk<SourceManager>(relaxed = true) { every { get(77) } returns mixed }
         val chapters = mockk<GetChaptersByMangaId> { coEvery { await(1) } returns listOf(Chapter.create()) }
+        val libraryAi = mockk<LibraryAiRepository> { every { getMoodsAsFlow() } returns flowOf(emptyMap()) }
         var workType = "image"
         val repository = mockk<MangaRepository> {
             coEvery { getMangasByIds(listOf(1L)) } answers {
@@ -101,7 +103,7 @@ class LibraryBatchTranslationTest {
                 context, getLibrary, categories, mockk(relaxed = true), mockk(), chapters, mockk(), mockk(), mockk(),
                 mockk(), mockk(), mockk(), mockk(), BasePreferences(store), prefs, mockk(), sources,
                 SourcePreferences(store), mockk(relaxed = true), cache, trackers, mockk(), translationPrefs,
-                translations, repository,
+                translations, repository, libraryAi,
             )
             model = vm
             withTimeout(10_000) { vm.state.first { row.id in it.libraryData.favoritesById } }

@@ -46,12 +46,14 @@ fun LibraryToolbar(
     onClickImportEpub: (() -> Unit)? = null,
     onClickFindDuplicates: (() -> Unit)? = null,
     onClickCategoryActions: (() -> Unit)? = null,
+    onClickAiSort: () -> Unit,
 ) = when {
     selectedCount > 0 -> LibrarySelectionToolbar(
         selectedCount = selectedCount,
         onClickUnselectAll = onClickUnselectAll,
         onClickSelectAll = onClickSelectAll,
         onClickInvertSelection = onClickInvertSelection,
+        onClickAiSort = onClickAiSort,
     )
     else -> LibraryRegularToolbar(
         title = title,
@@ -69,6 +71,7 @@ fun LibraryToolbar(
         onClickImportEpub = onClickImportEpub,
         onClickFindDuplicates = onClickFindDuplicates,
         onClickCategoryActions = onClickCategoryActions,
+        onClickAiSort = onClickAiSort,
     )
 }
 
@@ -89,6 +92,7 @@ private fun LibraryRegularToolbar(
     onClickImportEpub: (() -> Unit)? = null,
     onClickFindDuplicates: (() -> Unit)? = null,
     onClickCategoryActions: (() -> Unit)? = null,
+    onClickAiSort: () -> Unit,
 ) {
     val pillAlpha = if (isSystemInDarkTheme()) 0.12f else 0.08f
     SearchToolbar(
@@ -133,6 +137,10 @@ private fun LibraryRegularToolbar(
                 AppBar.OverflowAction(
                     title = stringResource(MR.strings.action_open_random_manga),
                     onClick = onClickOpenRandomManga,
+                ),
+                AppBar.OverflowAction(
+                    title = stringResource(TDMR.strings.ai_sort_title),
+                    onClick = onClickAiSort,
                 ),
             )
 
@@ -184,6 +192,7 @@ private fun LibrarySelectionToolbar(
     onClickUnselectAll: () -> Unit,
     onClickSelectAll: () -> Unit,
     onClickInvertSelection: () -> Unit,
+    onClickAiSort: () -> Unit,
 ) {
     AppBar(
         titleContent = { Text(text = "$selectedCount") },
@@ -199,6 +208,10 @@ private fun LibrarySelectionToolbar(
                         title = stringResource(MR.strings.action_select_inverse),
                         icon = Icons.Outlined.FlipToBack,
                         onClick = onClickInvertSelection,
+                    ),
+                    AppBar.OverflowAction(
+                        title = stringResource(TDMR.strings.ai_sort_title),
+                        onClick = onClickAiSort,
                     ),
                 ),
             )

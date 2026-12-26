@@ -85,6 +85,7 @@ import tachiyomi.domain.history.interactor.RemoveHistory
 import tachiyomi.domain.history.interactor.UpsertHistory
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.history.repository.ReadingSessionRepository
+import tachiyomi.domain.library.repository.LibraryAiRepository
 import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.interactor.FindDuplicateNovels
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
@@ -212,6 +213,7 @@ interface TsundokuGraph {
     val toggleSource: ToggleSource
     val toggleSourcePin: ToggleSourcePin
     val trackChapter: TrackChapter
+    val libraryAiRepository: LibraryAiRepository
     val translatedChapterRepository: TranslatedChapterRepository
     val translationEngineManager: TranslationEngineManager
     val translationPreferences: TranslationPreferences

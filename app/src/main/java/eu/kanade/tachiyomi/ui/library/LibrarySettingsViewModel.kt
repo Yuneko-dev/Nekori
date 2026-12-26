@@ -28,6 +28,7 @@ import tachiyomi.domain.category.interactor.SetSortModeForCategory
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.model.LibrarySort
+import tachiyomi.domain.library.repository.LibraryAiRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.source.model.StubSource
@@ -57,6 +58,7 @@ class LibrarySettingsViewModel(
     private val sourceManager: SourceManager,
     private val getLibraryManga: GetLibraryManga,
     private val librarySettingsCache: LibrarySettingsCache,
+    private val libraryAiRepository: LibraryAiRepository,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -321,8 +323,14 @@ class LibrarySettingsViewModel(
                 }
                 val (rawCounts, noTagsCount) = getLibraryManga.awaitGenreTagCounts(novelSourceIds, wantNovel)
 
+                val moodCounts = getLibraryManga.await().mapTo(HashSet()) { it.id }.let { libraryIds ->
+                    libraryAiRepository.getMoods().filterKeys(libraryIds::contains).values.flatten()
+                        .groupingBy { it }.eachCount()
+                }
+
                 // Keep the exact keys on disk. The chip list follows the current case setting.
-                val tagsList = rawCounts.toList()
+                val tagsList = (rawCounts.keys + moodCounts.keys)
+                    .map { it to (rawCounts[it] ?: 0) + (moodCounts[it] ?: 0) }
                 _tagsFlow.value = tagsList
                 _noTagsCountFlow.value = noTagsCount
 

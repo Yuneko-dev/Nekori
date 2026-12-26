@@ -87,6 +87,7 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.library.model.LibrarySort
 import tachiyomi.domain.library.model.sort
+import tachiyomi.domain.library.repository.LibraryAiRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
@@ -136,6 +137,7 @@ class LibraryViewModel(
     private val translationPreferences: TranslationPreferences,
     private val translationService: TranslationService,
     private val mangaRepository: MangaRepository,
+    private val libraryAiRepository: LibraryAiRepository,
     @Assisted private val type: LibraryType = LibraryType.All,
 ) : ViewModel() {
 
@@ -224,9 +226,20 @@ class LibraryViewModel(
                     if (needsTracks) getTracksPerManga.subscribe() else flowOf(emptyMap())
                 }
 
+            val favoritesFlow = combine(
+                getFavoritesFlow(displayPreferencesFlow),
+                libraryAiRepository.getMoodsAsFlow().distinctUntilChanged(),
+            ) { favorites, moods ->
+                if (moods.isEmpty()) {
+                    favorites
+                } else {
+                    favorites.map { item -> moods[item.id]?.let { item.copy(moods = it) } ?: item }
+                }
+            }
+
             val filteredLibraryDataFlow = combine(
                 categoriesFlow,
-                getFavoritesFlow(displayPreferencesFlow),
+                favoritesFlow,
                 combine(tracks, getTrackingFiltersFlow(), ::Pair),
                 itemPreferencesFlow,
                 getLibraryManga.isLoading(),
@@ -273,19 +286,28 @@ class LibraryViewModel(
         }
 
         viewModelScope.launchIO {
+            val aiScoresFlow = libraryPreferences.aiRankWish.changes()
+                .distinctUntilChanged()
+                .flatMapLatest { wish ->
+                    if (wish.isBlank()) flowOf(emptyMap()) else libraryAiRepository.getRanksAsFlow(wish)
+                }
+                .map { ranks -> ranks.mapValues { (_, rank) -> rank.score } }
+                .distinctUntilChanged()
+
             state
                 .dropWhile { !it.libraryData.isInitialized }
                 .map { it.libraryData }
                 .distinctUntilChanged()
+                .combine(aiScoresFlow, ::Pair)
                 .onEach {
                     state.update { state ->
                         if (state.isLoading) state else state.copy(isQueryRunning = true)
                     }
                 }
-                .map { data ->
+                .map { (data, aiScores) ->
                     data.favorites
                         .groupByLibraryCategories(data.categories, data.showSystemCategory)
-                        .applySort(itemCache, data.tracksMap, data.loggedInTrackerIds)
+                        .applySort(itemCache, data.tracksMap, data.loggedInTrackerIds, aiScores)
                 }
                 .collectLatest {
                     state.update { state ->
@@ -459,7 +481,7 @@ class LibraryViewModel(
                 normalizedExcluded.isNotEmpty() ||
                 preferences.filterNoTags != TriState.DISABLED
             ) {
-                val mangaTags = it.libraryManga.manga.genre.orEmpty()
+                val mangaTags = it.tags
 
                 val noTagsFilter = preferences.filterNoTags
                 if (noTagsFilter != TriState.DISABLED) {
@@ -507,6 +529,7 @@ class LibraryViewModel(
         favoritesById: Map<Long, LibraryItem>,
         trackMap: Map<Long, List<Track>>,
         loggedInTrackerIds: Set<Long>,
+        aiScores: Map<Long, Int>,
     ): Map<Category, List</* LibraryItem */ Long>> {
         val sortAlphabetically: (LibraryItem, LibraryItem) -> Int = { manga1, manga2 ->
             manga1.libraryManga.manga.title.compareToWithCollator(manga2.libraryManga.manga.title)
@@ -577,6 +600,16 @@ class LibraryViewModel(
                         sourceManager.getOrStub(manga2.libraryManga.manga.source).name
                     }
                     sourceName1.compareToWithCollator(sourceName2)
+                }
+                LibrarySort.Type.AiRank -> {
+                    val score1 = aiScores[manga1.id]
+                    val score2 = aiScores[manga2.id]
+                    when {
+                        // Novels the AI has not seen yet come last in both directions
+                        score1 == null || score2 == null ->
+                            compareValues(score1 == null, score2 == null).let { if (this.isAscending) it else -it }
+                        else -> score1.compareTo(score2)
+                    }
                 }
                 LibrarySort.Type.Random -> {
                     error("Why Are We Still Here? Just To Suffer?")

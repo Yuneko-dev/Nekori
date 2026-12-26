@@ -43,7 +43,8 @@ internal class LibraryQaFixture {
         graph.setMangaCategories, graph.searchChapterNames, graph.searchMangaMetadata, graph.getManga,
         graph.basePreferences, graph.libraryPreferences, graph.coverCache, sources, graph.sourcePreferences,
         graph.downloadManager, graph.downloadCache, graph.trackerManager, graph.translatedChapterRepository,
-        graph.translationPreferences, graph.translationService, mangas, LibraryViewModel.LibraryType.All,
+        graph.translationPreferences, graph.translationService, mangas, graph.libraryAiRepository,
+        LibraryViewModel.LibraryType.All,
     )
 
     suspend fun expectVisible(vm: LibraryViewModel, vararg expected: Long) = withTimeout(10_000) {

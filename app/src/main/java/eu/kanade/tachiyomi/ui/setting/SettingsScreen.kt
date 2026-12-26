@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.presentation.more.settings.screen.SettingsAiScreen
 import eu.kanade.presentation.more.settings.screen.SettingsAppearanceScreen
 import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
 import eu.kanade.presentation.more.settings.screen.SettingsMainScreen
@@ -45,6 +46,7 @@ class SettingsScreen(
                     Destination.DataAndStorage.id -> SettingsDataScreen
                     Destination.Tracking.id -> SettingsTrackingScreen
                     Destination.Translation.id -> SettingsTranslationScreen
+                    Destination.Ai.id -> SettingsAiScreen
                     else -> SettingsMainScreen
                 },
                 onBackPressed = null,
@@ -70,6 +72,7 @@ class SettingsScreen(
                     Destination.DataAndStorage.id -> SettingsDataScreen
                     Destination.Tracking.id -> SettingsTrackingScreen
                     Destination.Translation.id -> SettingsTranslationScreen
+                    Destination.Ai.id -> SettingsAiScreen
                     else -> SettingsAppearanceScreen
                 },
                 onBackPressed = null,
@@ -104,5 +107,6 @@ class SettingsScreen(
         data object DataAndStorage : Destination(1)
         data object Tracking : Destination(2)
         data object Translation : Destination(3)
+        data object Ai : Destination(4)
     }
 }
