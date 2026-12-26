@@ -12,7 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import cafe.adriel.voyager.core.screen.Screen
 import dev.icerock.moko.resources.StringResource
@@ -49,36 +49,11 @@ interface SearchableSettings : Screen {
     @Composable
     fun RowScope.AppBarAction() {
         if (supportsReset) {
-            var showResetDialog by remember { mutableStateOf(false) }
             val preferences = getPreferences()
             val additionalPrefs = getAdditionalResetPreferences()
-            IconButton(onClick = { showResetDialog = true }) {
-                Icon(
-                    Icons.Outlined.RestartAlt,
-                    contentDescription = stringResource(TDMR.strings.settings_reset_to_defaults),
-                )
-            }
-
-            if (showResetDialog) {
-                AlertDialog(
-                    onDismissRequest = { showResetDialog = false },
-                    title = { Text(stringResource(TDMR.strings.settings_reset_dialog_title)) },
-                    text = { Text(stringResource(TDMR.strings.settings_reset_dialog_message)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            resetPreferencesToDefaults(preferences)
-                            additionalPrefs.forEach { it.delete() }
-                            showResetDialog = false
-                        }) {
-                            Text(stringResource(MR.strings.action_reset))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showResetDialog = false }) {
-                            Text(stringResource(MR.strings.action_cancel))
-                        }
-                    },
-                )
+            ResetSettingsAction {
+                resetPreferencesToDefaults(preferences)
+                additionalPrefs.forEach { it.delete() }
             }
         }
     }
@@ -133,5 +108,37 @@ interface SearchableSettings : Screen {
                 is Preference.PreferenceItem.BasicListPreference -> {}
             }
         }
+    }
+}
+
+@Composable
+internal fun ResetSettingsAction(
+    enabled: Boolean = true,
+    message: String = stringResource(TDMR.strings.settings_reset_dialog_message),
+    confirmLabel: String = stringResource(MR.strings.action_reset),
+    onReset: () -> Unit,
+) {
+    var showDialog by rememberSaveable { mutableStateOf(false) }
+    IconButton(onClick = { showDialog = true }, enabled = enabled) {
+        Icon(Icons.Outlined.RestartAlt, contentDescription = stringResource(TDMR.strings.settings_reset_to_defaults))
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(stringResource(TDMR.strings.settings_reset_dialog_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(
+                    enabled = enabled,
+                    onClick = {
+                        showDialog = false
+                        onReset()
+                    },
+                ) { Text(confirmLabel) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text(stringResource(MR.strings.action_cancel)) }
+            },
+        )
     }
 }

@@ -19,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.LocalPreferenceWrapText
@@ -27,7 +26,6 @@ import eu.kanade.presentation.more.settings.widget.PreferenceGroupHeader
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
-import mihon.app.di.appGraph
 import mihon.presentation.source.PluginColorDialog
 import mihon.presentation.source.PluginDateTimeDialog
 import mihon.presentation.source.PluginInputField
@@ -39,7 +37,6 @@ import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
 import mihon.source.model.inputFields
 import mihon.source.model.pluginNumberText
-import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
@@ -52,56 +49,12 @@ import tachiyomi.presentation.core.screens.LoadingScreen
 internal fun PluginSettingsContent(
     sourceId: Long,
     model: PluginSettingsViewModel,
+    state: PluginSettingsViewModel.State,
     padding: PaddingValues,
-    onForwarding: (String) -> Unit,
+    sourcePreferences: LazyListScope.() -> Unit,
 ) {
-    val context = LocalContext.current
-    val state by model.state.collectAsState()
-    val preferences = remember(context) { context.appGraph.libraryPreferences }
-    val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
-    val reversed by preferences.reversedChapterSources.changes().collectAsState(
-        preferences.reversedChapterSources.get(),
-    )
-    val hideCustomHomepageChipsPref = remember(sourcePreferences) {
-        sourcePreferences.hideCustomHomepageChipsSources()
-    }
-    val hideCustomHomepageChips by hideCustomHomepageChipsPref.changes().collectAsState(
-        hideCustomHomepageChipsPref.get(),
-    )
     ScrollbarLazyColumn(contentPadding = padding) {
-        item {
-            SwitchPreferenceWidget(
-                title = stringResource(TDMR.strings.source_pref_reverse_chapter_list_title),
-                subtitle = stringResource(TDMR.strings.source_pref_reverse_chapter_list_summary),
-                checked = sourceId.toString() in reversed,
-                onCheckedChanged = { checked ->
-                    val sources = preferences.reversedChapterSources.get()
-                    preferences.reversedChapterSources.set(
-                        if (checked) sources + sourceId.toString() else sources - sourceId.toString(),
-                    )
-                },
-            )
-        }
-        item {
-            TextPreferenceWidget(
-                title = stringResource(TDMR.strings.domain_forwarding_title),
-                subtitle = stringResource(TDMR.strings.domain_forwarding_plugin_summary),
-                onPreferenceClick = state.baseUrl?.let { { onForwarding(it) } },
-            )
-        }
-        item {
-            SwitchPreferenceWidget(
-                title = stringResource(TDMR.strings.source_pref_hide_custom_homepage_chips_title),
-                subtitle = stringResource(TDMR.strings.source_pref_hide_custom_homepage_chips_summary),
-                checked = sourceId.toString() in hideCustomHomepageChips,
-                onCheckedChanged = { checked ->
-                    val sources = hideCustomHomepageChipsPref.get()
-                    hideCustomHomepageChipsPref.set(
-                        if (checked) sources + sourceId.toString() else sources - sourceId.toString(),
-                    )
-                },
-            )
-        }
+        sourcePreferences()
         when {
             state.loading && state.inputs == null -> item { LoadingScreen(Modifier.height(96.dp)) }
             state.loadError -> item {
@@ -131,7 +84,7 @@ internal fun PluginSettingsContent(
     val draft = state.draft ?: return
     val field = state.inputs?.definitions?.inputFields()?.firstOrNull { it.key == draft.key } ?: return
     val error = if (draft.error) stringResource(TDMR.strings.plugin_setting_save_failed) else null
-    val canSave = draft.valid && state.inputs?.values?.get(draft.key) != draft.value
+    val canSave = draft.valid && state.inputs.values[draft.key] != draft.value
     val suggestions by model.suggestions.collectAsState()
     PluginTextPreferenceDialog(
         title = field.label,

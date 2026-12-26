@@ -802,6 +802,8 @@
     <string name="plugin_uninstall_failed">Could not uninstall the plugin. Try again.</string>
     <string name="plugin_filters_changed">This source changed its filters. Review them or clear the filters to continue.</string>
     <string name="plugin_setting_save_failed">Could not save the setting. Try again.</string>
+    <string name="plugin_settings_reset_confirm">Reset all settings for this source to their defaults? Domain forwarding rules will stay unchanged.</string>
+    <string name="plugin_settings_reset_failed">Some settings could not be reset. Try again.</string>
     <string name="plugin_setting_refresh_failed">The setting was saved, but the list could not be refreshed.</string>
     <string name="sensitive_content_mixed">Mixed sources</string>
     <string name="sensitive_content_nsfw">NSFW sources</string>

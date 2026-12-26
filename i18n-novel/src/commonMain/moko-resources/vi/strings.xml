@@ -767,6 +767,8 @@
     <string name="plugin_uninstall_failed">Không gỡ được plugin. Hãy thử lại.</string>
     <string name="plugin_filters_changed">Bộ lọc của nguồn đã thay đổi. Hãy chọn lại hoặc bỏ bộ lọc để tiếp tục.</string>
     <string name="plugin_setting_save_failed">Không lưu được cài đặt. Hãy thử lại.</string>
+    <string name="plugin_settings_reset_confirm">Đặt lại toàn bộ cài đặt của nguồn này về mặc định? Các quy tắc chuyển tiếp tên miền sẽ được giữ nguyên.</string>
+    <string name="plugin_settings_reset_failed">Không đặt lại được một số cài đặt. Hãy thử lại.</string>
     <string name="plugin_setting_refresh_failed">Đã lưu cài đặt, nhưng không tải lại được danh sách.</string>
     <string name="sensitive_content_mixed">Nguồn hỗn hợp</string>
     <string name="sensitive_content_nsfw">Nguồn NSFW</string>

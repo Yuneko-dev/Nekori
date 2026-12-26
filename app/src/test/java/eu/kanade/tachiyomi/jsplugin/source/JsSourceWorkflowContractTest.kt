@@ -307,6 +307,37 @@ class JsSourceWorkflowContractTest {
     }
 
     @Test
+    fun `reset uses identity and workflow options and invalidates only after null acknowledgement`() = runBlocking {
+        val lease = PluginWorkflowSessions(scope).acquire(source)
+        val page = Page(0, "/chapter").apply { workPath = "/work" }
+        assertTrue(lease.source.fetchChapterContent(page).html.endsWith(":before"))
+        val stamp = source.contextStamp(lease.sessionId)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { runtime.call("host.settingsReset", any(), any()) } coAnswers {
+            calls += Call(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject, thirdArg())
+            entered.complete(Unit)
+            release.await()
+            this@JsSourceWorkflowContractTest.value = "after"
+            "null"
+        }
+        val reset = async { source.resetSettings(lease.sessionId) }
+        withTimeout(5_000) { entered.await() }
+        assertEquals(stamp, source.contextStamp(lease.sessionId))
+        assertTrue(lease.source.fetchChapterContent(page).html.endsWith(":before"))
+        release.complete(Unit)
+        reset.await()
+        assertNotEquals(stamp, source.contextStamp(lease.sessionId))
+        assertTrue(lease.source.fetchChapterContent(page).html.endsWith(":after"))
+        assertEquals(2, calls.count { it.method == "plugin.chapter" })
+        val call = calls.single { it.method == "host.settingsReset" }
+        assertEquals(Json.parseToJsonElement("""{"id":"workflow","key":"workflow"}"""), call.args)
+        assertEquals(lease.sessionId, call.session)
+        assertFalse(calls.any { it.method == "plugin.settingSet" || it.method == "plugin.settings" })
+        lease.close()
+    }
+
+    @Test
     fun `session metadata never becomes a last session global and unknown process token starts fresh`() = runBlocking {
         val sessions = PluginWorkflowSessions(scope)
         val first = sessions.acquire(source)

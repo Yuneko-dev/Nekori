@@ -600,7 +600,16 @@ class JsSource private constructor(
     }
 
     internal suspend fun setSetting(key: String, value: PluginInputValue, sessionId: String? = this.sessionId) {
-        forSession(sessionId).setPluginSetting(key, CanonicalPluginMapper.encodeValue(value))
+        val payload = buildJsonObject {
+            identityPayload().forEach { (name, item) -> put(name, item) }
+            put("storageKey", key)
+            put("value", CanonicalPluginMapper.encodeValue(value))
+        }
+        forSession(sessionId).writeSettings("plugin.settingSet", payload)
+    }
+
+    internal suspend fun resetSettings(sessionId: String? = this.sessionId) {
+        forSession(sessionId).writeSettings("host.settingsReset", identityPayload())
     }
 
     internal suspend fun readSuggestions(
@@ -813,18 +822,11 @@ class JsSource private constructor(
         return domainForwarding.rewrite(resolvedUrl, fromJsPlugin = true)
     }
 
-    private suspend fun setPluginSetting(key: String, value: JsonElement) {
+    private suspend fun writeSettings(method: String, payload: JsonObject) {
         ensureLoadedInHermes()
-        val payload = buildJsonObject {
-            put("id", pluginId)
-            put("key", runtimeKey)
-            put("storageKey", key)
-            put("value", value)
-        }.toString()
         currentCoroutineContext().ensureActive()
         applicationScope.async(Dispatchers.IO) {
-            val result =
-                callPlugin("plugin.settingSet", json.parseToJsonElement(payload).jsonObject, acknowledgedWrite = true)
+            val result = callPlugin(method, payload, acknowledgedWrite = true)
             check(result == "null") { "Invalid setting acknowledgement" }
             invalidateSettings()
         }.await()

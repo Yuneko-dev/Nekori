@@ -53,13 +53,21 @@ internal class PluginSettingsViewModel(
         val loadError: Boolean = false,
         val draft: Draft? = null,
         val saving: Boolean = false,
+        val resetting: Boolean = false,
+        val resetFailed: Boolean = false,
         val choices: Map<String, Choice> = emptyMap(),
         val choiceErrorKey: String? = null,
         val savedRefreshFailed: Boolean = false,
         val baseUrl: String? = null,
     ) {
-        val canEdit: Boolean get() = !loading && !loadError && !saving && !savedRefreshFailed
-        val canChoose: Boolean get() = inputs != null && draft == null && !loadError && !savedRefreshFailed
+        private val ready: Boolean get() = inputs != null && !loadError && !savedRefreshFailed && !resetting
+        val canEdit: Boolean get() = ready && !loading && !saving
+        val canChoose: Boolean get() = ready && draft == null
+        val canReset: Boolean get() = canEdit && draft == null && choices.isEmpty()
+        val resetRequiresRestart: Boolean
+            get() = inputs?.definitions?.inputFields()?.any {
+                it.requiresRestart == true && inputs.values[it.key] != it.defaultValue
+            } == true
 
         fun displayed(field: PluginInputNode.Field): PluginInputValue =
             choices[field.key]?.takeIf { it.field == field }?.value ?: requireNotNull(inputs).values.getValue(field.key)
@@ -80,7 +88,7 @@ internal class PluginSettingsViewModel(
     }
 
     fun reload() {
-        if (state.value.saving) return
+        if (state.value.saving || state.value.resetting) return
         job?.cancel()
         job = viewModelScope.launch {
             val savedRefreshFailed = state.value.savedRefreshFailed
@@ -143,6 +151,23 @@ internal class PluginSettingsViewModel(
         val inputs = current.inputs ?: return null
         if (field !in inputs.definitions.inputFields()) return null
         return inputs.values[field.key]
+    }
+
+    fun reset() {
+        val active = lease ?: return
+        if (!state.value.canReset) return
+        mutableState.update { it.copy(resetting = true, resetFailed = false, choiceErrorKey = null) }
+        job = viewModelScope.launch {
+            try {
+                source.resetSettings(active.sessionId)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableState.update { it.copy(resetting = false, resetFailed = true) }
+                return@launch
+            }
+            refreshAfterWrite(active.sessionId)
+            mutableState.update { it.copy(resetting = false) }
+        }
     }
 
     fun commitChoice(field: PluginInputNode.Field, value: PluginInputValue) {
@@ -217,7 +242,7 @@ internal class PluginSettingsViewModel(
     private fun write(key: String, value: PluginInputValue) {
         val active = lease ?: return
         if (!state.value.canEdit) return
-        mutableState.update { it.copy(saving = true, draft = it.draft?.copy(error = false)) }
+        mutableState.update { it.copy(saving = true, resetFailed = false, draft = it.draft?.copy(error = false)) }
         job = viewModelScope.launch {
             try {
                 source.setSetting(key, value, active.sessionId)
@@ -235,7 +260,6 @@ internal class PluginSettingsViewModel(
                 writeNextChoice()
                 return@launch
             }
-            // Ack is terminal. Later reads fail independently and must never send this Save again.
             mutableState.update {
                 val inputs = it.inputs
                 it.copy(
@@ -247,14 +271,18 @@ internal class PluginSettingsViewModel(
                     loading = true,
                 )
             }
-            try {
-                readAfterAck(active.sessionId)
-                writeNextChoice()
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                mutableState.update { it.copy(loading = false, savedRefreshFailed = true, choices = emptyMap()) }
-            }
+            if (refreshAfterWrite(active.sessionId)) writeNextChoice()
         }
+    }
+
+    // Retry only the read after a successful save or reset.
+    private suspend fun refreshAfterWrite(sessionId: String): Boolean = try {
+        readAfterAck(sessionId)
+        true
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        mutableState.update { it.copy(loading = false, savedRefreshFailed = true, choices = emptyMap()) }
+        false
     }
 
     override fun onCleared() {

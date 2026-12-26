@@ -239,6 +239,12 @@ test(
         .requiresRestart,
       true,
     );
+    await call('plugin.settingSet', { storageKey: 'lookup', value: 'saved' });
+    assert.equal(await call('host.settingsReset', {}, sessionId), null);
+    assert.deepEqual(
+      (await call('plugin.settings', {}, sessionId)).values,
+      settings.values,
+    );
     await call('host.sessionEnd', { sessionId });
     // Advanced currently locks permission controls off. An undeclared cookie/document origin
     // must work through the actual installed package, just as it does for older plugins.
