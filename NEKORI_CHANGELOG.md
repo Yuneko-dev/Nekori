@@ -61,6 +61,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Move library update concurrency to **Library → Global update** and bulk import controls to **Advanced**.
 
 ### Improved
+- Allow up to three minutes for plugin calls that may wait for a source's request quota. Cache work details, chapter lists and chapter text for one minute from the time each result is stored.
 - Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.
 - Reuse a bounded set of local EPUB readers and ZIP entry indexes within each chapter search or word count, preserving the selected chapter scope and avoiding repeated archive scans.
 - Reopen novel reader settings on the last used tab within the current app session.

@@ -293,7 +293,7 @@ class JsSource private constructor(
 
     companion object {
         private val NEXT_EPOCH = AtomicLong()
-        private const val PLUGIN_CALL_TIMEOUT_MS = 90_000L
+        private const val PLUGIN_CALL_TIMEOUT_MS = 180_000L
         private const val FILTER_SUGGESTION_TIMEOUT_MS = 5_000L
 
         /** All source formats enter the host through the canonical V3 page contract. */
@@ -968,7 +968,7 @@ class JsSource private constructor(
             }
 
             // Cache the result
-            chaptersCache[key] = parsed to now
+            chaptersCache[key] = parsed to System.currentTimeMillis()
             trimRawCache(chaptersCache)
             parsed
         } catch (e: Exception) {
@@ -1091,7 +1091,7 @@ class JsSource private constructor(
             }.toString()
             val result = callPlugin("plugin.details", json.parseToJsonElement(payload).jsonObject)
             checkCurrent(key.partition)
-            detailsCache[key] = result to now
+            detailsCache[key] = result to System.currentTimeMillis()
             trimRawCache(detailsCache)
             result
         }
@@ -1154,7 +1154,7 @@ class JsSource private constructor(
             val content = parseV3ChapterContent(json.parseToJsonElement(result).jsonObject)
             checkCurrent(cacheKey.partition)
             if (!content.noCache && !content.isCheckpoint) {
-                chapterTextCache[cacheKey] = content to now
+                chapterTextCache[cacheKey] = content to System.currentTimeMillis()
             }
             trimRawCache(chapterTextCache)
             content

@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -23,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -446,6 +448,32 @@ class JsSourceChapterPageSyncTest {
 
         assertNoReconciliation()
         coVerify(exactly = 0) { structureRepository.replace(any(), any(), any()) }
+    }
+
+    @Test
+    fun `cache lifetimes start after the plugin responds`() = runBlocking {
+        var responseAt = 0L
+        respond = { call ->
+            delay(20)
+            responseAt = System.currentTimeMillis()
+            when (call.method) {
+                "plugin.details" -> chapterDetails("flat", listOf(RAW_CHAPTER to null), pages = 1)
+                "plugin.chapter" -> """{"state":"ready","contentType":"novel","html":"Text"}"""
+                else -> error("Unexpected RPC ${call.method}")
+            }
+        }
+
+        fun assertFresh(getter: String) {
+            val method = JsSource::class.java.getDeclaredMethod(getter).apply { isAccessible = true }
+            val entry = (method.invoke(source) as Map<*, *>).values.single() as Pair<*, *>
+            assertTrue((entry.second as Long) >= responseAt, getter)
+        }
+
+        source.getChapterList(manga.toSManga())
+        assertFresh("getDetailsCache")
+        assertFresh("getChaptersCache")
+        source.fetchChapterContent(Page(0, RAW_CHAPTER).apply { workPath = RAW_WORK })
+        assertFresh("getChapterTextCache")
     }
 
     @ParameterizedTest
