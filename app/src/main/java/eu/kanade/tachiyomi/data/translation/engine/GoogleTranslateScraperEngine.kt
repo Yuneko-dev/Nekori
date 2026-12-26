@@ -4,7 +4,6 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.translation.withTranslationTimeout
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,7 +39,6 @@ class GoogleTranslateScraperEngine(
     private val client
         get() = network.client
             .withTranslationTimeout(preferences.translationTimeoutMs().get())
-            .rateLimitExempt()
     private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun translate(request: TranslationRequest): TranslationResult = withContext(Dispatchers.IO) {

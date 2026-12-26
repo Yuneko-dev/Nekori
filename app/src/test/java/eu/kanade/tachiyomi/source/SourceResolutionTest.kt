@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import tachiyomi.domain.download.service.RateLimitCandidate
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 
@@ -43,7 +42,6 @@ class SourceResolutionTest {
         override fun get(sourceKey: Long): Source? = sources.value.find { it.id == sourceKey }
         override fun getOrStub(sourceKey: Long): Source = throw UnsupportedOperationException()
         override fun getAll(): List<Source> = sources.value
-        override fun getRateLimitCandidates(): List<RateLimitCandidate> = emptyList()
         override fun getStubSources(): List<StubSource> = emptyList()
     }
 

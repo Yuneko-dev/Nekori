@@ -1495,7 +1495,7 @@ class LibraryViewModel(
 
     /**
      * Update selected entries by delegating to [LibraryUpdateJob] so updates respect
-     * extension rate-limits, throttling, semaphores, and show progress notifications.
+     * source concurrency limits and show progress notifications.
      */
     fun updateSelected(
         mangaList: List<Manga>,

@@ -544,13 +544,6 @@ class BrowseSourceViewModel(
                 .orEmpty()
         }
 
-        // Sync page load delay preference with paging source
-        viewModelScope.launch {
-            sourcePreferences.pageLoadDelay.changes().collect { delaySeconds ->
-                tachiyomi.data.source.BaseSourcePagingSource.pageLoadDelayMs = delaySeconds * 1000L
-            }
-        }
-
         if (source is JsSource) {
             viewModelScope.launch {
                 sourcePreferences.hideCustomHomepageChipsSources().changes()

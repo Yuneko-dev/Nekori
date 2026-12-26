@@ -175,31 +175,10 @@
 
     <!-- Novel Download Settings -->
     <string name="pref_novel_reader_summary">Chế độ đọc tiểu thuyết, phông chữ, màu sắc</string>
-    <string name="pref_novel_request_throttling_category">Điều tiết yêu cầu</string>
-    <string name="pref_novel_request_throttling">Bật điều tiết</string>
-    <string name="pref_novel_request_throttling_summary">Thêm khoảng chờ giữa các yêu cầu đến nguồn để tránh bị giới hạn tần suất</string>
-    <string name="pref_novel_request_throttling_js_only">Chỉ áp dụng với JS Plugin</string>
-    <string name="pref_novel_request_throttling_js_only_summary">Chỉ điều tiết các yêu cầu do plugin tự gửi. Mọi thứ khác của ứng dụng — ảnh bìa, theo dõi, dịch, kho plugin — vẫn chạy hết tốc độ.</string>
-    <string name="pref_novel_request_throttling_downloads_only">Chỉ áp dụng khi tải xuống</string>
-    <string name="pref_novel_request_throttling_downloads_only_summary">Áp dụng giới hạn nguồn hiện có theo từng chương tải xuống thay vì từng yêu cầu HTTP.</string>
-    <string name="pref_novel_request_throttling_downloads_only_info">Mỗi chương tải xuống tính là một lượt, dùng chung thời gian chờ, dao động và cấu hình riêng của nguồn. Các yêu cầu bên trong chương không bị điều tiết riêng. Duyệt, đọc truyện và các yêu cầu HTTP khác đều không bị giãn nhịp, kể cả yêu cầu từ JS plugin. Chế độ chỉ JS không có tác dụng khi chế độ chỉ tải xuống đang hoạt động.</string>
-    <string name="pref_novel_request_permits">Số lượt trước khi chờ</string>
-    <string name="pref_novel_request_permits_summary">Số yêu cầu đến nguồn có thể bắt đầu trong khoảng thời gian chờ. Khi chỉ điều tiết tải xuống, mỗi chương tải được tính là một lượt.</string>
-    <string name="pref_novel_request_delay">Thời gian chờ</string>
-    <string name="pref_novel_request_delay_summary">Khoảng thời gian điều tiết cho cùng nguồn (ms). Tính theo từng yêu cầu HTTP, hoặc theo chương khi chỉ điều tiết tải xuống.</string>
-    <string name="pref_novel_request_jitter">Dao động ngẫu nhiên</string>
-    <string name="pref_novel_request_jitter_summary">Khoảng ngẫu nhiên cộng thêm vào thời gian chờ cơ bản (ms), khiến yêu cầu giống người dùng tự nhiên thay vì bot chờ đúng một khoảng cố định</string>
-    <string name="pref_clear_rate_limit_history">Xóa lịch sử giới hạn tần suất</string>
-    <string name="pref_clear_rate_limit_history_summary">Đặt lại trạng thái điều tiết yêu cầu theo máy chủ đã lưu. Có thể dùng bất cứ lúc nào; yêu cầu kế tiếp đến mỗi máy chủ sẽ không phải chờ hết khoảng thời gian được tạo từ lịch sử cũ.</string>
-    <string name="rate_limit_history_cleared">Đã xóa lịch sử giới hạn tần suất</string>
-    <string name="pref_novel_update_stagger">Giãn cách cập nhật</string>
-    <string name="pref_novel_update_staggersummary">Thêm thời gian chờ 3–8 phút sau mỗi 5 tiểu thuyết khi cập nhật thư viện</string>
-    <string name="pref_novel_low_delay_warning">\n⚠ Giá trị chờ thấp có thể khiến nguồn giới hạn tần suất hoặc chặn IP của bạn. Nên đặt tối thiểu 3 giây.</string>
     <string name="pref_novel_parallel_updates">Cập nhật tiểu thuyết song song</string>
     <string name="pref_novel_parallel_updates_summary">Số phần mở rộng khác nhau được cập nhật đồng thời (không phải trong cùng một phần mở rộng)</string>
-    <string name="pref_novel_mass_import_category">Nhập hàng loạt</string>
     <string name="pref_novel_concurrent_imports">Số lượt nhập hàng loạt đồng thời</string>
-    <string name="pref_novel_concurrent_imports_summary">Số nguồn khác nhau được nhập đồng thời (điều tiết trong cùng nguồn nằm ở cài đặt thời gian chờ)</string>
+    <string name="pref_novel_concurrent_imports_summary">Số tiểu thuyết được nhập đồng thời khi lấy thông tin chi tiết hoặc chương</string>
     <string name="skip_source_on_consecutive_errors">Bỏ qua nguồn khi lỗi liên tiếp</string>
     <string name="skip_source_on_consecutive_errors_description">Ngừng xử lý các URL còn lại của một nguồn nếu việc lấy chi tiết thất bại X lần liên tiếp. Đặt 0 để tắt.</string>
 
@@ -958,8 +937,6 @@
     <string name="settings_advanced_reset_to_default_summary">Đặt lại toàn bộ cài đặt ứng dụng về giá trị mặc định (dữ liệu thư viện được giữ nguyên)</string>
 
     <!-- Settings: browse -->
-    <string name="settings_browse_page_load_delay">Độ trễ tải trang</string>
-    <string name="settings_browse_page_load_delay_summary">Khoảng chờ giữa các lần tải trang (giúp tránh giới hạn tần suất)</string>
     <string name="settings_browse_show_page_number_summary">Hiển thị số trang hiện tại kèm điều hướng nhảy trang</string>
     <string name="settings_browse_skip_cover_loading">Bỏ qua tải ảnh bìa</string>
     <string name="settings_browse_skip_cover_loading_summary">Không tải ảnh bìa khi duyệt để tiết kiệm băng thông</string>
@@ -977,15 +954,6 @@
     <string name="settings_library_sort_tags_alphabetically_summary">Sắp xếp thẻ trên trang chi tiết tiểu thuyết theo tên thay vì thứ tự từ nguồn</string>
     <string name="settings_library_restore_position_completed">Khôi phục vị trí trong chương tiểu thuyết đã hoàn thành</string>
     <string name="settings_library_restore_position_completed_summary">Tiếp tục đọc chương tiểu thuyết từ vị trí đã dừng, kể cả khi đã đánh dấu đã đọc</string>
-
-    <!-- Settings: novel download per-extension overrides -->
-    <string name="settings_download_per_extension_overrides">Ghi đè theo từng phần mở rộng</string>
-    <string name="settings_download_manage_source_overrides">Quản lý ghi đè nguồn</string>
-    <string name="settings_download_overrides_configured_count">Đã cấu hình %1$d ghi đè</string>
-    <string name="settings_download_overrides_info">Ghi đè thời gian chờ điều tiết cho các phần mở rộng cụ thể. Ghi đè được ưu tiên hơn cài đặt chung.</string>
-    <string name="settings_download_add_override">Thêm ghi đè</string>
-    <string name="settings_download_edit_override">Sửa ghi đè</string>
-    <string name="settings_download_extension_label">Phần mở rộng</string>
 
     <!-- Settings: novel reader text/formatting/content -->
     <string name="settings_reader_text_group">Văn bản</string>
@@ -1045,8 +1013,6 @@
     <string name="browse_page_jump_page_number">Số trang</string>
     <string name="browse_page_jump_start_page">Trang bắt đầu</string>
     <string name="browse_page_jump_end_page">Trang kết thúc</string>
-    <string name="browse_page_jump_pagination_delay">Độ trễ phân trang: %1$d giây</string>
-    <string name="browse_page_jump_delay_desc">Độ trễ giữa mỗi lần tải trang trong khoảng</string>
     <string name="browse_page_jump_single_mode">Chế độ một trang</string>
     <string name="browse_page_jump_range_mode">Tải khoảng trang</string>
     <string name="browse_page_jump_action">Nhảy</string>
@@ -1290,7 +1256,6 @@
     <string name="mass_import_completion_summary">Đã thêm: %1$d, Đã bỏ qua: %2$d, Lỗi: %3$d</string>
     <string name="mass_import_no_sources_installed">Không có nguồn tương thích nào được cài đặt</string>
     <string name="mass_import_status_starting_import">Đang bắt đầu nhập...</string>
-    <string name="mass_import_status_rate_limit_wait">Đang chờ %1$.1fs do giới hạn tốc độ (%2$s)</string>
     <string name="mass_import_status_processing_active">Đang xử lý: %1$d đang chạy</string>
     <string name="mass_import_status_processed_progress">Đã xử lý %1$d/%2$d</string>
 
@@ -1609,6 +1574,11 @@
     <string name="plugin_filter_edit_failed">Không thể dùng các giá trị lọc hoặc bộ lọc đã lưu này. Hãy kiểm tra lựa chọn rồi thử lại.</string>
     <string name="plugin_input_range_unavailable">Nguồn chưa khai báo khoảng giá trị có thể dùng cho thanh trượt.</string>
     <string name="plugin_input_invalid_number">Hãy nhập số phù hợp với trường này.</string>
+    <string name="plugin_number_between">Từ %1$s đến %2$s.</string>
+    <string name="plugin_number_min">Tối thiểu %1$s.</string>
+    <string name="plugin_number_max">Tối đa %1$s.</string>
+    <string name="plugin_number_integer">Chỉ nhập số nguyên.</string>
+    <string name="plugin_number_step">Mỗi bước tăng %1$s.</string>
     <string name="plugin_input_edit_token">Nhấn + hoặc Xong để xác nhận. Nhấn lại mục đang sửa để hủy.</string>
     <string name="plugin_input_add_token">Nhấn + hoặc Xong để thêm mục này.</string>
     <string name="show_chapter_thumbnail">Hiển thị ảnh thu nhỏ chương</string>

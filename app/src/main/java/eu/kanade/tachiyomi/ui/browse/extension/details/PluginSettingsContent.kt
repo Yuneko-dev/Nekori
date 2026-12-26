@@ -45,6 +45,7 @@ import mihon.source.model.PluginInputNode
 import mihon.source.model.PluginInputSchemaKind
 import mihon.source.model.PluginInputValue
 import mihon.source.model.inputFields
+import mihon.source.model.pluginNumberText
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -223,9 +224,17 @@ private fun PluginSettingRow(
     canOpenEditor: Boolean,
     model: PluginSettingsViewModel,
 ) {
+    val restart = if (field.requiresRestart == true) stringResource(MR.strings.requires_app_restart) else null
+    fun subtitle(value: String?): String? = when {
+        restart == null -> value
+        value.isNullOrBlank() -> restart
+        else -> "$value\n$restart"
+    }
+
     when (field.type) {
         PluginInputKind.SWITCH -> SwitchPreferenceWidget(
             title = field.label,
+            subtitle = restart,
             checked = (value as PluginInputValue.BooleanValue).value,
             enabled = enabled,
             onCheckedChanged = { model.commitChoice(field, PluginInputValue.BooleanValue(it)) },
@@ -236,7 +245,7 @@ private fun PluginSettingRow(
             ListPreferenceWidget(
                 value = selected,
                 title = field.label,
-                subtitle = entries[selected] ?: selected,
+                subtitle = subtitle(entries[selected] ?: selected),
                 icon = null,
                 entries = entries,
                 enabled = enabled && entries.isNotEmpty(),
@@ -248,7 +257,7 @@ private fun PluginSettingRow(
             var open by rememberSaveable(field.type) { mutableStateOf(false) }
             TextPreferenceWidget(
                 title = field.label,
-                subtitle = if (field.type == PluginInputKind.DATETIME) pluginDateTimeLabel(text) else text,
+                subtitle = subtitle(if (field.type == PluginInputKind.DATETIME) pluginDateTimeLabel(text) else text),
                 onPreferenceClick = if (enabled) ({ open = true }) else null,
             )
             if (open && enabled) {
@@ -267,6 +276,7 @@ private fun PluginSettingRow(
         PluginInputKind.CHECKBOX, PluginInputKind.XCHECKBOX -> {
             PreferenceGroupHeader(field.label)
             Column(Modifier.padding(horizontal = PrefsHorizontalPadding)) {
+                if (restart != null) Text(restart, style = MaterialTheme.typography.bodySmall)
                 PluginInputField(
                     field = field,
                     schema = PluginInputSchemaKind.SETTING,
@@ -281,6 +291,7 @@ private fun PluginSettingRow(
             PluginRangeField(
                 field = field,
                 value = dragging ?: (value as PluginInputValue.NumberValue),
+                subtitle = restart,
                 enabled = enabled,
                 modifier = Modifier.padding(horizontal = PrefsHorizontalPadding, vertical = 8.dp),
                 onChange = { dragging = it },
@@ -292,7 +303,7 @@ private fun PluginSettingRow(
         }
         else -> TextPreferenceWidget(
             title = field.label,
-            subtitle = field.settingSummary(value),
+            subtitle = subtitle(field.settingSummary(value)),
             onPreferenceClick = if (canOpenEditor) ({ model.edit(field) }) else null,
         )
     }
@@ -307,7 +318,7 @@ internal fun PluginInputNode.Field.settingSummary(value: PluginInputValue): Stri
         } else {
             value.value
         }
-        is PluginInputValue.NumberValue -> value.value.toString().removeSuffix(".0")
+        is PluginInputValue.NumberValue -> value.value.pluginNumberText()
         is PluginInputValue.StringList -> value.value.joinToString(transform = ::label)
         is PluginInputValue.Exclusions -> listOf(
             value.include.joinToString { "+ ${label(it)}" },

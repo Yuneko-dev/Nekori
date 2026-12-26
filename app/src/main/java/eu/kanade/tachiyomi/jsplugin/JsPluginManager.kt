@@ -24,7 +24,6 @@ import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.util.lang.Hash
 import kotlinx.coroutines.CancellationException
@@ -294,8 +293,8 @@ class JsPluginManager(
     }
 
     // Plugin repo/list/icon fetches, not a source's own content requests (JsSource routes
-    // through JSLibraryProvider's fetch() instead) - not paced by novel-source throttling.
-    private val client: OkHttpClient get() = networkHelper.client.rateLimitExempt()
+    // through JSLibraryProvider's fetch() instead).
+    private val client: OkHttpClient get() = networkHelper.client
     private val json = repositoryJson
 
     // Storage directories

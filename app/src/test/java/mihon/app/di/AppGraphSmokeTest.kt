@@ -10,8 +10,6 @@ import dev.zacsweers.metrox.viewmodel.MetroViewModelFactory
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
-import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
-import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.preferenceKey
 import eu.kanade.tachiyomi.source.sourcePreferences
@@ -66,7 +64,6 @@ class AppGraphSmokeTest {
         assertTrue(viewModelProviders.isNotEmpty())
         assertTrue(assistedFactoryProviders.isNotEmpty())
 
-        // Resolving NetworkHelper must not eagerly resolve RequestRateLimitPolicy or cycle.
         val networkHelper = graph.networkHelper
         assertSame(networkHelper, graph.networkHelper)
     }
@@ -89,36 +86,20 @@ class AppGraphSmokeTest {
     }
 
     @Test
-    fun `NetworkHelper resolves RequestRateLimitPolicy lazily on first interceptor use`(
-        @TempDir tempDir: Path,
-    ) {
+    fun `plugin and media clients reuse the shared network stack`(@TempDir tempDir: Path) {
         val context = mockk<Context>(relaxed = true) {
             every { cacheDir } returns tempDir.toFile()
         }
-        val preferences = NetworkPreferences(InMemoryPreferenceStore())
-        var policyCreations = 0
-        val policy = object : RequestRateLimitPolicy {
-            override fun jsPluginOnly(): Boolean = false
-            override fun downloadsOnly(): Boolean = false
-            override fun specFor(host: String): RateLimitSpec = RateLimitSpec(delayMillis = 250L)
-        }
-        val lazyPolicy = lazy {
-            policyCreations++
-            policy
-        }
-
         val helper = NetworkHelper(
             context = context,
-            preferences = preferences,
+            preferences = NetworkPreferences(InMemoryPreferenceStore()),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-            rateLimitPolicy = lazyPolicy,
         )
-
-        assertSame(helper.client, helper.jsPluginClient.let { helper.client })
-        assertEquals(0, policyCreations)
-
-        assertEquals(250L, helper.rateLimitInterceptor.downloadCooldownMillis("example.com"))
-        assertEquals(1, policyCreations)
+        for (client in listOf(helper.jsPluginClient, helper.pluginMediaClient)) {
+            assertSame(helper.client.connectionPool, client.connectionPool)
+            assertSame(helper.client.cookieJar, client.cookieJar)
+            assertSame(helper.client.cache, client.cache)
+        }
     }
 
     @Test

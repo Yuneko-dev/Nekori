@@ -197,7 +197,7 @@ object SettingsMainScreen : Screen() {
         ),
         Item(
             titleRes = MR.strings.pref_category_downloads,
-            subtitleRes = TDMR.strings.pref_novel_request_throttling_summary,
+            subtitleRes = MR.strings.pref_downloads_summary,
             icon = MaterialSymbols.Rounded.Download,
             screen = SettingsNovelDownloadScreen,
         ),

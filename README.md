@@ -87,10 +87,10 @@ This list describes the current source tree, including unreleased work. See the
 
 * DNS over HTTPS and DPI bypass for requests routed through the app's network client. Ordinary WebView traffic
   does not automatically use those settings.
-* Domain forwarding rules, and request throttling scoped to plugin traffic so covers, trackers and translation are
-  not paced by source settings.
-* Optional download-only throttling reuses the same per-source settings to pace chapters instead of individual
-  requests, leaving browsing and reading unpaced.
+* Domain forwarding rules. Trackers and translation retain their own request limits.
+* Optional V3 plugin-defined request limits for `ctx.fetch`, shared across that loaded plugin's operations.
+  The first matching URL rule applies; unmatched requests and legacy plugins are unpaced. Restart the app
+  to apply changes to settings used by a plugin's dynamic rules. Other request paths have no pacing guarantee.
 
 **Library**
 
@@ -100,6 +100,7 @@ This list describes the current source tree, including unreleased work. See the
   [MangaUpdates](https://mangaupdates.com), [Shikimori](https://shikimori.one), [Bangumi](https://bgm.tv/) and
   [Hikka](https://hikka.io/).
 * Categories, light and dark themes, scheduled updates, bulk URL import and duplicate detection by title.
+* Configure update concurrency in **Library → Global update** and bulk import controls in **Advanced**.
 * Read-ahead downloads and EPUB export from local or downloaded chapters.
 * Novel-only backup and restore, plus a separate importer for LNReader backups from version 2.0.2 or newer.
 * Sync progress and selected settings via WebDAV or, in builds configured with an OAuth client ID, Google Drive.

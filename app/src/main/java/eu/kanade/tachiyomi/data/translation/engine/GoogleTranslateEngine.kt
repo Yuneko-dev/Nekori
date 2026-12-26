@@ -4,7 +4,6 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.translation.withTranslationTimeout
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +37,6 @@ class GoogleTranslateEngine(
     private val client: OkHttpClient
         get() = networkHelper.client
             .withTranslationTimeout(preferences.translationTimeoutMs().get())
-            .rateLimitExempt()
 
     override val id = TranslationEngineId.GOOGLE_CLOUD
     override val name: String = "Google Cloud Translation"

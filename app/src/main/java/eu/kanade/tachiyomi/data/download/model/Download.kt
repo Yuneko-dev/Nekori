@@ -45,17 +45,6 @@ data class Download(
         }
 
     /**
-     * Whether this specific chapter's download should bypass rate limiting, e.g. the
-     * immediate-next chapter during reader download-ahead, which is as "wanted now" as the
-     * chapter currently being read. Not persisted; only ever set true by a (re-)queue that wants
-     * it, never cleared back to false by one that doesn't, so an unrelated caller can't silently
-     * revoke a bypass another caller is still relying on for this chapter.
-     */
-    @Transient
-    @Volatile
-    var bypassRateLimit: Boolean = false
-
-    /**
      * Optional error details for the most recent failure.
      * Not persisted; used for UI display/copy.
      */
@@ -120,7 +109,6 @@ data class Download(
             manga: tachiyomi.domain.manga.model.Manga,
             chapter: tachiyomi.domain.chapter.model.Chapter,
             source: CatalogueSource,
-            bypassRateLimit: Boolean = false,
         ): Download {
             return Download(
                 source = source,
@@ -133,7 +121,7 @@ data class Download(
                 chapterDateUpload = chapter.dateUpload.toEpochMillisOrZero(),
                 chapterNumber = chapter.chapterNumber,
                 chapterMemo = chapter.memo,
-            ).apply { this.bypassRateLimit = bypassRateLimit }
+            )
         }
 
         suspend fun fromChapterId(

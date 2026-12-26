@@ -7,8 +7,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -16,14 +16,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
-import eu.kanade.presentation.more.settings.widget.plainPreferenceTextFieldColors
 import eu.kanade.presentation.reader.settings.ReaderSwitchItem
 import kotlinx.collections.immutable.PersistentList
 import mihon.source.model.PluginInputKind
@@ -34,6 +37,8 @@ import mihon.source.model.PluginInputValue
 import mihon.source.model.PluginNumberDraft
 import mihon.source.model.PluginPendingText
 import mihon.source.model.PluginRangeControl
+import mihon.source.model.pluginNumberText
+import mihon.source.model.wholeNumbersOnly
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -189,53 +194,55 @@ private fun PluginNumberField(
     uncommittedText: PluginPendingText?,
     onUncommittedTextChange: (PluginPendingText?) -> Unit,
 ) {
-    var text by rememberSaveable(field.key, resetKey) {
-        mutableStateOf(uncommittedText?.text ?: value.value.toString())
+    var draft by rememberSaveable(field.key, resetKey, stateSaver = TextFieldValue.Saver) {
+        val text = uncommittedText?.text ?: value.value.pluginNumberText()
+        mutableStateOf(TextFieldValue(text, if (title == null) TextRange(0, text.length) else TextRange(text.length)))
     }
     val locale = LocalConfiguration.current.locales[0]
-    fun updateText(raw: String) {
-        text = raw
-        val candidate = PluginNumberDraft(raw).candidate(field, locale)
-        onUncommittedTextChange(if (candidate == null) PluginPendingText(raw) else null)
-        candidate?.let(onChange)
-    }
-    val valid = PluginNumberDraft(text).candidate(field, locale) != null
-    val hint = remember(field) {
-        buildList {
-            if (field.min != null || field.max != null) add("[${field.min ?: "−∞"}, ${field.max ?: "∞"}]")
-            field.step?.let { add("Δ $it") }
-        }.joinToString(" · ").takeIf(String::isNotEmpty)
-    }
-    val help = when {
-        error != null -> error
-        valid -> hint
-        else -> stringResource(TDMR.strings.plugin_input_invalid_number) + hint?.let { " $it" }.orEmpty()
-    }
-    if (title == null) {
-        TextField(
-            value = text,
-            onValueChange = ::updateText,
-            enabled = enabled,
-            isError = !valid || error != null,
-            supportingText = help?.takeIf { !valid || error != null }?.let { { Text(it) } },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            colors = plainPreferenceTextFieldColors(),
-            modifier = modifier.fillMaxWidth(),
-        )
-        return
-    }
+    val focus = remember { FocusRequester() }
+    if (title == null) LaunchedEffect(field.key) { focus.requestFocus() }
+    val valid = PluginNumberDraft(draft.text).candidate(field, locale) != null
+    val help =
+        error ?: numberHint(field) ?: if (!valid) stringResource(TDMR.strings.plugin_input_invalid_number) else null
     OutlinedTextField(
-        value = text,
-        onValueChange = ::updateText,
-        label = { Text(title) },
+        value = draft,
+        onValueChange = { next ->
+            val changed = next.text != draft.text
+            draft = next
+            if (changed) {
+                val candidate = PluginNumberDraft(next.text).candidate(field, locale)
+                onUncommittedTextChange(if (candidate == null) PluginPendingText(next.text) else null)
+                candidate?.let(onChange)
+            }
+        },
+        label = title?.let { { Text(it) } },
         enabled = enabled,
         isError = !valid || error != null,
         supportingText = help?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (field.wholeNumbersOnly) KeyboardType.Number else KeyboardType.Decimal,
+        ),
         singleLine = true,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().focusRequester(focus),
     )
+}
+
+@Composable
+private fun numberHint(field: PluginInputNode.Field): String? {
+    val min = field.min?.pluginNumberText()
+    val max = field.max?.pluginNumberText()
+    val bounds = when {
+        min != null && max != null -> stringResource(TDMR.strings.plugin_number_between, min, max)
+        min != null -> stringResource(TDMR.strings.plugin_number_min, min)
+        max != null -> stringResource(TDMR.strings.plugin_number_max, max)
+        else -> null
+    }
+    val step = when {
+        field.step == null -> null
+        field.step == 1.0 && field.wholeNumbersOnly -> stringResource(TDMR.strings.plugin_number_integer)
+        else -> stringResource(TDMR.strings.plugin_number_step, field.step.pluginNumberText())
+    }
+    return listOfNotNull(bounds, step).joinToString(" ").ifEmpty { null }
 }
 
 /** The same native preference slider for a staged filter and an inline setting. Range never requests the IME. */
@@ -247,6 +254,7 @@ internal fun PluginRangeField(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     title: String = field.label,
+    subtitle: String? = null,
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val range = remember(field) { PluginRangeControl.from(field) }
@@ -259,8 +267,8 @@ internal fun PluginRangeField(
         value = range?.index(value.value) ?: 0,
         valueRange = range?.track ?: IntRange.EMPTY,
         title = title,
-        valueString = value.value.toString().removeSuffix(".0"),
-        subtitle = reason,
+        valueString = value.value.pluginNumberText(),
+        subtitle = reason ?: subtitle,
         steps = range?.marks ?: 0,
         modifier = modifier,
         titleStyle = MaterialTheme.typography.bodyMedium,

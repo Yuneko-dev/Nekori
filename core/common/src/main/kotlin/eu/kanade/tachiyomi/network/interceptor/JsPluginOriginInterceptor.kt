@@ -18,10 +18,7 @@ private class JsPluginOriginInterceptor : Interceptor {
 
 /**
  * Returns a client identical to this one but whose requests are tagged as plugin-JavaScript
- * traffic. Inserted at the front of the chain for the same reason as
- * [rateLimitExempt]: [PerHostDynamicRateLimitInterceptor] is already baked into the base client,
- * and a plain `addInterceptor` would append the tag *after* the rate limiter has already read the
- * request.
+ * traffic. Inserted at the front so downstream interceptors can read the origin tag.
  */
 fun OkHttpClient.markJsPluginOrigin(): OkHttpClient = newBuilder()
     .apply { interceptors().add(0, JsPluginOriginInterceptor()) }

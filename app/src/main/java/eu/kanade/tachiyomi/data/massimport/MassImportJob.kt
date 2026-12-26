@@ -19,8 +19,6 @@ import eu.kanade.domain.manga.interactor.MassImport
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.network.interceptor.BackgroundRateLimitGuard
-import eu.kanade.tachiyomi.network.interceptor.withRateLimitWaitUpdates
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.novel.getNovelMangaUpdate
@@ -51,7 +49,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -644,7 +641,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             return@flow
                         }
 
-                        // Skip exact library matches before the per-source delay. The worker also
+                        // Skip exact library matches before fetching. The worker also
                         // checks the other trailing-slash spelling for paths that miss here.
                         val preMatch = runCatching {
                             val raw = massImportInteractor.extractPathFromUrl(
@@ -678,11 +675,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         var erroredThisUrl = false
                         var cancelledWhileQueued = false
                         try {
-                            // Per-request pacing now happens in the shared OkHttp client (see
-                            // PerHostDynamicRateLimitInterceptor), so same-source URLs no longer
-                            // need to be serialized through a per-source semaphore + manual delay
-                            // here - they can be dispatched concurrently and the interceptor
-                            // paces the actual HTTP calls underneath.
                             val success = if (!awaitResumed(batchId)) {
                                 null
                             } else {
@@ -696,38 +688,16 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                                     ),
                                 )
                                 try {
-                                    val host = url.toHttpUrlOrNull()?.host
-                                    withRateLimitWaitUpdates(
-                                        host = host,
-                                        onWaitChanged = { remainingMillis ->
-                                            val status = if (remainingMillis != null) {
-                                                context.stringResource(
-                                                    TDMR.strings.mass_import_status_rate_limit_wait,
-                                                    remainingMillis / 1000.0,
-                                                    host.orEmpty(),
-                                                )
-                                            } else {
-                                                context.stringResource(
-                                                    TDMR.strings.mass_import_status_processing_active,
-                                                    activeImports.size,
-                                                )
-                                            }
-                                            updateNotification(completedCount.get(), totalCount, status)
-                                        },
-                                    ) {
-                                        BackgroundRateLimitGuard.active(host) {
-                                            processUrlWithSource(
-                                                url,
-                                                source,
-                                                addToLibrary,
-                                                fetchDetails,
-                                                categoryId,
-                                                fetchChapters,
-                                                pendingAddIds,
-                                                flushBatchSize,
-                                            )
-                                        }
-                                    }
+                                    processUrlWithSource(
+                                        url,
+                                        source,
+                                        addToLibrary,
+                                        fetchDetails,
+                                        categoryId,
+                                        fetchChapters,
+                                        pendingAddIds,
+                                        flushBatchSize,
+                                    )
                                 } finally {
                                     activeImports.remove(url)
                                 }
@@ -786,7 +756,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                                         null
                                     },
                                 )
-                                delay(10)
                             }
                         }
                         emit(Unit)

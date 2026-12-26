@@ -17,12 +17,9 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsruntime.JsRuntimeException
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.network.interceptor.BackgroundRateLimitGuard
-import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelReaderDocumentPolicy
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterDirectives
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
@@ -353,17 +350,7 @@ class Downloader @Inject internal constructor(
             // Removed from the queue between being picked and starting
             if (download !in queueState.value) return@launchIO
 
-            // Per-request pacing now happens in the shared OkHttp client
-            // (see PerHostDynamicRateLimitInterceptor), not here.
-            val host = download.source.rateLimitHost()
-            if (download.bypassRateLimit) {
-                InteractiveRateLimitBypass.bypassing(host) { downloadChapter(download) }
-            } else {
-                // Marks this host as having active background work so an unrelated interactive
-                // bypass (e.g. the user browsing the same source) can't let this download's own
-                // requests skip pacing too.
-                BackgroundRateLimitGuard.active(host) { downloadChapter(download) }
-            }
+            downloadChapter(download)
 
             // Remove successful download from queue
             if (download.status == Download.State.DOWNLOADED) {
@@ -414,7 +401,6 @@ class Downloader @Inject internal constructor(
         manga: Manga,
         chapters: List<Chapter>,
         autoStart: Boolean,
-        bypassRateLimitChapterIds: Set<Long> = emptySet(),
     ): Boolean {
         logcat { "queueChapters called: manga=${manga.title}, chapters=${chapters.size}, autoStart=$autoStart" }
         if (chapters.isEmpty()) {
@@ -436,17 +422,6 @@ class Downloader @Inject internal constructor(
             val queuedChapterIds = HashSet<Long>(queueState.value.size)
             for (queued in queueState.value) {
                 queuedChapterIds.add(queued.chapterId)
-                // bypassRateLimit is set on new Download objects below, but a chapter already
-                // sitting in the queue never reaches that Download.from() call - set it here
-                // instead, or the common case (e.g. the reader re-requesting bypass for the same
-                // next chapter on every page turn, while it's still downloading from the
-                // previous request) silently never applies. Only ever sets it, never clears it:
-                // an unrelated queueChapters() call with no bypass intent of its own (the default
-                // empty bypassRateLimitChapterIds) must not wipe out a bypass a different caller
-                // is still relying on for this same chapter.
-                if (queued.chapterId in bypassRateLimitChapterIds) {
-                    queued.bypassRateLimit = true
-                }
             }
 
             chapters.asSequence()
@@ -462,7 +437,6 @@ class Downloader @Inject internal constructor(
                         manga = manga,
                         chapter = chapter,
                         source = source,
-                        bypassRateLimit = chapter.id in bypassRateLimitChapterIds,
                     )
                 }
                 .toList()
@@ -560,9 +534,6 @@ class Downloader @Inject internal constructor(
         try {
             val sourceContext = (download.source as? JsSource)?.forSession(null)?.captureDocumentContext()
             chapterRequestScope = sourceContext?.let { PluginChapterRequestPolicy(it, networkHelper).newRequestScope() }
-            if (!download.bypassRateLimit) {
-                networkHelper.rateLimitInterceptor.awaitDownload(download.source.rateLimitHost())
-            }
             // If the page list already exists, start from the file
             val pageList = download.pages ?: run {
                 // Otherwise, pull page list from network and add them to download object
@@ -803,34 +774,23 @@ class Downloader @Inject internal constructor(
     private suspend fun fetchNovelPageText(page: Page, download: Download): Boolean {
         if (page.text == null) {
             logcat { "  -> Fetching novel page text for page ${page.number}" }
-            var attemptedRateLimitRetry = false
-            while (true) {
-                try {
-                    page.chapterContent = ((download.source as? JsSource)?.forSession(null) ?: download.source)
-                        .fetchChapterContent(page)
-                    logcat { "  -> Fetched text, length=${page.text?.length ?: 0}" }
-                    break
-                } catch (error: Throwable) {
-                    if (error is CancellationException) throw error
-                    if (!attemptedRateLimitRetry && isRateLimitedNovelDownloadError(error)) {
-                        attemptedRateLimitRetry = true
-                        val cooldownMs = networkHelper.rateLimitInterceptor.downloadCooldownMillis(
-                            download.source.rateLimitHost(),
-                        )
-                        val backoffMs = maxOf(cooldownMs * 2L, MIN_RATE_LIMIT_RETRY_DELAY_MS)
+            try {
+                page.chapterContent = retryRateLimitedNovelDownload(
+                    isRunning = { isRunning },
+                    onRetry = { error, backoffMs ->
                         logcat(LogPriority.WARN, error) {
                             "  -> Rate limited while fetching novel page ${page.number}; retrying once after ${backoffMs}ms"
                         }
-                        delay(backoffMs)
-                        if (!isRunning) {
-                            throw CancellationException("Downloader stopped during rate-limit retry")
-                        }
-                        continue
-                    }
-                    logcat(LogPriority.ERROR, error) { "  -> Error fetching novel page text" }
-                    page.status = Page.State.Error(error)
-                    return false
+                    },
+                ) {
+                    ((download.source as? JsSource)?.forSession(null) ?: download.source).fetchChapterContent(page)
                 }
+                logcat { "  -> Fetched text, length=${page.text?.length ?: 0}" }
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                logcat(LogPriority.ERROR, error) { "  -> Error fetching novel page text" }
+                page.status = Page.State.Error(error)
+                return false
             }
         }
         val content = page.chapterContent
@@ -1028,9 +988,28 @@ class Downloader @Inject internal constructor(
         const val WARNING_NOTIF_TIMEOUT_MS = 30_000L
         const val CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD = 15
         private const val DOWNLOADS_QUEUED_WARNING_THRESHOLD = 30
-        private const val MIN_RATE_LIMIT_RETRY_DELAY_MS = 3_500L
+        private const val RATE_LIMIT_RETRY_DELAY_MS = 3_500L
         private const val RATE_LIMITED_PLUGIN_ERROR_CODE = "Too many requests (429). Please try again later."
         private val HTTP_429_REGEX = Regex("""\b429\b""")
+
+        /** Retries a chapter-text HTTP 429 once; the backoff is independent of request pacing. */
+        internal suspend fun <T> retryRateLimitedNovelDownload(
+            isRunning: () -> Boolean,
+            onRetry: (Throwable, Long) -> Unit = { _, _ -> },
+            fetch: suspend () -> T,
+        ): T {
+            try {
+                return fetch()
+            } catch (error: Throwable) {
+                if (error is CancellationException || !isRateLimitedNovelDownloadError(error)) throw error
+                onRetry(error, RATE_LIMIT_RETRY_DELAY_MS)
+                delay(RATE_LIMIT_RETRY_DELAY_MS)
+                if (!isRunning()) {
+                    throw CancellationException("Downloader stopped during rate-limit retry")
+                }
+            }
+            return fetch()
+        }
 
         internal fun isRateLimitedNovelDownloadError(error: Throwable): Boolean {
             var current: Throwable? = error

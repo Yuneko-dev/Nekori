@@ -21,8 +21,6 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVE
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsplugin.source.applyJsImageRequestInit
 import eu.kanade.tachiyomi.network.await
-import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
-import eu.kanade.tachiyomi.source.rateLimitHost
 import logcat.LogPriority
 import okhttp3.CacheControl
 import okhttp3.Call
@@ -192,13 +190,7 @@ class MangaCoverFetcher(
 
     private suspend fun executeNetworkRequest(): Response {
         val client = callFactoryLazy.value
-        // Cover thumbnails only ever load while some screen is actually showing them (Browse,
-        // Library, Updates, etc.) - background jobs never render Compose UI, so they never reach
-        // this fetcher. Bypassing rate limiting here matches the same interactive-vs-background
-        // reasoning as MangaViewModel's fetches, just applied to a shared, screen-agnostic
-        // fetcher instead of a single call site.
-        val host = sourceLazy.value.rateLimitHost()
-        val response = InteractiveRateLimitBypass.bypassing(host) { client.newCall(newRequest()).await() }
+        val response = client.newCall(newRequest()).await()
         if (!response.isSuccessful && response.code != HTTP_NOT_MODIFIED) {
             response.close()
             throw IOException(response.message)

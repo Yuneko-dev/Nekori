@@ -5,7 +5,6 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,7 +63,7 @@ class LlmGenerator(
     private fun client(): OkHttpClient {
         val timeoutMs = preferences.translationTimeoutMs().get()
         cachedClient?.takeIf { it.first == timeoutMs }?.let { return it.second }
-        val built = networkHelper.client.withTranslationTimeout(timeoutMs).rateLimitExempt()
+        val built = networkHelper.client.withTranslationTimeout(timeoutMs)
         cachedClient = timeoutMs to built
         return built
     }

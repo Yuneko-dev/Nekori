@@ -42,12 +42,6 @@ object SettingsBrowseScreen : SearchableSettings {
                         preference = sourcePreferences.hideInLibraryItems,
                         title = stringResource(MR.strings.pref_hide_in_library_items),
                     ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = sourcePreferences.pageLoadDelay,
-                        title = stringResource(TDMR.strings.settings_browse_page_load_delay),
-                        subtitle = stringResource(TDMR.strings.settings_browse_page_load_delay_summary),
-                        entries = (0..15).associate { it to "${it}s" }.toMap(),
-                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = sourcePreferences.showPageNumber,
                         title = stringResource(MR.strings.pref_show_page_number),

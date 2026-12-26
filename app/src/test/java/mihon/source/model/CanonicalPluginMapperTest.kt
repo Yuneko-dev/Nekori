@@ -56,12 +56,35 @@ class CanonicalPluginMapperTest {
     }
 
     @Test
+    fun `restart guidance round trips only on setting fields`() {
+        for (flag in listOf(true, false)) {
+            val json = """{"definitions":[
+              {"type":"switch","key":"limit","label":"Limit","defaultValue":false,"requiresRestart":$flag}
+            ],"values":{"limit":false}}"""
+            val inputs = CanonicalPluginMapper.decodeInputs(json, PluginInputSchemaKind.SETTING)
+            assertEquals(flag, inputs.definitions.inputFields().single().requiresRestart)
+            val encoded = CanonicalPluginMapper.encodeInputs(inputs, PluginInputSchemaKind.SETTING)
+            assertEquals(inputs, CanonicalPluginMapper.decodeInputs(encoded, PluginInputSchemaKind.SETTING))
+            assertThrows<IllegalArgumentException> {
+                CanonicalPluginMapper.decodeInputs(json, PluginInputSchemaKind.FILTER)
+            }
+            assertThrows<IllegalArgumentException> {
+                CanonicalPluginMapper.decodeInputs(
+                    json.replace("\"requiresRestart\":$flag", "\"requiresRestart\":\"$flag\""),
+                    PluginInputSchemaKind.SETTING,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `absent metadata stays absent and persistence is only accepted for settings`() {
         val json = """{"definitions":[{"type":"text","key":"k","label":"","defaultValue":""}],"values":{"k":""}}"""
         val inputs = CanonicalPluginMapper.decodeInputs(json, PluginInputSchemaKind.FILTER)
         val field = inputs.definitions.inputFields().single()
         assertNull(field.autocomplete)
         assertNull(field.persistence)
+        assertNull(field.requiresRestart)
         val encoded = CanonicalPluginMapper.encodeInputs(inputs, PluginInputSchemaKind.FILTER)
         assertEquals(
             setOf("type", "key", "label", "defaultValue"),

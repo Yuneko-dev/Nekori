@@ -57,7 +57,6 @@ import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
-import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
@@ -79,7 +78,6 @@ import tachiyomi.domain.chapter.interactor.SearchChapterNames
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.download.service.NovelDownloadPreferences
-import tachiyomi.domain.download.service.RateLimitResolver
 import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.GetReadingSessions
@@ -189,12 +187,10 @@ interface TsundokuGraph {
     val pluginWorkflowSessions: PluginWorkflowSessions
     val quoteManager: QuoteManager
     val quotesPortableMigrator: QuotesPortableMigrator
-    val rateLimitResolver: RateLimitResolver
     val readerBackgroundManager: ReaderBackgroundManager
     val readingSessionRepository: ReadingSessionRepository
     val removeChapters: RemoveChapters
     val removeHistory: RemoveHistory
-    val requestRateLimitPolicy: RequestRateLimitPolicy
     val searchChapterNames: SearchChapterNames
     val searchMangaMetadata: SearchMangaMetadata
     val sensitiveContentPolicy: SensitiveContentPolicy

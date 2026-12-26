@@ -7,8 +7,6 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.network.interceptor.DomainForwardingInterceptor
-import eu.kanade.tachiyomi.network.interceptor.PerHostDynamicRateLimitInterceptor
-import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.markJsPluginOrigin
@@ -28,12 +26,10 @@ class NetworkHelper(
     private val context: Context,
     private val preferences: NetworkPreferences,
     @AppCoroutineScope private val scope: CoroutineScope,
-    rateLimitPolicy: Lazy<RequestRateLimitPolicy>,
 ) {
 
     val cookieJar = AndroidCookieJar()
 
-    val rateLimitInterceptor = PerHostDynamicRateLimitInterceptor(rateLimitPolicy::value)
     val domainForwarding = DomainForwarding(preferences.domainForwarding)
 
     private fun clientBuilder(): OkHttpClient.Builder {
@@ -51,7 +47,6 @@ class NetworkHelper(
             .addInterceptor(DomainForwardingInterceptor(domainForwarding))
             .addInterceptor(UncaughtExceptionInterceptor())
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
-            .addInterceptor(rateLimitInterceptor)
             .addNetworkInterceptor(AdditionalCookieInterceptor())
 
         if (preferences.verboseLogging.get()) {
@@ -100,8 +95,7 @@ class NetworkHelper(
 
     /**
      * Client for plugin-owned chapter media (video segments, embedded/reader images). Applies
-     * plugin-scoped [DomainForwarding] without tagging [JsPluginOrigin], so JS-plugin-only rate
-     * limiting paces Hermes plugin calls without stalling hundreds of media subresource fetches.
+     * plugin-scoped [DomainForwarding] without tagging media as plugin JavaScript traffic.
      */
     val pluginMediaClient: OkHttpClient by lazy { client.markPluginDomainForwarding() }
 

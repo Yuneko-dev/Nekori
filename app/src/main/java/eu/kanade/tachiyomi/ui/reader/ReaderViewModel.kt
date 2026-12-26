@@ -1449,14 +1449,7 @@ class ReaderViewModel(
                 }
             }.take(downloadAheadAmount)
 
-            // The immediate-next chapter is as "wanted now" as the one being read, so it skips
-            // rate limiting like any other interactive fetch. Chapters further into the
-            // speculative read-ahead buffer aren't urgent yet, so they stay throttled normally.
-            downloadManager.downloadChapters(
-                manga,
-                chaptersToDownload,
-                bypassRateLimitChapterIds = setOfNotNull(chaptersToDownload.firstOrNull()?.id),
-            )
+            downloadManager.downloadChapters(manga, chaptersToDownload)
 
             if (allowTranslateAhead) {
                 chaptersToDownload.forEach { chapter ->

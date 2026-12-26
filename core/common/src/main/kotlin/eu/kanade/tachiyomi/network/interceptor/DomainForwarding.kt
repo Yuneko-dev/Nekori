@@ -93,7 +93,7 @@ class DomainForwarding(
 
 internal data class ForwardedOriginHost(val host: String)
 
-/** Marks plugin-owned media/subresource traffic for plugin domain forwarding without JS-only rate limiting. */
+/** Applies plugin domain forwarding to media and subresources fetched outside Hermes. */
 object PluginDomainForwardingOrigin
 
 private class PluginDomainForwardingOriginInterceptor : Interceptor {

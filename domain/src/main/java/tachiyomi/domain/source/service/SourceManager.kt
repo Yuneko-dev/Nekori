@@ -3,7 +3,6 @@ package tachiyomi.domain.source.service
 import eu.kanade.tachiyomi.source.Source
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import tachiyomi.domain.download.service.RateLimitCandidate
 import tachiyomi.domain.source.model.StubSource
 
 interface SourceManager {
@@ -21,9 +20,6 @@ interface SourceManager {
     fun getOrStub(sourceKey: Long): Source
 
     fun getAll(): List<Source>
-
-    /** Installed sources with a base URL for per-host request pacing. */
-    fun getRateLimitCandidates(): List<RateLimitCandidate>
 
     fun getStubSources(): List<StubSource>
 }

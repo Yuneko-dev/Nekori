@@ -71,7 +71,8 @@ test(
         return [];
       },
     };
-    const platform = { registry, cookie, events };
+    const matched = [];
+    const platform = { registry, cookie, events, matched };
     const requireNative = path => {
       assert.ok(path.endsWith('/specs/NativeHostApi'));
       return { default: host };
@@ -154,11 +155,18 @@ test(
       id:'sample', apiVersion:3, name:'Sample', lang:'English', version:'3.0.0',
       baseUrl:'https://base.invalid', assets:{icon:'icon.png'}, hostPermissions:[],
       async resolveBaseUrl(){ log('resolve'); return 'https://active.invalid'; },
+      rateLimits({ settings, baseUrl }) {
+        if (settings.choice !== 'off' || baseUrl !== 'https://active.invalid') throw new Error('Wrong load snapshot');
+        return [{ permits: 2, match: url => {
+          globalThis.__nekoriBridgeTest.matched.push(url.pathname);
+          return true;
+        }}];
+      },
       renderHomepage(){return [{type:'popular'}]},
       getFilters(){return [{type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}]},
       getSettings(){return [
         {type:'text', key:'choice', label:'Choice', defaultValue:'off', persistence:'session'},
-        {type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true}
+        {type:'text', key:'lookup', label:'Lookup', defaultValue:'', autocomplete:true, requiresRestart:true}
       ]},
       details(){return {title:'Test', path:'a', layout:'flat', chapters:[]}},
       async chapter({ctx,path}){
@@ -224,7 +232,13 @@ test(
       (await call('plugin.settings', {}, sessionId)).values.choice,
       'on',
     );
-    assert.equal((await call('plugin.settings')).values.choice, 'off');
+    const settings = await call('plugin.settings');
+    assert.equal(settings.values.choice, 'off');
+    assert.equal(
+      settings.definitions.find(field => field.key === 'lookup')
+        .requiresRestart,
+      true,
+    );
     await call('host.sessionEnd', { sessionId });
     // Advanced currently locks permission controls off. An undeclared cookie/document origin
     // must work through the actual installed package, just as it does for older plugins.
@@ -249,6 +263,8 @@ test(
       hasSignal: true,
     }));
     assert.deepEqual(requests, [...expectedPair, ...expectedPair]);
+    // Only ctx.fetch participates, while the legacy helper still uses the same RN transport.
+    assert.deepEqual(matched, ['/a', '/a']);
     const second = {
       ...first,
       code: source.replace('3.0.0', '3.0.1'),

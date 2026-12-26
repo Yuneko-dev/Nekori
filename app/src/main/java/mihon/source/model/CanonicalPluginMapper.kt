@@ -61,7 +61,10 @@ internal object CanonicalPluginMapper {
         val type = PluginInputKind.entries.firstOrNull { it.wireName == node.inputType() }
             ?: throw IllegalArgumentException("Unknown canonical input type")
         val optional = buildSet {
-            if (kind == PluginInputSchemaKind.SETTING) add("persistence")
+            if (kind == PluginInputSchemaKind.SETTING) {
+                add("persistence")
+                add("requiresRestart")
+            }
             when (type) {
                 PluginInputKind.TEXT, PluginInputKind.MULTITEXT -> add("autocomplete")
                 PluginInputKind.NUMBER, PluginInputKind.RANGE -> addAll(listOf("min", "max", "step"))
@@ -83,6 +86,7 @@ internal object CanonicalPluginMapper {
             max = node["max"]?.number(),
             step = node["step"]?.number(),
             autocomplete = node["autocomplete"]?.boolean(),
+            requiresRestart = node["requiresRestart"]?.boolean(),
             persistence = node["persistence"]?.string()?.let { value ->
                 PluginSettingPersistence.entries.firstOrNull { it.wireName == value }
                     ?: throw IllegalArgumentException("Unknown canonical setting persistence")
@@ -133,6 +137,7 @@ internal object CanonicalPluginMapper {
                             node.step?.let { put("step", finiteNumber(it)) }
                             node.autocomplete?.let { put("autocomplete", it) }
                             node.persistence?.let { put("persistence", it.wireName) }
+                            node.requiresRestart?.let { put("requiresRestart", it) }
                         }
                     }
                 }

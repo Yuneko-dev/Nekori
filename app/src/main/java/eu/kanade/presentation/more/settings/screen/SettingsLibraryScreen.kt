@@ -119,6 +119,7 @@ object SettingsLibraryScreen : SearchableSettings {
         libraryPreferences: LibraryPreferences,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
+        val parallelUpdates by libraryPreferences.parallelSourceUpdates.collectAsState()
 
         val autoUpdateIntervalPref = libraryPreferences.autoUpdateInterval
         val autoUpdateCategoriesPref = libraryPreferences.updateCategories
@@ -189,6 +190,15 @@ object SettingsLibraryScreen : SearchableSettings {
                         excluded = excluded,
                     ),
                     onClick = { showCategoriesDialog = true },
+                ),
+                Preference.PreferenceItem.SliderPreference(
+                    value = parallelUpdates,
+                    valueRange = 1..15,
+                    title = stringResource(TDMR.strings.pref_novel_parallel_updates),
+                    subtitle = stringResource(TDMR.strings.pref_novel_parallel_updates_summary),
+                    valueString = "$parallelUpdates",
+                    onValueChanged = { libraryPreferences.parallelSourceUpdates.set(it) },
+                    preference = libraryPreferences.parallelSourceUpdates,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = libraryPreferences.autoUpdateMetadata,

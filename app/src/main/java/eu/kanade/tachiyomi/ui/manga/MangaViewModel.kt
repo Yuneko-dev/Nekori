@@ -52,12 +52,10 @@ import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.jsplugin.PluginWorkflowSessions
 import eu.kanade.tachiyomi.jsplugin.ScreenPluginWorkflow
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.awaitSource
 import eu.kanade.tachiyomi.source.novel.PagedNovelSource
 import eu.kanade.tachiyomi.source.observeMissingSource
-import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -567,20 +565,14 @@ class MangaViewModel(
         try {
             withIOContext {
                 val source = liveSource(state.source)
-                val host = source.rateLimitHost()
-                // The user is actively looking at this screen waiting on the result - don't
-                // make them sit through the same pacing meant for large unattended batch jobs.
-                val update = InteractiveRateLimitBypass.bypassing(host) {
-                    updateMangaFromRemote(
-                        source = source,
-                        manga = state.manga,
-                        fetchDetails = fetchDetails,
-                        fetchChapters = fetchChapters,
-                        manualFetch = manualFetch,
-                        forceRefresh = forceRefresh,
-                    )
-                }
-                    .getOrThrow()
+                val update = updateMangaFromRemote(
+                    source = source,
+                    manga = state.manga,
+                    fetchDetails = fetchDetails,
+                    fetchChapters = fetchChapters,
+                    manualFetch = manualFetch,
+                    forceRefresh = forceRefresh,
+                ).getOrThrow()
 
                 if (manualFetch) {
                     downloadNewChapters(update.newChapters)

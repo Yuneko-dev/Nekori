@@ -7,7 +7,6 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.App
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
-import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.download.service.RateLimitCandidate
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
@@ -37,7 +35,6 @@ class AndroidSourceManager(
     private val sourceRepository: StubSourceRepository,
     private val downloadManagerLazy: Lazy<DownloadManager>,
     private val jsPluginManager: JsPluginManager,
-    private val networkHelper: NetworkHelper,
     private val localNovelSource: LocalNovelSource,
 ) : SourceManager {
 
@@ -76,12 +73,6 @@ class AndroidSourceManager(
                     }
 
                     sourcesMapFlow.value = mutableMap
-                    // Keeps PerHostDynamicRateLimitInterceptor's per-host state bounded by "hosts
-                    // with a currently installed source" instead of growing for the app's whole
-                    // process lifetime.
-                    networkHelper.rateLimitInterceptor.pruneToHosts(
-                        mutableMap.values.mapNotNullTo(mutableSetOf()) { it.rateLimitHost() },
-                    )
                     _isInitialized.value = complete
                     _isUiReady.value = true
                     if (loggedFirstUiReady.compareAndSet(false, true)) {
@@ -115,16 +106,6 @@ class AndroidSourceManager(
     }
 
     override fun getAll() = sourcesMapFlow.value.values.toList()
-
-    override fun getRateLimitCandidates(): List<RateLimitCandidate> {
-        return sourcesMapFlow.value.values.mapNotNull { source ->
-            val baseUrl = source.rateLimitBaseUrl() ?: return@mapNotNull null
-            RateLimitCandidate(
-                sourceId = source.id,
-                baseUrl = baseUrl,
-            )
-        }
-    }
 
     override fun getStubSources(): List<StubSource> {
         val installedIds = sourcesMapFlow.value.keys

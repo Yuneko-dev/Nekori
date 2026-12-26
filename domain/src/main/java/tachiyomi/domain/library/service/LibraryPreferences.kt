@@ -74,6 +74,8 @@ class LibraryPreferences(
 
     val autoUpdateMetadata: Preference<Boolean> = preferenceStore.getBoolean("auto_update_metadata", false)
 
+    val parallelSourceUpdates: Preference<Int> = preferenceStore.getInt("novel_parallel_updates", 2)
+
     // Experimental: cap how many library entries are loaded into memory at once so very large
     // libraries (100k+) don't exhaust the heap. A limit <= 0 means "load everything" (default).
     val experimentalLibraryPagination: Preference<Boolean> =
@@ -81,8 +83,6 @@ class LibraryPreferences(
 
     val experimentalLibraryPageSize: Preference<Int> =
         preferenceStore.getInt("pref_experimental_library_page_size", 300)
-
-    val autoUpdateThrottle: Preference<Int> = preferenceStore.getInt("pref_library_update_throttle_ms", 3000)
 
     val showContinueReadingButton: Preference<Boolean> = preferenceStore.getBoolean(
         "display_continue_reading_button",

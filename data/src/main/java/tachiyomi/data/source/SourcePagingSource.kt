@@ -6,7 +6,6 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +51,6 @@ abstract class BaseSourcePagingSource(
 ) : SourcePagingSource() {
 
     private val seenManga = hashSetOf<String>()
-    private var lastLoadTime = 0L
 
     // Track highest page loaded for UI display
     private var highestPageLoaded = 0
@@ -71,22 +69,11 @@ abstract class BaseSourcePagingSource(
         val page = params.key ?: 1
 
         return try {
-            // Apply page load delay if page > 1 and delay is configured
-            if (page > 1 && Companion.pageLoadDelayMs > 0) {
-                val timeSinceLastLoad = System.currentTimeMillis() - lastLoadTime
-                val remainingDelay = Companion.pageLoadDelayMs - timeSinceLastLoad
-                if (remainingDelay > 0) {
-                    delay(remainingDelay)
-                }
-            }
-
-            val startTime = System.currentTimeMillis()
             val mangasPage = withIOContext {
                 requestNextPage(page.toInt())
                     .takeIf { it.mangas.isNotEmpty() }
                     ?: throw NoResultsException()
             }
-            lastLoadTime = System.currentTimeMillis()
 
             // Update global page tracker only if this paging source is still current
             if (myGeneration == generation.get() && page.toInt() > highestPageLoaded) {
@@ -123,9 +110,6 @@ abstract class BaseSourcePagingSource(
     }
 
     companion object {
-        // Page load delay in milliseconds (can be updated from UI preferences)
-        var pageLoadDelayMs = 0L
-
         // Generation counter — incremented on every pager reset so stale paging
         // sources (from a previous listing/filter) don't update the shared counter.
         private val generation = AtomicInteger(0)

@@ -69,6 +69,7 @@ sealed interface PluginInputNode {
         val step: Double? = null,
         val autocomplete: Boolean? = null,
         val persistence: PluginSettingPersistence? = null,
+        val requiresRestart: Boolean? = null,
     ) : PluginInputNode
 }
 

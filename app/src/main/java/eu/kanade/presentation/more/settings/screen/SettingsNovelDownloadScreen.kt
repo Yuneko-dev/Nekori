@@ -1,53 +1,21 @@
 package eu.kanade.presentation.more.settings.screen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastMap
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.TriStateListDialog
-import eu.kanade.tachiyomi.source.CatalogueSource
-import eu.kanade.tachiyomi.source.filterUserEnabled
 import mihon.app.di.appGraph
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
-import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.SourceOverride
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -59,8 +27,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     @Suppress("unused")
     private fun readResolve(): Any = this
 
-    private const val LOW_DELAY_THRESHOLD_MS = 3000
-
     override val supportsReset: Boolean get() = true
 
     @Composable
@@ -68,14 +34,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         val context = LocalContext.current
         val prefs = remember(context) { context.appGraph.novelDownloadPreferences }
         return listOf(
-            prefs.requestDelay(),
-            prefs.requestJitter(),
-            prefs.requestPermits(),
             prefs.parallelNovelDownloads(),
             prefs.maxImageSizeKb(),
             prefs.imageCompressionQuality(),
-            prefs.parallelNovelUpdates(),
-            prefs.parallelMassImport(),
         )
     }
 
@@ -91,57 +52,16 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         val categories by getCategories.subscribe().collectAsState(initial = emptyList())
         val novelCategories = categories.filter { it.contentType != Category.CONTENT_TYPE_MANGA }
 
-        // Dialog state for per-extension overrides
-        var showOverridesDialog by remember { mutableStateOf(false) }
-        var showAddOverrideDialog by remember { mutableStateOf(false) }
-        var editingOverride by remember { mutableStateOf<SourceOverride?>(null) }
-
-        if (showOverridesDialog) {
-            PerExtensionOverridesDialog(
-                prefs = novelDownloadPreferences,
-                onDismissRequest = { showOverridesDialog = false },
-                onAddNew = {
-                    editingOverride = null
-                    showAddOverrideDialog = true
-                },
-                onEdit = { override ->
-                    editingOverride = override
-                    showAddOverrideDialog = true
-                },
-            )
-        }
-
-        if (showAddOverrideDialog) {
-            AddEditOverrideDialog(
-                prefs = novelDownloadPreferences,
-                existing = editingOverride,
-                onDismissRequest = {
-                    showAddOverrideDialog = false
-                    editingOverride = null
-                },
-                onSaved = {
-                    showAddOverrideDialog = false
-                    editingOverride = null
-                    // Reopen the overrides dialog to show updated list
-                    showOverridesDialog = true
-                },
-            )
-        }
-
         return listOf(
             Preference.PreferenceItem.SwitchPreference(
                 preference = novelDownloadPreferences.downloadOnlyOverWifi,
                 title = stringResource(MR.strings.connected_to_wifi),
             ),
-            getRequestThrottlingGroup(novelDownloadPreferences),
             getDownloadSettingsGroup(novelDownloadPreferences),
             getImageEmbeddingGroup(novelDownloadPreferences),
             getDeleteChaptersGroup(novelDownloadPreferences, novelCategories),
             getAutoDownloadGroup(novelDownloadPreferences, novelCategories),
             getDownloadAheadGroup(novelDownloadPreferences),
-            getUpdateSettingsGroup(novelDownloadPreferences),
-            getMassImportSettingsGroup(novelDownloadPreferences),
-            getPerExtensionGroup(novelDownloadPreferences) { showOverridesDialog = true },
         )
     }
 
@@ -255,80 +175,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     )
 
     @Composable
-    private fun getRequestThrottlingGroup(
-        prefs: NovelDownloadPreferences,
-    ): Preference.PreferenceGroup {
-        val enabled = prefs.enableRequestThrottling().collectAsState().value
-        val downloadsOnly = prefs.throttleDownloadsOnly().collectAsState().value
-        val requestDelay = prefs.requestDelay().collectAsState().value
-        val requestJitter = prefs.requestJitter().collectAsState().value
-        val requestPermits = prefs.requestPermits().collectAsState().value
-
-        val lowDelayWarning = if (requestDelay < LOW_DELAY_THRESHOLD_MS && enabled) {
-            stringResource(TDMR.strings.pref_novel_low_delay_warning)
-        } else {
-            ""
-        }
-
-        return Preference.PreferenceGroup(
-            title = stringResource(TDMR.strings.pref_novel_request_throttling_category),
-            preferenceItems = listOfNotNull(
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = prefs.enableRequestThrottling(),
-                    title = stringResource(TDMR.strings.pref_novel_request_throttling),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_throttling_summary),
-                ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = prefs.throttleJsPluginOnly(),
-                    title = stringResource(TDMR.strings.pref_novel_request_throttling_js_only),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_throttling_js_only_summary),
-                    enabled = enabled && !downloadsOnly,
-                ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = prefs.throttleDownloadsOnly(),
-                    title = stringResource(TDMR.strings.pref_novel_request_throttling_downloads_only),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_throttling_downloads_only_summary),
-                    enabled = enabled,
-                ),
-                if (enabled && downloadsOnly) {
-                    Preference.PreferenceItem.InfoPreference(
-                        stringResource(TDMR.strings.pref_novel_request_throttling_downloads_only_info),
-                    )
-                } else {
-                    null
-                },
-                Preference.PreferenceItem.SliderPreference(
-                    value = requestPermits,
-                    valueRange = 1..20,
-                    title = stringResource(TDMR.strings.pref_novel_request_permits),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_permits_summary),
-                    valueString = "$requestPermits",
-                    onValueChanged = { prefs.requestPermits().set(it) },
-                    enabled = enabled,
-                ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = requestDelay,
-                    valueRange = 0..120000 step 1000,
-                    title = stringResource(TDMR.strings.pref_novel_request_delay),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_delay_summary) + lowDelayWarning,
-                    valueString = "${requestDelay}ms",
-                    onValueChanged = { prefs.requestDelay().set(it) },
-                    enabled = enabled,
-                ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = requestJitter,
-                    valueRange = 0..10000 step 1000,
-                    title = stringResource(TDMR.strings.pref_novel_request_jitter),
-                    subtitle = stringResource(TDMR.strings.pref_novel_request_jitter_summary),
-                    valueString = "0-${requestJitter}ms",
-                    onValueChanged = { prefs.requestJitter().set(it) },
-                    enabled = enabled,
-                ),
-            ),
-        )
-    }
-
-    @Composable
     private fun getDownloadSettingsGroup(
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
@@ -420,333 +266,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     enabled = enabled,
                 ),
             ),
-        )
-    }
-
-    @Composable
-    private fun getUpdateSettingsGroup(
-        prefs: NovelDownloadPreferences,
-    ): Preference.PreferenceGroup {
-        val parallelUpdates = prefs.parallelNovelUpdates().collectAsState().value
-
-        return Preference.PreferenceGroup(
-            title = stringResource(MR.strings.pref_category_library_update),
-            preferenceItems = listOf(
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = prefs.enableUpdateStaggering(),
-                    title = stringResource(TDMR.strings.pref_novel_update_stagger),
-                    subtitle = stringResource(TDMR.strings.pref_novel_update_staggersummary),
-                ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = parallelUpdates,
-                    valueRange = 1..15,
-                    title = stringResource(TDMR.strings.pref_novel_parallel_updates),
-                    subtitle = stringResource(TDMR.strings.pref_novel_parallel_updates_summary),
-                    valueString = "$parallelUpdates",
-                    onValueChanged = { prefs.parallelNovelUpdates().set(it) },
-                ),
-            ),
-        )
-    }
-
-    @Composable
-    private fun getMassImportSettingsGroup(
-        prefs: NovelDownloadPreferences,
-    ): Preference.PreferenceGroup {
-        return Preference.PreferenceGroup(
-            title = stringResource(TDMR.strings.pref_novel_mass_import_category),
-            preferenceItems = listOf(
-                Preference.PreferenceItem.SliderPreference(
-                    value = prefs.parallelMassImport().collectAsState().value,
-                    valueRange = 1..30,
-                    title = stringResource(TDMR.strings.pref_novel_concurrent_imports),
-                    subtitle = stringResource(TDMR.strings.pref_novel_concurrent_imports_summary),
-                    valueString = "${prefs.parallelMassImport().collectAsState().value}",
-                    onValueChanged = { prefs.parallelMassImport().set(it) },
-                ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = prefs.skipSourceIfFailedXTimes().collectAsState().value,
-                    valueRange = 0..20,
-                    title = stringResource(TDMR.strings.skip_source_on_consecutive_errors),
-                    subtitle = stringResource(TDMR.strings.skip_source_on_consecutive_errors_description),
-                    valueString = if (prefs.skipSourceIfFailedXTimes().collectAsState().value ==
-                        0
-                    ) {
-                        stringResource(MR.strings.disabled)
-                    } else {
-                        "After ${prefs.skipSourceIfFailedXTimes().collectAsState().value} errors"
-                    },
-                    onValueChanged = { prefs.skipSourceIfFailedXTimes().set(it) },
-                ),
-            ),
-        )
-    }
-
-    @Composable
-    private fun getPerExtensionGroup(
-        prefs: NovelDownloadPreferences,
-        onManageClick: () -> Unit,
-    ): Preference.PreferenceGroup {
-        val overrides = remember(prefs.sourceOverrides().collectAsState().value) {
-            prefs.getAllSourceOverrides()
-        }
-        return Preference.PreferenceGroup(
-            title = stringResource(TDMR.strings.settings_download_per_extension_overrides),
-            preferenceItems = listOf(
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(TDMR.strings.settings_download_manage_source_overrides),
-                    subtitle = stringResource(
-                        TDMR.strings.settings_download_overrides_configured_count,
-                        overrides.size,
-                    ),
-                    onClick = onManageClick,
-                ),
-                Preference.PreferenceItem.InfoPreference(
-                    title = stringResource(TDMR.strings.settings_download_overrides_info),
-                ),
-            ),
-        )
-    }
-
-    @Composable
-    private fun PerExtensionOverridesDialog(
-        prefs: NovelDownloadPreferences,
-        onDismissRequest: () -> Unit,
-        onAddNew: () -> Unit,
-        onEdit: (SourceOverride) -> Unit,
-    ) {
-        val context = LocalContext.current
-        val sourceManager = remember(context) { context.appGraph.sourceManager }
-        val overrides = remember(prefs.sourceOverrides().collectAsState().value) {
-            prefs.getAllSourceOverrides().sortedWith(
-                compareBy(String.CASE_INSENSITIVE_ORDER) { override ->
-                    sourceManager.get(override.sourceId)?.name ?: "zzz_${override.sourceId}"
-                },
-            )
-        }
-
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            title = { Text(stringResource(TDMR.strings.settings_download_per_extension_overrides)) },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (overrides.isEmpty()) {
-                        Text(
-                            "No overrides configured. Tap + to add one.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp),
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 400.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(overrides, key = { it.sourceId }) { override ->
-                                val sourceName = sourceManager.get(override.sourceId)?.name
-                                    ?: "Unknown (#${override.sourceId})"
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(sourceName, style = MaterialTheme.typography.bodyMedium)
-                                        val details = buildList {
-                                            override.permits?.let { add("Permits: $it") }
-                                            override.delayMillis?.let { add("Delay: ${it}ms") }
-                                            override.jitterMillis?.let { add("Jitter: 0-${it}ms") }
-                                        }.joinToString(", ")
-                                        if (details.isNotEmpty()) {
-                                            Text(
-                                                details,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { onEdit(override) }) {
-                                        Icon(
-                                            Icons.Outlined.Edit,
-                                            contentDescription = stringResource(MR.strings.action_edit),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                    IconButton(onClick = { prefs.removeSourceOverride(override.sourceId) }) {
-                                        Icon(
-                                            Icons.Outlined.Delete,
-                                            contentDescription = stringResource(MR.strings.action_delete),
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                                HorizontalDivider()
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onDismissRequest()
-                    onAddNew()
-                }) {
-                    Text(stringResource(TDMR.strings.settings_download_add_override))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissRequest) {
-                    Text(stringResource(MR.strings.action_close))
-                }
-            },
-        )
-    }
-
-    @Composable
-    private fun AddEditOverrideDialog(
-        prefs: NovelDownloadPreferences,
-        existing: SourceOverride?,
-        onDismissRequest: () -> Unit,
-        onSaved: () -> Unit,
-    ) {
-        val context = LocalContext.current
-        val sourceManager = remember(context) { context.appGraph.sourceManager }
-        val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
-        val novelSources = remember {
-            val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource }
-            val enabled = all.filterUserEnabled(sourcePreferences)
-            val existingSource = existing?.let { override -> all.find { it.id == override.sourceId } }
-            (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        }
-
-        var selectedSourceId by remember { mutableStateOf(existing?.sourceId ?: 0L) }
-        var delayMillis by remember { mutableIntStateOf((existing?.delayMillis ?: 3000).coerceAtLeast(0)) }
-        var jitterMillis by remember { mutableIntStateOf(existing?.jitterMillis ?: 1000) }
-        var permits by remember { mutableIntStateOf(existing?.permits ?: 1) }
-        var sourceExpanded by remember { mutableStateOf(false) }
-
-        val selectedSourceName = novelSources.find { it.id == selectedSourceId }?.name
-            ?: if (selectedSourceId != 0L) "Source #$selectedSourceId" else "Select source..."
-
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            title = {
-                Text(
-                    if (existing != null) {
-                        stringResource(TDMR.strings.settings_download_edit_override)
-                    } else {
-                        stringResource(TDMR.strings.settings_download_add_override)
-                    },
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 450.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // Source picker
-                    Text(
-                        stringResource(TDMR.strings.settings_download_extension_label),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Box {
-                        OutlinedButton(
-                            onClick = { sourceExpanded = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = existing == null, // Can't change source when editing
-                        ) {
-                            Text(
-                                selectedSourceName,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = sourceExpanded,
-                            onDismissRequest = { sourceExpanded = false },
-                        ) {
-                            novelSources.forEach { source ->
-                                DropdownMenuItem(
-                                    text = { Text(source.name) },
-                                    onClick = {
-                                        selectedSourceId = source.id
-                                        sourceExpanded = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    // Requests before delay
-                    Text(
-                        "Requests before delay: $permits",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Slider(
-                        value = permits.toFloat(),
-                        onValueChange = { permits = it.toInt() },
-                        valueRange = 1f..20f,
-                        steps = 18,
-                    )
-
-                    // Base delay
-                    Text(
-                        "Request delay: ${delayMillis}ms",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Slider(
-                        value = delayMillis.toFloat(),
-                        onValueChange = { delayMillis = it.toInt() },
-                        valueRange = 0f..30000f,
-                        steps = 29,
-                    )
-
-                    // Random jitter
-                    Text(
-                        "Random jitter: 0-${jitterMillis}ms",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Slider(
-                        value = jitterMillis.toFloat(),
-                        onValueChange = { jitterMillis = it.toInt() },
-                        valueRange = 0f..5000f,
-                        steps = 9,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = selectedSourceId != 0L,
-                    onClick = {
-                        prefs.setSourceOverride(
-                            SourceOverride(
-                                sourceId = selectedSourceId,
-                                delayMillis = delayMillis,
-                                jitterMillis = jitterMillis,
-                                permits = permits,
-                                enabled = true,
-                            ),
-                        )
-                        onSaved()
-                    },
-                ) {
-                    Text(stringResource(MR.strings.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissRequest) {
-                    Text(stringResource(MR.strings.action_cancel))
-                }
-            },
         )
     }
 }

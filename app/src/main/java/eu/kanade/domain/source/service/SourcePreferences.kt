@@ -100,8 +100,6 @@ class SourcePreferences(
         false,
     )
 
-    val pageLoadDelay: Preference<Int> = preferenceStore.getInt("page_load_delay", 0)
-
     val showPageNumber: Preference<Boolean> = preferenceStore.getBoolean("show_page_number", false)
 
     val skipCoverLoading: Preference<Boolean> = preferenceStore.getBoolean("skip_cover_loading", false)

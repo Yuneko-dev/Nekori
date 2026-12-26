@@ -71,6 +71,7 @@ import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import java.io.File
@@ -179,9 +180,38 @@ object SettingsAdvancedScreen : SearchableSettings {
     private fun getMassImportGroup(
         novelDownloadPreferences: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
+        val concurrentImports by novelDownloadPreferences.parallelMassImport().collectAsState()
+        val sourceFailureThreshold by novelDownloadPreferences.skipSourceIfFailedXTimes().collectAsState()
+
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_category_mass_import),
             preferenceItems = listOf(
+                Preference.PreferenceItem.SliderPreference(
+                    value = concurrentImports,
+                    valueRange = 1..30,
+                    title = stringResource(TDMR.strings.pref_novel_concurrent_imports),
+                    subtitle = stringResource(TDMR.strings.pref_novel_concurrent_imports_summary),
+                    valueString = "$concurrentImports",
+                    onValueChanged = { novelDownloadPreferences.parallelMassImport().set(it) },
+                    preference = novelDownloadPreferences.parallelMassImport(),
+                ),
+                Preference.PreferenceItem.SliderPreference(
+                    value = sourceFailureThreshold,
+                    valueRange = 0..20,
+                    title = stringResource(TDMR.strings.skip_source_on_consecutive_errors),
+                    subtitle = stringResource(TDMR.strings.skip_source_on_consecutive_errors_description),
+                    valueString = if (sourceFailureThreshold == 0) {
+                        stringResource(MR.strings.disabled)
+                    } else {
+                        pluralStringResource(
+                            TDMR.plurals.mass_import_skip_source_after_errors,
+                            count = sourceFailureThreshold,
+                            sourceFailureThreshold,
+                        )
+                    },
+                    onValueChanged = { novelDownloadPreferences.skipSourceIfFailedXTimes().set(it) },
+                    preference = novelDownloadPreferences.skipSourceIfFailedXTimes(),
+                ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = novelDownloadPreferences.massImportSeparateFilePerBatch(),
                     title = stringResource(TDMR.strings.pref_mass_import_separate_file_per_batch),
@@ -777,14 +807,6 @@ object SettingsAdvancedScreen : SearchableSettings {
                     onClick = {
                         userAgentPref.delete()
                         context.toast(MR.strings.requires_app_restart)
-                    },
-                ),
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(TDMR.strings.pref_clear_rate_limit_history),
-                    subtitle = stringResource(TDMR.strings.pref_clear_rate_limit_history_summary),
-                    onClick = {
-                        networkHelper.rateLimitInterceptor.clearState()
-                        context.toast(TDMR.strings.rate_limit_history_cleared)
                     },
                 ),
             ),

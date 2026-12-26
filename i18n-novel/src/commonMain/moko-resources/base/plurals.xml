@@ -23,4 +23,8 @@
         <item quantity="one">Queued %d chapter for translation</item>
         <item quantity="other">Queued %d chapters for translation</item>
     </plurals>
+    <plurals name="mass_import_skip_source_after_errors">
+        <item quantity="one">After %d error</item>
+        <item quantity="other">After %d errors</item>
+    </plurals>
 </resources>

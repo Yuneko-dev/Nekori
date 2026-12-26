@@ -5,7 +5,6 @@ import android.content.pm.ServiceInfo
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -24,13 +23,9 @@ import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
-import eu.kanade.tachiyomi.network.interceptor.BackgroundRateLimitGuard
-import eu.kanade.tachiyomi.network.interceptor.withRateLimitWaitUpdates
 import eu.kanade.tachiyomi.source.awaitInitialized
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
-import eu.kanade.tachiyomi.source.rateLimitHost
-import eu.kanade.tachiyomi.util.lang.chop
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
@@ -60,7 +55,6 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.NoChaptersException
-import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.DEVICE_CHARGING
@@ -85,8 +79,6 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
-import kotlin.math.max
-import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -104,7 +96,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
     private val fetchInterval: FetchInterval get() = context.appGraph.fetchInterval
     private val filterChaptersForDownload: FilterChaptersForDownload get() = context.appGraph.filterChaptersForDownload
     private val updateMangaFromRemote: UpdateMangaFromRemote get() = context.appGraph.updateMangaFromRemote
-    private val novelDownloadPreferences: NovelDownloadPreferences get() = context.appGraph.novelDownloadPreferences
     private val libraryUpdateStatus: LibraryUpdateStatus get() = context.appGraph.libraryUpdateStatus
 
     private val notifier by lazy { context.appGraph.libraryUpdateNotifier }
@@ -357,8 +348,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
      * @return an observable delivering the progress of each update.
      */
     private suspend fun updateChapterList() {
-        val defaultSemaphore = Semaphore(5)
-        val novelSemaphore = Semaphore(max(1, novelDownloadPreferences.parallelNovelUpdates().get()))
+        val semaphore = Semaphore(libraryPreferences.parallelSourceUpdates.get().coerceIn(1, 15))
         val progressCount = AtomicInt(0)
         val currentlyUpdatingManga = CopyOnWriteArrayList<Manga>()
         val newUpdates = CopyOnWriteArrayList<Pair<Manga, Array<Chapter>>>()
@@ -367,8 +357,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         val libraryCacheUpdates = ConcurrentHashMap<Long, (Manga) -> Manga>()
         val timeZone = TimeZone.currentSystemDefault()
         val fetchWindow = fetchInterval.getWindow(Clock.System.now().toLocalDateTime(timeZone).date, timeZone)
-        val globalUpdateThrottlingMs = libraryPreferences.autoUpdateThrottle.get().toLong()
-        val updateStagger = novelDownloadPreferences.enableUpdateStaggering().get()
 
         coroutineScope {
             mangaToUpdate.groupBy { it.manga.source }.values
@@ -376,96 +364,58 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 .sortedByDescending { it.size }
                 .map { mangaInSource ->
                     async {
-                        val source = sourceManager.get(mangaInSource.first().manga.source)
-                        val host = source.rateLimitHost()
-                        val semaphore = if (source?.isNovelSource == true) novelSemaphore else defaultSemaphore
-
-                        // Novel sources are paced per-request by the shared OkHttp client's
-                        // rate-limit interceptor now, not here. Non-novel sources keep the
-                        // existing global library-update throttle.
-                        val updateThrottlingMs = if (source?.isNovelSource == true) {
-                            0L
-                        } else {
-                            globalUpdateThrottlingMs
-                        }
-
                         semaphore.withPermit {
-                            mangaInSource.forEachIndexed { index, libraryManga ->
+                            mangaInSource.forEach { libraryManga ->
                                 val manga = libraryManga.manga
                                 ensureActive()
 
                                 // Check memory pressure before each manga update
                                 checkMemoryPressure()
 
-                                // Apply an additional delay of 3-8 minutes every 5 sources
-                                if ((index + 1) % 5 == 0 && updateStagger) {
-                                    // Randomly select minutes, convert to ms
-                                    // Add a random number to appear more typical
-                                    val stagger = (Random.nextLong(3, 8) * 60000L) + Random.nextLong(23, 999)
-                                    Log.d("LibraryUpdate", "Staggering for ${stagger}ms")
-                                    delay(stagger)
-                                }
-
-                                Log.v("LibraryUpdate", "Index $index throttle $updateThrottlingMs")
-                                // Apply per-source throttling: delay only between updates from SAME source
-                                if (index > 0 && updateThrottlingMs != 0L) {
-                                    Log.d("LibraryUpdate", "Throttling for ${updateThrottlingMs}ms")
-                                    delay(updateThrottlingMs)
-                                }
-
                                 // Don't continue to update if manga is not in library
                                 if (!getManga.isFavorite(manga.id)) {
-                                    return@forEachIndexed
+                                    return@forEach
                                 }
 
                                 withUpdateNotification(
                                     currentlyUpdatingManga,
                                     progressCount,
                                     manga,
-                                    host,
                                 ) {
-                                    // Scoped to just the actual network-triggering work, not the
-                                    // surrounding staggering delays/notification bookkeeping - an
-                                    // interactive fetch on this host between manga (e.g. during a
-                                    // multi-minute staggering pause) should still get the fast
-                                    // path, not pay for a background job that isn't even making
-                                    // requests right now.
-                                    BackgroundRateLimitGuard.active(host) {
-                                        try {
-                                            val update = updateManga(manga, fetchWindow, libraryCacheUpdates)
+                                    try {
+                                        val update = updateManga(manga, fetchWindow, libraryCacheUpdates)
 
-                                            if (update.manga.favorite && update.newChapters.isNotEmpty()) {
-                                                val newChapters = update.newChapters
-                                                    .sortedByDescending { it.sourceOrder }
-                                                val chaptersToDownload =
-                                                    filterChaptersForDownload.await(manga, newChapters)
+                                        if (update.manga.favorite && update.newChapters.isNotEmpty()) {
+                                            val newChapters = update.newChapters
+                                                .sortedByDescending { it.sourceOrder }
+                                            val chaptersToDownload =
+                                                filterChaptersForDownload.await(manga, newChapters)
 
-                                                if (chaptersToDownload.isNotEmpty()) {
-                                                    downloadChapters(manga, chaptersToDownload)
-                                                    hasDownloads.store(true)
-                                                }
-
-                                                synchronized(libraryPreferences.newUpdatesCount) {
-                                                    libraryPreferences.newUpdatesCount.getAndSet {
-                                                        it + newChapters.size
-                                                    }
-                                                }
-
-                                                newUpdates.add(update.manga to newChapters.toTypedArray())
+                                            if (chaptersToDownload.isNotEmpty()) {
+                                                downloadChapters(manga, chaptersToDownload)
+                                                hasDownloads.store(true)
                                             }
-                                        } catch (e: Throwable) {
-                                            val errorMessage = when (e) {
-                                                is NoChaptersException -> context.stringResource(
-                                                    MR.strings.no_chapters_error,
-                                                )
-                                                // failedUpdates will already have the source, don't need to copy it into the message
-                                                is SourceNotInstalledException -> context.stringResource(
-                                                    MR.strings.loader_not_implemented_error,
-                                                )
-                                                else -> e.message
+
+                                            synchronized(libraryPreferences.newUpdatesCount) {
+                                                libraryPreferences.newUpdatesCount.getAndSet {
+                                                    it + newChapters.size
+                                                }
                                             }
-                                            failedUpdates.add(manga to errorMessage)
+
+                                            newUpdates.add(update.manga to newChapters.toTypedArray())
                                         }
+                                    } catch (e: Throwable) {
+                                        val errorMessage = when (e) {
+                                            is NoChaptersException -> context.stringResource(
+                                                MR.strings.no_chapters_error,
+                                            )
+                                            // failedUpdates will already have the source, don't need to copy it into the message
+                                            is SourceNotInstalledException -> context.stringResource(
+                                                MR.strings.loader_not_implemented_error,
+                                            )
+                                            else -> e.message
+                                        }
+                                        failedUpdates.add(manga to errorMessage)
                                     }
                                 }
                             }
@@ -543,7 +493,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         updatingManga: CopyOnWriteArrayList<Manga>,
         completed: AtomicInt,
         manga: Manga,
-        host: String?,
         block: suspend () -> Unit,
     ) = coroutineScope {
         ensureActive()
@@ -555,22 +504,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             mangaToUpdate.size,
         )
 
-        withRateLimitWaitUpdates(
-            host = host,
-            onWaitChanged = { remainingMillis ->
-                val waitingMessage = remainingMillis?.let {
-                    "Waiting %.1fs for rate limit (${manga.title.chop(30)})".format(it / 1000.0)
-                }
-                notifier.showProgressNotification(
-                    updatingManga,
-                    completed.load(),
-                    mangaToUpdate.size,
-                    waitingMessage,
-                )
-            },
-        ) {
-            block()
-        }
+        block()
 
         ensureActive()
 

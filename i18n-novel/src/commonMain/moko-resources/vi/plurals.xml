@@ -15,4 +15,7 @@
     <plurals name="translation_queued">
         <item quantity="other">Đã xếp %d chương vào hàng đợi dịch</item>
     </plurals>
+    <plurals name="mass_import_skip_source_after_errors">
+        <item quantity="other">Sau %d lỗi</item>
+    </plurals>
 </resources>

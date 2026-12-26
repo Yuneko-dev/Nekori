@@ -10,6 +10,28 @@ import java.util.Locale
 
 class PluginInputDraftsTest {
     @Test
+    fun `number fields show whole values without losing fractional or small values`() {
+        assertEquals("0", 0.0.pluginNumberText())
+        assertEquals("0", (-0.0).pluginNumberText())
+        assertEquals("10000000", 1e7.pluginNumberText())
+        assertEquals("-1.25", (-1.25).pluginNumberText())
+        assertEquals("0.000001", 1e-6.pluginNumberText())
+    }
+
+    @Test
+    fun `integer keyboard follows the step and its origin not the current value`() {
+        val field = range().copy(type = PluginInputKind.NUMBER, min = null, max = null, step = 1.0)
+        assertTrue(field.wholeNumbersOnly)
+        assertTrue(field.copy(min = -1.0, step = 2.0).wholeNumbersOnly)
+        assertFalse(field.copy(step = null).wholeNumbersOnly)
+        assertFalse(field.copy(step = 0.5).wholeNumbersOnly)
+        val shifted = field.copy(min = 0.5)
+        assertFalse(shifted.wholeNumbersOnly)
+        assertEquals(1.5, PluginNumberDraft("1,5").candidate(shifted, Locale.FRANCE)!!.value)
+        assertNull(PluginNumberDraft("1.5").candidate(field))
+    }
+
+    @Test
     fun `editing a token keeps its position and untouched source values intact`() {
         val tokens = persistentListOf("start", " opaque\n id ", "end")
         assertEquals(tokens, commitPluginToken(tokens, 1, " opaque\n id "))

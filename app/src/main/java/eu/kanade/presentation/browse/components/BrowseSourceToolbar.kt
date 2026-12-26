@@ -3,7 +3,6 @@ package eu.kanade.presentation.browse.components
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -17,12 +16,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -34,7 +31,6 @@ import eu.kanade.presentation.components.RadioMenuItem
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
-import mihon.app.di.appGraph
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -171,10 +167,16 @@ fun BrowseSourceToolbar(
         var endPageInput by remember(showPageJumpDialog) { mutableStateOf("") }
         var showRangeMode by remember { mutableStateOf(false) }
 
-        // Get current delay from preferences
-        val context = LocalContext.current
-        val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
-        var currentDelay by remember { mutableIntStateOf(sourcePreferences.pageLoadDelay.get()) }
+        fun submitPageJump() {
+            val start = pageInput.toIntOrNull()?.takeIf { it > 0 } ?: return
+            if (showRangeMode) {
+                val end = endPageInput.toIntOrNull()?.takeIf { it >= start } ?: return
+                onPageRangeLoad?.invoke(start, end) ?: onPageJump?.invoke(start)
+            } else {
+                onPageJump?.invoke(start) ?: onPageRangeLoad?.invoke(start, start)
+            }
+            showPageJumpDialog = false
+        }
 
         AlertDialog(
             onDismissRequest = { showPageJumpDialog = false },
@@ -211,18 +213,7 @@ fun BrowseSourceToolbar(
                             keyboardType = KeyboardType.Number,
                             imeAction = if (showRangeMode) ImeAction.Next else ImeAction.Go,
                         ),
-                        keyboardActions = KeyboardActions(
-                            onGo = {
-                                if (!showRangeMode) {
-                                    pageInput.toIntOrNull()?.let { page ->
-                                        if (page > 0) {
-                                            onPageJump?.invoke(page) ?: onPageRangeLoad?.invoke(page, page)
-                                            showPageJumpDialog = false
-                                        }
-                                    }
-                                }
-                            },
-                        ),
+                        keyboardActions = KeyboardActions(onGo = { if (!showRangeMode) submitPageJump() }),
                         singleLine = true,
                     )
 
@@ -236,42 +227,8 @@ fun BrowseSourceToolbar(
                                 keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Go,
                             ),
-                            keyboardActions = KeyboardActions(
-                                onGo = {
-                                    val startPage = pageInput.toIntOrNull()
-                                    val endPage = endPageInput.toIntOrNull()
-                                    if (startPage != null && endPage != null && startPage > 0 && endPage >= startPage) {
-                                        sourcePreferences.pageLoadDelay.set(currentDelay)
-                                        if (onPageRangeLoad != null) {
-                                            onPageRangeLoad(startPage, endPage)
-                                        } else {
-                                            onPageJump?.invoke(startPage)
-                                        }
-                                        showPageJumpDialog = false
-                                    }
-                                },
-                            ),
+                            keyboardActions = KeyboardActions(onGo = { submitPageJump() }),
                             singleLine = true,
-                        )
-
-                        // Pagination delay slider
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = stringResource(TDMR.strings.browse_page_jump_pagination_delay, currentDelay),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        androidx.compose.material3.Slider(
-                            value = currentDelay.toFloat(),
-                            onValueChange = { currentDelay = it.toInt() },
-                            valueRange = 0f..20f,
-                            steps = 9,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        )
-
-                        Text(
-                            text = stringResource(TDMR.strings.browse_page_jump_delay_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 4.dp),
                         )
                     }
 
@@ -289,31 +246,7 @@ fun BrowseSourceToolbar(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (showRangeMode) {
-                            val startPage = pageInput.toIntOrNull()
-                            val endPage = endPageInput.toIntOrNull()
-                            if (startPage != null && endPage != null && startPage > 0 && endPage >= startPage) {
-                                // Save delay preference when loading range
-                                sourcePreferences.pageLoadDelay.set(currentDelay)
-                                if (onPageRangeLoad != null) {
-                                    onPageRangeLoad(startPage, endPage)
-                                } else {
-                                    onPageJump?.invoke(startPage)
-                                }
-                                showPageJumpDialog = false
-                            }
-                        } else {
-                            pageInput.toIntOrNull()?.let { page ->
-                                if (page > 0) {
-                                    onPageJump?.invoke(page) ?: onPageRangeLoad?.invoke(page, page)
-                                    showPageJumpDialog = false
-                                }
-                            }
-                        }
-                    },
-                ) {
+                TextButton(onClick = { submitPageJump() }) {
                     Text(
                         if (showRangeMode) {
                             stringResource(TDMR.strings.browse_page_jump_load_range)

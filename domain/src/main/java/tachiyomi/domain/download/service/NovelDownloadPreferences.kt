@@ -7,7 +7,7 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 
 /**
- * Preferences for novel downloads, including throttling and rate limiting.
+ * Preferences for novel downloads and background job concurrency.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -58,83 +58,12 @@ class NovelDownloadPreferences(
     val epubCompressionLevel: Preference<Int> = preferenceStore.getInt("epub_compression_level", -1)
 
     /**
-     * Enable throttling for novel sources: per HTTP request, or per downloaded chapter
-     * when [throttleDownloadsOnly] is enabled.
-     */
-    fun enableRequestThrottling() = preferenceStore.getBoolean(
-        "novel_request_throttling_enabled",
-        false,
-    )
-
-    /**
-     * Restrict throttling to requests issued by plugin JavaScript (a `fetch` inside Hermes).
-     * The JS runtime shares the app's single HTTP client, so without this every consumer of that
-     * client - covers, trackers, translations, the plugin repo - is paced too. Off by default:
-     * pacing everything is the conservative behavior.
-     */
-    fun throttleJsPluginOnly() = preferenceStore.getBoolean(
-        "novel_request_throttling_js_plugin_only",
-        false,
-    )
-
-    /** Reuse the request limits per chapter download; bypass individual HTTP requests. */
-    fun throttleDownloadsOnly() = preferenceStore.getBoolean(
-        "novel_request_throttling_downloads_only",
-        false,
-    )
-
-    /**
-     * Base delay between requests to the same source (in milliseconds)
-     */
-    fun requestDelay() = preferenceStore.getInt(
-        "novel_request_delay_ms",
-        3000, // Default 3 seconds
-    )
-
-    /**
-     * Random jitter added on top of the base delay (in milliseconds).
-     * Actual delay = requestDelay + random(0, requestJitter). This exists so requests
-     * look like a human's natural pacing rather than a bot waiting an exact interval.
-     */
-    fun requestJitter() = preferenceStore.getInt(
-        "novel_request_jitter_ms",
-        1000, // Default 0-1 second random
-    )
-
-    /**
-     * How many requests to a source are allowed through in a quick burst before requestDelay
-     * needs to be enforced. E.g. 3 lets 3 requests fire immediately, then the 4th waits out the
-     * delay window - useful since a few requests per novel (one per chapter) is often fine even
-     * where a long unbroken stream isn't.
-     */
-    fun requestPermits() = preferenceStore.getInt(
-        "novel_request_permits",
-        1, // Default: every request is paced individually, matching pre-burst behavior
-    )
-
-    /**
      * Skip source if details fetch failed X times consecutively
      * 0 implies disabled
      */
     fun skipSourceIfFailedXTimes() = preferenceStore.getInt(
         "novel_mass_import_skip_source_failures",
         0,
-    )
-
-    /**
-     * Enable additional delay every 5 library updates for novel sources
-     */
-    fun enableUpdateStaggering() = preferenceStore.getBoolean(
-        "novel_update_staggering_enabled",
-        false,
-    )
-
-    /**
-     * Maximum parallel library updates for novel sources (per extension)
-     */
-    fun parallelNovelUpdates() = preferenceStore.getInt(
-        "novel_parallel_updates",
-        2, // Default to 2 concurrent novel sources
     )
 
     /**
@@ -164,24 +93,11 @@ class NovelDownloadPreferences(
     )
 
     /**
-     * Stored source-specific overrides as JSON string
-     * Format: Map<sourceId: Long, SourceOverride>
-     *
-     * Uses a new key (v2) because the shape of [SourceOverride] changed from four
-     * per-job delay fields to a single delay+jitter pair, and decoding isn't configured
-     * to tolerate unknown/missing fields from the old format.
-     */
-    fun sourceOverrides() = preferenceStore.getString(
-        "novel_source_overrides_v2",
-        "{}",
-    )
-
-    /**
      * Maximum parallel downloads for novels (separate from manga)
      */
     fun parallelNovelDownloads() = preferenceStore.getInt(
         "novel_parallel_downloads",
-        1, // Default to 1 for rate limiting
+        1, // Default to one concurrent download
     )
 
     /**
@@ -226,85 +142,6 @@ class NovelDownloadPreferences(
         0, // Default to store for backwards compatibility
     )
 
-    @Volatile
-    private var cachedOverridesJson: String? = null
-
-    @Volatile
-    private var cachedOverrides: Map<String, SourceOverride> = emptyMap()
-
-    /**
-     * [sourceOverrides] is read (and, before this cache, fully JSON-decoded) on every single
-     * request that flows through the rate-limit interceptor via [RateLimitResolver.resolve] -
-     * wasteful when redone on every HTTP request for a value that only changes when the user
-     * edits an override. Cached by raw JSON string so a write is picked up on the very next read.
-     */
-    private fun decodedOverrides(): Map<String, SourceOverride> {
-        val json = sourceOverrides().get()
-        cachedOverridesJson?.let { cached -> if (cached == json) return cachedOverrides }
-
-        synchronized(this) {
-            val recheckJson = sourceOverrides().get()
-            cachedOverridesJson?.let { cached -> if (cached == recheckJson) return cachedOverrides }
-
-            val decoded = if (recheckJson.isEmpty() || recheckJson == "{}") {
-                emptyMap()
-            } else {
-                try {
-                    kotlinx.serialization.json.Json.decodeFromString<Map<String, SourceOverride>>(recheckJson)
-                } catch (_: Exception) {
-                    emptyMap()
-                }
-            }
-            cachedOverridesJson = recheckJson
-            cachedOverrides = decoded
-            return decoded
-        }
-    }
-
-    /**
-     * Get source override for a specific source ID
-     */
-    fun getSourceOverride(sourceId: Long): SourceOverride? = decodedOverrides()[sourceId.toString()]
-
-    /**
-     * Set source override for a specific source
-     */
-    fun setSourceOverride(override: SourceOverride) {
-        try {
-            val overrides = decodedOverrides().toMutableMap()
-            overrides[override.sourceId.toString()] = override
-            val newJson = kotlinx.serialization.json.Json.encodeToString(overrides)
-            sourceOverrides().set(newJson)
-        } catch (_: Exception) {
-            // Log error
-        }
-    }
-
-    /**
-     * Remove source override
-     */
-    fun removeSourceOverride(sourceId: Long) {
-        try {
-            val overrides = decodedOverrides().toMutableMap()
-            if (overrides.isEmpty()) return
-            overrides.remove(sourceId.toString())
-
-            val newJson = if (overrides.isEmpty()) {
-                "{}"
-            } else {
-                kotlinx.serialization.json.Json.encodeToString(overrides)
-            }
-            sourceOverrides().set(newJson)
-        } catch (_: Exception) {
-            // Log error
-        }
-    }
-
-    /**
-     * Get all source overrides
-     */
-    fun getAllSourceOverrides(): List<SourceOverride> = decodedOverrides().values.toList()
-
     companion object {
         private const val REMOVE_EXCLUDE_CATEGORIES_PREF_KEY = "remove_exclude_categories"
         private const val DOWNLOAD_NEW_CATEGORIES_PREF_KEY = "download_new_categories"
@@ -314,18 +151,6 @@ class NovelDownloadPreferences(
             REMOVE_EXCLUDE_CATEGORIES_PREF_KEY,
             DOWNLOAD_NEW_CATEGORIES_PREF_KEY,
             DOWNLOAD_NEW_CATEGORIES_EXCLUDE_PREF_KEY,
-        )
-
-        /**
-         * Represents a source-specific override for throttling settings
-         */
-        @kotlinx.serialization.Serializable
-        data class SourceOverride(
-            val sourceId: Long,
-            val delayMillis: Int? = null,
-            val jitterMillis: Int? = null,
-            val permits: Int? = null,
-            val enabled: Boolean = true,
         )
     }
 }

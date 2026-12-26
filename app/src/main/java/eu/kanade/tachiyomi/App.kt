@@ -47,7 +47,6 @@ import eu.kanade.tachiyomi.discord.DiscordRpcManager
 import eu.kanade.tachiyomi.network.CrossSiteRedirectInterceptor
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
@@ -297,22 +296,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                     .addNetworkInterceptor(CrossSiteRedirectInterceptor)
                     .build()
             }
-            // The default fetcher handles everything that isn't a manga/novel cover (extension
-            // icons, tracker avatars, ...) - not source traffic, so exempt it from novel-source
-            // rate limiting same as the other non-source consumers (see RateLimitExemptInterceptor).
-            // MangaCoverFactory/MangaFactory below intentionally keep the raw, paced client since
-            // covers ARE source traffic.
-            val exemptCallFactoryLazy = lazy {
-                networkHelper.value.client.rateLimitExempt().newBuilder()
-                    .addNetworkInterceptor(CrossSiteRedirectInterceptor)
-                    .build()
-            }
             val coverCache = coverCache.value
             val sourceManager = sourceManager.value
             components {
                 add(CoverThemeInterceptor(uiPreferences, coverCache))
                 // NetworkFetcher.Factory
-                add(OkHttpNetworkFetcherFactory(exemptCallFactoryLazy::value))
+                add(OkHttpNetworkFetcherFactory(callFactoryLazy::value))
                 // Decoder.Factory
                 // SVG support
                 add(coil3.svg.SvgDecoder.Factory())

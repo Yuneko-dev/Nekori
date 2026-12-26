@@ -9,6 +9,12 @@ import kotlin.math.floor
 import kotlin.math.round
 import kotlin.math.roundToInt
 
+internal fun Double.pluginNumberText(): String = toBigDecimal().stripTrailingZeros().toPlainString()
+
+// A step of 1 starting at 0.5 still requires a decimal keyboard.
+internal val PluginInputNode.Field.wholeNumbersOnly: Boolean
+    get() = step != null && step % 1.0 == 0.0 && (min ?: 0.0) % 1.0 == 0.0
+
 /** Keep partial input local. Never enable Apply/Save for a value the V3 field rejects. */
 internal data class PluginNumberDraft(val text: String) {
     fun candidate(field: PluginInputNode.Field, locale: Locale = Locale.getDefault()): PluginInputValue.NumberValue? {

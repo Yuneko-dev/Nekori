@@ -29,7 +29,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Keep other sources and downloaded chapters usable when a source fails. Allow retrying failed filter loads or requests, show progress while filters and settings load, and make long checkbox groups collapsible and searchable.
 - Show repository details, applicable 18+ warnings and confirmed orphaned status in Extensions. Label non-novel content types in Extensions and Sources, and ask before uninstalling a plugin.
 - Reader themes expose `--nekori-reader-background` and `--nekori-reader-text` with matching JavaScript color keys; existing theme snippets remain compatible.
-- Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter downloads once after backoff.
+- Support LNReader's `@libs/pluginError` helper module in the JS plugin runtime, propagate structured plugin error metadata across the bridge, and retry rate-limited (`429`) novel chapter-text downloads once after 3500 ms.
+- Let V3 plugins optionally declare request limits for `ctx.fetch` through the shared API. Apply the first matching URL rule per loaded plugin; dynamic rules use initial effective settings and the resolved base URL, with an app restart required to apply changes. Legacy plugins and unmatched requests remain unpaced.
+- Show which plugin settings require an app restart. Display whole numbers without trailing decimals and explain numeric limits in settings and search filters.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
 - Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips.
 - Search within long browse filter groups while keeping selected options visible.
@@ -56,6 +58,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Apply the `Show NSFW sources` preference reactively for JS plugins across Extensions, Sources, and Global Search without requiring an app restart.
 - Limit Kitsu tracker search results to light novels only.
 - Place `MangaBaka` first in the tracker list.
+- Move library update concurrency to **Library → Global update** and bulk import controls to **Advanced**.
 
 ### Improved
 - Reduce release APK size by removing obsolete Android extension code and unused libraries. The Browse badge now counts available JS plugin updates.
@@ -76,6 +79,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Removed
 - Remove tracking settings for unsupported APK extensions. Existing tracking records are preserved.
 - Remove Quick Migrate, including direct source swaps, the Manga/Novel target picker and its background jobs. Standard source migration with Copy/Migrate remains available.
+- Remove Android per-host HTTP throttling, source overrides and throttle maintenance controls, download chapter pacing, library update staggering and browse-page delays. Tracker and translation limits and domain forwarding remain unchanged.
 
 ### Fixed
 - Preserve readable exception names in release error messages and use common class-name formatting for JavaScript failures.

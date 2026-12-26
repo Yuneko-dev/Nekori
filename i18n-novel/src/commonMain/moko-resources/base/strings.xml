@@ -204,31 +204,10 @@
 
     <!-- Novel Download Settings -->
     <string name="pref_novel_reader_summary">Novel reading mode, fonts, colors</string>
-    <string name="pref_novel_request_throttling_category">Request Throttling</string>
-    <string name="pref_novel_request_throttling">Enable throttling</string>
-    <string name="pref_novel_request_throttling_summary">Add delays between requests to a source to avoid rate limiting</string>
-    <string name="pref_novel_request_throttling_js_only">Only apply to JS plugins</string>
-    <string name="pref_novel_request_throttling_js_only_summary">Throttle only the requests plugins make themselves. Everything else the app does — covers, trackers, translation, plugin repos — goes out at full speed.</string>
-    <string name="pref_novel_request_throttling_downloads_only">Only apply to downloads</string>
-    <string name="pref_novel_request_throttling_downloads_only_summary">Apply the existing source limits per downloaded chapter instead of per HTTP request.</string>
-    <string name="pref_novel_request_throttling_downloads_only_info">Each chapter download counts as one burst allowance, using the existing delay, jitter and per-source overrides. Requests within a chapter are not individually throttled. Browsing, reading and other HTTP requests remain unpaced, including JS plugin requests. JS-only mode has no effect while download-only mode is active.</string>
-    <string name="pref_novel_request_permits">Burst allowance</string>
-    <string name="pref_novel_request_permits_summary">How many requests to a source can start within the delay window. In download-only mode, each chapter download counts as one instead.</string>
-    <string name="pref_novel_request_delay">Delay</string>
-    <string name="pref_novel_request_delay_summary">Delay window for the same source (ms). Applies per HTTP request, or per chapter download in download-only mode.</string>
-    <string name="pref_novel_request_jitter">Random jitter</string>
-    <string name="pref_novel_request_jitter_summary">Random amount added on top of the base delay (ms), so requests look like a natural user rather than a bot waiting an exact interval</string>
-    <string name="pref_clear_rate_limit_history">Clear rate limit history</string>
-    <string name="pref_clear_rate_limit_history_summary">Resets tracked per-host request pacing state. Safe to use any time; the next request to each host just won\'t have to wait out a window built from now-stale history.</string>
-    <string name="rate_limit_history_cleared">Rate limit history cleared</string>
-    <string name="pref_novel_update_stagger">Update staggering</string>
-    <string name="pref_novel_update_staggersummary">Add 3-8 minute delays every 5 novels during library updates</string>
-    <string name="pref_novel_low_delay_warning">\n⚠ Low delay values may cause sources to rate-limit or block your IP. A minimum of 3 seconds is recommended.</string>
     <string name="pref_novel_parallel_updates">Parallel novel updates</string>
     <string name="pref_novel_parallel_updates_summary">Number of different extensions updating simultaneously (not within same extension)</string>
-    <string name="pref_novel_mass_import_category">Mass Import</string>
     <string name="pref_novel_concurrent_imports">Concurrent Mass Imports</string>
-    <string name="pref_novel_concurrent_imports_summary">Number of different sources importing simultaneously (throttle between same source is in delay setting)</string>
+    <string name="pref_novel_concurrent_imports_summary">Number of novels imported simultaneously when fetching details or chapters</string>
     <string name="skip_source_on_consecutive_errors">Skip source on consecutive errors</string>
     <string name="skip_source_on_consecutive_errors_description">Skip processing remaining urls from a source if details fetch fails X times consecutively. 0 to disable.</string>
 
@@ -1113,8 +1092,6 @@
     <string name="settings_advanced_reset_to_default_summary">Resets all app settings to their default values (library data is preserved)</string>
 
     <!-- Settings: browse -->
-    <string name="settings_browse_page_load_delay">Page load delay</string>
-    <string name="settings_browse_page_load_delay_summary">Delay between loading pages (helps with rate limits)</string>
     <string name="settings_browse_show_page_number_summary">Display current page number with jump navigation</string>
     <string name="settings_browse_skip_cover_loading">Skip cover loading</string>
     <string name="settings_browse_skip_cover_loading_summary">Don\'t load cover images in browse to save bandwidth</string>
@@ -1132,15 +1109,6 @@
     <string name="settings_library_sort_tags_alphabetically_summary">Sort tags on novel detail page by name instead of source order</string>
     <string name="settings_library_restore_position_completed">Restore position in completed novel chapters</string>
     <string name="settings_library_restore_position_completed_summary">Resume novel chapters from where you left off even when already marked as read</string>
-
-    <!-- Settings: novel download per-extension overrides -->
-    <string name="settings_download_per_extension_overrides">Per-Extension Overrides</string>
-    <string name="settings_download_manage_source_overrides">Manage source overrides</string>
-    <string name="settings_download_overrides_configured_count">%1$d override(s) configured</string>
-    <string name="settings_download_overrides_info">Override throttle delays for specific extensions. Overrides take priority over global settings.</string>
-    <string name="settings_download_add_override">Add Override</string>
-    <string name="settings_download_edit_override">Edit Override</string>
-    <string name="settings_download_extension_label">Extension</string>
 
     <!-- Settings: novel reader text/formatting/content -->
     <string name="settings_reader_text_group">Text</string>
@@ -1200,8 +1168,6 @@
     <string name="browse_page_jump_page_number">Page number</string>
     <string name="browse_page_jump_start_page">Start page</string>
     <string name="browse_page_jump_end_page">End page</string>
-    <string name="browse_page_jump_pagination_delay">Pagination delay: %1$ds</string>
-    <string name="browse_page_jump_delay_desc">Delay between loading each page in the range</string>
     <string name="browse_page_jump_single_mode">Single page mode</string>
     <string name="browse_page_jump_range_mode">Load page range</string>
     <string name="browse_page_jump_action">Jump</string>
@@ -1446,7 +1412,6 @@
     <string name="mass_import_completion_summary">Added: %1$d, Skipped: %2$d, Errors: %3$d</string>
     <string name="mass_import_no_sources_installed">No compatible sources installed</string>
     <string name="mass_import_status_starting_import">Starting import...</string>
-    <string name="mass_import_status_rate_limit_wait">Waiting %1$.1fs for rate limit (%2$s)</string>
     <string name="mass_import_status_processing_active">Processing: %1$d active</string>
     <string name="mass_import_status_processed_progress">Processed %1$d/%2$d</string>
 
@@ -1613,6 +1578,11 @@
     <string name="plugin_filter_edit_failed">Could not use these filter values or this preset. Check your choices and try again.</string>
     <string name="plugin_input_range_unavailable">The source hasn’t specified a usable slider range.</string>
     <string name="plugin_input_invalid_number">Enter a number that fits this field.</string>
+    <string name="plugin_number_between">From %1$s to %2$s.</string>
+    <string name="plugin_number_min">At least %1$s.</string>
+    <string name="plugin_number_max">At most %1$s.</string>
+    <string name="plugin_number_integer">Whole numbers only.</string>
+    <string name="plugin_number_step">Use increments of %1$s.</string>
     <string name="plugin_input_edit_token">Tap + or Done to confirm. Tap the selected entry to cancel.</string>
     <string name="plugin_input_add_token">Tap + or Done to add this entry.</string>
     <string name="show_chapter_thumbnail">Show chapter thumbnails</string>

@@ -9,7 +9,6 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
-import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -41,7 +40,7 @@ class FontManager(
 ) {
     private val googleFonts = GoogleFontsCatalog {
         val request = Request.Builder().url("https://fonts.google.com/metadata/fonts").build()
-        networkHelper.client.rateLimitExempt().newCall(request).awaitSuccess().use { it.body.string() }
+        networkHelper.client.newCall(request).awaitSuccess().use { it.body.string() }
     }
 
     // Cache for loaded typefaces
@@ -226,7 +225,7 @@ class FontManager(
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                 .build()
 
-            val response = networkHelper.client.rateLimitExempt().newCall(request).awaitSuccess()
+            val response = networkHelper.client.newCall(request).awaitSuccess()
             val css = response.use { it.body.string() }
 
             // Parse font URLs from CSS
@@ -247,7 +246,7 @@ class FontManager(
                 .url(fontUrl)
                 .build()
 
-            val fontResponse = networkHelper.client.rateLimitExempt().newCall(fontRequest).awaitSuccess()
+            val fontResponse = networkHelper.client.newCall(fontRequest).awaitSuccess()
             val fontBytes = fontResponse.use { it.body.bytes() }
 
             emit(FontDownloadState.Downloading(75))

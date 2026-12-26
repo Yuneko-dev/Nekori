@@ -100,16 +100,12 @@ class LibraryUpdateNotifier(
      * @param manga the manga that are being updated.
      * @param current the current progress.
      * @param total the total progress.
-     * @param waitingMessage when non-null, an extra line shown above the manga list - surfaces
-     * an otherwise-invisible rate-limit wait so the notification doesn't look stalled.
      */
     @Synchronized
-    fun showProgressNotification(manga: List<Manga>, current: Int, total: Int, waitingMessage: String? = null) {
+    fun showProgressNotification(manga: List<Manga>, current: Int, total: Int) {
         libraryUpdateStatus.updateProgress(current, total)
         val now = SystemClock.elapsedRealtime()
-        if (current < total && waitingMessage == null &&
-            now - lastProgressNotificationTime < NOTIF_PROGRESS_INTERVAL_MS
-        ) {
+        if (current < total && now - lastProgressNotificationTime < NOTIF_PROGRESS_INTERVAL_MS) {
             return
         }
         lastProgressNotificationTime = now
@@ -122,10 +118,7 @@ class LibraryUpdateNotifier(
             )
 
         if (!securityPreferences.hideNotificationContent.get()) {
-            val lines = buildList {
-                waitingMessage?.let { add(it) }
-                manga.mapTo(this) { it.title.chop(40) }
-            }
+            val lines = manga.map { it.title.chop(40) }
             progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
         }
 
