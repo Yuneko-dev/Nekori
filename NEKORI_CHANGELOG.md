@@ -83,6 +83,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove Android per-host HTTP throttling, source overrides and throttle maintenance controls, download chapter pacing, library update staggering and browse-page delays. Tracker and translation limits and domain forwarding remain unchanged.
 
 ### Fixed
+- Align the chapter filter icon with the download icons and make the chapter header a single accessible button.
 - Preserve readable exception names in release error messages and use common class-name formatting for JavaScript failures.
 - Keep missing app-owned reader URLs from falling through to network requests or browser navigation.
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.

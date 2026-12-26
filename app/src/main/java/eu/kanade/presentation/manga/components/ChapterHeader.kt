@@ -9,16 +9,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -39,12 +41,15 @@ fun ChapterHeader(
             .fillMaxWidth()
             .clickable(
                 enabled = enabled,
+                onClickLabel = stringResource(MR.strings.action_filter),
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {
         Row(
+            modifier = Modifier.minimumInteractiveComponentSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -57,16 +62,15 @@ fun ChapterHeader(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            IconButton(
-                enabled = enabled,
-                onClick = onClick,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.FilterList,
-                    contentDescription = stringResource(MR.strings.action_filter),
-                    tint = if (hasFilters) MaterialTheme.colorScheme.active else LocalContentColor.current,
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.FilterList,
+                contentDescription = null,
+                tint = when {
+                    hasFilters -> MaterialTheme.colorScheme.active
+                    !enabled -> LocalContentColor.current.copy(alpha = DISABLED_ALPHA)
+                    else -> LocalContentColor.current
+                },
+            )
         }
 
         MissingChaptersWarning(missingChapterCount)
