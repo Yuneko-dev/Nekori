@@ -1,22 +1,18 @@
 package mihon.presentation.source
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -27,13 +23,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import eu.kanade.presentation.more.settings.widget.plainPreferenceTextFieldColors
 import eu.kanade.tachiyomi.ui.browse.source.browse.FilterSuggestionPopup
 import eu.kanade.tachiyomi.ui.browse.source.browse.SourceMultiTextChip
 import mihon.source.model.PluginInputNode
@@ -44,6 +40,7 @@ import mihon.source.model.commitPluginToken
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.showSoftKeyboard
 
 @Composable
 internal fun PluginMultiTextField(
@@ -144,77 +141,44 @@ internal fun PluginSuggestionTextField(
     var focused by remember { mutableStateOf(false) }
     var suppressed by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<Rect?>(null) }
-    val edit: (String) -> Unit = {
-        suppressed = false
-        onTextChange(it)
-        onSuggestionQuery?.invoke(it.trim())
+    // Only keep selection and IME composition locally. The workflow owns the text, including passwords.
+    var editor by remember {
+        val selection = if (label == null) TextRange(0, text.length) else TextRange(text.length)
+        mutableStateOf(TextFieldValue(text, selection))
     }
-    val input = Modifier
-        .fillMaxWidth()
-        .onGloballyPositioned { anchor = it.boundsInWindow() }
-        .onFocusChanged {
-            focused = it.isFocused
-            if (focused) {
-                suppressed = false
-                onSuggestionQuery?.invoke(text.trim())
-            }
-        }
-    val help: @Composable (() -> Unit)? = (error ?: hint)?.let { { Text(it) } }
+    val current = if (editor.text == text) editor else TextFieldValue(text, TextRange(text.length))
     Column(modifier) {
-        if (label == null) {
-            // The Settings tag dialog already provides its own inset. Align the caret with its title and chips.
-            val interaction = remember { MutableInteractionSource() }
-            val colors = plainPreferenceTextFieldColors()
-            BasicTextField(
-                value = text,
-                onValueChange = edit,
-                modifier = input,
-                enabled = enabled,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = if (enabled) colors.unfocusedTextColor else colors.disabledTextColor,
-                ),
-                cursorBrush = SolidColor(colors.cursorColor),
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                visualTransformation = visualTransformation,
-                interactionSource = interaction,
-                decorationBox = { innerTextField ->
-                    TextFieldDefaults.DecorationBox(
-                        value = text,
-                        innerTextField = innerTextField,
-                        enabled = enabled,
-                        singleLine = true,
-                        visualTransformation = visualTransformation,
-                        interactionSource = interaction,
-                        trailingIcon = trailingIcon,
-                        supportingText = help,
-                        isError = error != null,
-                        colors = colors,
-                        contentPadding = TextFieldDefaults.contentPaddingWithoutLabel(
-                            start = 0.dp,
-                            top = 8.dp,
-                            bottom = 8.dp,
-                        ),
-                    )
+        OutlinedTextField(
+            value = current,
+            onValueChange = { next ->
+                editor = next
+                if (next.text != text) {
+                    suppressed = false
+                    onTextChange(next.text)
+                    onSuggestionQuery?.invoke(next.text.trim())
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .showSoftKeyboard(label == null)
+                .onGloballyPositioned { anchor = it.boundsInWindow() }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (focused) {
+                        suppressed = false
+                        onSuggestionQuery?.invoke(text.trim())
+                    }
                 },
-            )
-        } else {
-            OutlinedTextField(
-                value = text,
-                onValueChange = edit,
-                modifier = input,
-                enabled = enabled,
-                singleLine = true,
-                label = { Text(label) },
-                trailingIcon = trailingIcon,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                visualTransformation = visualTransformation,
-                supportingText = help,
-                isError = error != null,
-            )
-        }
+            enabled = enabled,
+            singleLine = true,
+            label = label?.let { { Text(it) } },
+            trailingIcon = trailingIcon,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            visualTransformation = visualTransformation,
+            supportingText = (error ?: hint)?.let { { Text(it) } },
+            isError = error != null,
+        )
         FilterSuggestionPopup(
             visible = enabled && focused && !suppressed && suggestions?.query == text.trim(),
             suggestions = suggestions?.options.orEmpty(),

@@ -1,141 +1,77 @@
 package eu.kanade.tachiyomi.ui.browse.extension.details
 
-import android.text.InputType
-import android.widget.ArrayAdapter
-import android.widget.EditText
-import androidx.appcompat.widget.ListPopupWindow
+import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.SoftwareKeyboardControllerCompat
-import androidx.core.view.doOnAttach
-import androidx.core.view.doOnLayout
-import androidx.core.widget.doAfterTextChanged
-import eu.kanade.tachiyomi.widget.TachiyomiTextInputEditText
-import mihon.presentation.source.PluginInputSuggestions
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PluginTextPreferenceDialog(
     title: String,
-    value: String,
-    isPassword: Boolean = false,
-    enabled: Boolean = true,
-    canConfirm: Boolean = true,
-    error: String? = null,
-    suggestions: PluginInputSuggestions? = null,
-    onQuery: ((String) -> Unit)? = null,
-    onChange: (String) -> Unit,
+    canConfirm: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    sourceId: Long? = null,
+    saving: Boolean = false,
+    confirmLabel: String = stringResource(MR.strings.action_ok),
+    content: @Composable () -> Unit,
 ) {
-    val change by rememberUpdatedState(onChange)
-    val query by rememberUpdatedState(onQuery)
+    val context = LocalContext.current
+    val privacy = remember(context) { context.appGraph.getIncognitoState }
+    val incognito by remember(privacy, sourceId) { privacy.subscribe(sourceId) }
+        .collectAsState(remember(privacy, sourceId) { privacy.await(sourceId) })
+
     AlertDialog(
-        onDismissRequest = { if (enabled) onDismiss() },
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(title) },
         text = {
-            key(title, isPassword) {
-                var editor by remember { mutableStateOf<EditText?>(null) }
-                var selectedQuery by remember { mutableStateOf<String?>(null) }
-                // Keep the incognito-aware IME and leave draft persistence to the plugin workflow.
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth(),
-                    factory = { context ->
-                        TachiyomiTextInputEditText(context).apply {
-                            isSaveEnabled = false
-                            setSingleLine()
-                            if (isPassword) {
-                                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Compose fills EditorInfo when creating the connection. Add the privacy flag afterwards.
+            InterceptPlatformTextInput(
+                interceptor = { request, next ->
+                    next.startInputMethod { info ->
+                        request.createInputConnection(info).also {
+                            if (incognito) {
+                                info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                             }
-                            setText(value)
-                            setSelection(length())
-                            doAfterTextChanged {
-                                val raw = it?.toString().orEmpty()
-                                change(raw)
-                                if (raw.trim() != selectedQuery) {
-                                    selectedQuery = null
-                                    query?.invoke(raw.trim())
-                                }
-                            }
-                            doOnAttach { view ->
-                                view.requestFocus()
-                                SoftwareKeyboardControllerCompat(view).show()
-                            }
-                            doOnLayout { editor = this }
-                        }
-                    },
-                    update = { edit ->
-                        edit.isEnabled = enabled
-                        if (edit.error?.toString() != error) edit.error = error
-                    },
-                )
-                val edit = editor
-                if (edit != null && onQuery != null) {
-                    LaunchedEffect(edit) { query?.invoke(value.trim()) }
-                    val typed = value.trim()
-                    if (enabled && selectedQuery != typed && suggestions?.query == typed) {
-                        PluginTextSuggestions(edit, suggestions) { picked ->
-                            selectedQuery = picked.trim()
-                            edit.setText(picked)
-                            edit.setSelection(edit.length())
                         }
                     }
-                }
+                },
+            ) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { content() }
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = enabled && canConfirm) {
-                Text(stringResource(MR.strings.action_ok))
+            TextButton(onClick = onConfirm, enabled = !saving && canConfirm) {
+                if (saving) {
+                    CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                }
+                Text(confirmLabel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = enabled) {
+            TextButton(onClick = onDismiss, enabled = !saving) {
                 Text(stringResource(MR.strings.action_cancel))
             }
         },
     )
-}
-
-@Composable
-private fun PluginTextSuggestions(
-    edit: EditText,
-    suggestions: PluginInputSuggestions,
-    onSelect: (String) -> Unit,
-) {
-    if (suggestions.options.isEmpty()) return
-    val select by rememberUpdatedState(onSelect)
-    DisposableEffect(edit, suggestions) {
-        val options = suggestions.options.take(6)
-        val popup = ListPopupWindow(edit.context)
-        popup.anchorView = edit
-        popup.setAdapter(
-            ArrayAdapter(
-                edit.context,
-                android.R.layout.simple_dropdown_item_1line,
-                options.map { it.label },
-            ),
-        )
-        popup.setOnItemClickListener { _, _, position, _ ->
-            if (edit.text.toString().trim() == suggestions.query) {
-                select(options[position].value)
-            }
-            popup.dismiss()
-        }
-        popup.show()
-        onDispose { popup.dismiss() }
-    }
 }

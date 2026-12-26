@@ -2,21 +2,14 @@ package eu.kanade.tachiyomi.ui.browse.extension.details
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -138,52 +131,25 @@ internal fun PluginSettingsContent(
     val draft = state.draft ?: return
     val field = state.inputs?.definitions?.inputFields()?.firstOrNull { it.key == draft.key } ?: return
     val error = if (draft.error) stringResource(TDMR.strings.plugin_setting_save_failed) else null
-    val canSave = draft.valid && !state.saving && state.inputs?.values?.get(draft.key) != draft.value
+    val canSave = draft.valid && state.inputs?.values?.get(draft.key) != draft.value
     val suggestions by model.suggestions.collectAsState()
-    if (field.type == PluginInputKind.TEXT || field.type == PluginInputKind.PASSWORD) {
-        PluginTextPreferenceDialog(
-            title = field.label,
-            value = (draft.value as PluginInputValue.StringValue).value,
-            isPassword = field.type == PluginInputKind.PASSWORD,
-            enabled = !state.saving,
+    PluginTextPreferenceDialog(
+        title = field.label,
+        sourceId = sourceId,
+        saving = state.saving,
+        canConfirm = canSave,
+        confirmLabel = stringResource(MR.strings.action_save),
+        onConfirm = model::save,
+        onDismiss = model::dismiss,
+    ) {
+        PluginInputField(
+            field, PluginInputSchemaKind.SETTING, draft.value, model::change,
+            resetKey = field.key,
             error = error,
-            suggestions = suggestions[field.key],
-            onQuery = if (field.type == PluginInputKind.TEXT && field.autocomplete == true) model::suggest else null,
-            onChange = { model.change(PluginInputValue.StringValue(it)) },
-            onConfirm = if (canSave) model::save else model::dismiss,
-            onDismiss = model::dismiss,
+            suggestions = suggestions[field.key], onSuggestionQuery = model::suggest,
+            onUncommittedTextChange = { model.valid(it == null) }, enabled = !state.saving,
         )
-        return
     }
-
-    AlertDialog(
-        onDismissRequest = model::dismiss,
-        title = { Text(field.label) },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                PluginInputField(
-                    field, PluginInputSchemaKind.SETTING, draft.value, model::change,
-                    resetKey = field.key,
-                    error = error,
-                    suggestions = suggestions[field.key], onSuggestionQuery = model::suggest,
-                    onUncommittedTextChange = { model.valid(it == null) }, enabled = !state.saving,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = model::save, enabled = canSave) {
-                if (state.saving) {
-                    CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                }
-                Text(stringResource(MR.strings.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = model::dismiss, enabled = !state.saving) {
-                Text(stringResource(MR.strings.action_cancel))
-            }
-        },
-    )
 }
 
 private fun LazyListScope.pluginSettingsRows(

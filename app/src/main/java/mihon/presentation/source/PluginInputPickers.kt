@@ -6,6 +6,9 @@ import android.content.DialogInterface
 import android.icu.util.Calendar
 import android.os.Bundle
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -15,11 +18,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.presentation.reader.settings.ColorPickerDialog
 import eu.kanade.tachiyomi.ui.browse.extension.details.PluginTextPreferenceDialog
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.showSoftKeyboard
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -79,13 +84,19 @@ internal fun PluginDateTimeDialog(title: String, value: String, onDismiss: () ->
         val valid = pluginLocalDateTime(raw) != null
         PluginTextPreferenceDialog(
             title = title,
-            value = raw,
             canConfirm = valid,
-            error = "YYYY-MM-DDTHH:mm:ss.SSSZ".takeUnless { valid },
-            onChange = { raw = it },
             onConfirm = { if (valid) onConfirm(raw) },
             onDismiss = onDismiss,
-        )
+        ) {
+            OutlinedTextField(
+                value = raw,
+                onValueChange = { raw = it },
+                singleLine = true,
+                isError = !valid,
+                supportingText = if (valid) null else ({ Text("YYYY-MM-DDTHH:mm:ss.SSSZ") }),
+                modifier = Modifier.fillMaxWidth().showSoftKeyboard(true),
+            )
+        }
         return
     }
 
