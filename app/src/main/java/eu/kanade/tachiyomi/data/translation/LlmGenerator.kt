@@ -99,10 +99,13 @@ class LlmGenerator(
                 LlmResult.Failure(e.message.orEmpty(), e.errorCode)
             } catch (e: IllegalArgumentException) {
                 LlmResult.Failure(e.message ?: "Invalid provider request", AiErrorCode.REQUEST_INVALID)
-            } catch (e: InterruptedIOException) {
-                LlmResult.Failure(e.message ?: "Request timed out", AiErrorCode.TIMEOUT)
             } catch (e: IOException) {
-                LlmResult.Failure(e.message ?: "Network request failed", AiErrorCode.NETWORK_ERROR)
+                // Call.await() wraps what OkHttp threw, and coroutines may wrap that once more.
+                if (generateSequence<Throwable>(e) { it.cause }.any { it is InterruptedIOException }) {
+                    LlmResult.Failure(e.message ?: "Request timed out", AiErrorCode.TIMEOUT)
+                } else {
+                    LlmResult.Failure(e.message ?: "Network request failed", AiErrorCode.NETWORK_ERROR)
+                }
             } catch (e: Exception) {
                 LlmResult.Failure(e.message ?: "Request failed", AiErrorCode.UNKNOWN)
             }

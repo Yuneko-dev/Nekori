@@ -24,6 +24,8 @@ import tachiyomi.domain.translation.model.LlmGenerationRequest
 import tachiyomi.domain.translation.model.LlmResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 
 class LlmGeneratorTest {
 
@@ -60,6 +62,27 @@ class LlmGeneratorTest {
         assertThrows<IOException> { generator.testConnection(provider, "test-key") }
         assertThrows<IOException> { generator.testConnection(provider.copy(model = ""), "test-key") }
         calls shouldBe 3
+    }
+
+    @Test
+    fun `a provider that does not answer in time is a timeout and not a network error`() = runTest {
+        val preferences = mockk<TranslationPreferences>()
+        every { preferences.translationTimeoutMs().get() } returns 300L
+        every { preferences.aiRpmLimit().get() } returns 0
+        val network = mockk<NetworkHelper>()
+        every { network.client } returns OkHttpClient()
+        val generator = LlmGenerator(network, Json, preferences)
+
+        // Accepts connections, but never reads or answers.
+        val server = ServerSocket(0, 5, InetAddress.getLoopbackAddress())
+        val config = AiExecutionConfig(
+            provider(AIProviderType.CUSTOM_OPENAI).copy(endpoint = "http://127.0.0.1:${server.localPort}/v1"),
+            apiKey = "",
+        )
+        suspend fun code() = (generator.generate(config, LlmGenerationRequest("", "")) as LlmResult.Failure).code
+
+        server.use { code() shouldBe AiErrorCode.TIMEOUT }
+        code() shouldBe AiErrorCode.NETWORK_ERROR
     }
 
     @Test
