@@ -26,6 +26,7 @@ import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.data.chapter.ChapterRepositoryImpl
+import tachiyomi.data.history.HistoryRepositoryImpl
 import tachiyomi.data.manga.MangaRepositoryImpl
 import tachiyomi.domain.chapter.interactor.RemoveChapters
 import tachiyomi.domain.chapter.model.Chapter
@@ -220,6 +221,76 @@ class LibraryCleanupSqlTest {
             assertEquals(1L, syncRow[0])
             assertTrue(syncRow[1] in 1_000_000_000L..10_000_000_000L)
             assertTrue(syncRow[2] in 1_000_000_000L..10_000_000_000L)
+        }
+    }
+
+    @Test
+    fun `bulk chapter deletion resets last read only for the affected manga`() = runTest {
+        Fixture.create().use { fixture ->
+            fixture.seedNovel(1L)
+            fixture.seedNovel(2L)
+            fixture.execute(
+                "INSERT INTO history(manga_id,chapter_id,read_at,read_duration) " +
+                    "VALUES (1,11,100,5),(2,21,150,3)",
+            )
+            fixture.removeChapters.awaitByMangaIds(listOf(1L))
+            assertEquals(listOf("0", "150"), fixture.queryStrings("SELECT state_last_read FROM manga ORDER BY id"))
+        }
+    }
+
+    @Test
+    fun `bulk history reset and delete execute before reporting success`() = runTest {
+        Fixture.create().use { fixture ->
+            fixture.seedNovel(1L)
+            fixture.seedNovel(2L)
+            fixture.execute(
+                "INSERT INTO history(manga_id,chapter_id,read_at,read_duration) " +
+                    "VALUES (1,11,100,5),(2,21,150,3)",
+            )
+            val history = HistoryRepositoryImpl(fixture.database)
+            assertTrue(history.resetHistoryByMangaId(1L))
+            assertEquals(listOf("0", "150"), fixture.queryStrings("SELECT state_last_read FROM manga ORDER BY id"))
+            assertEquals(
+                listOf("0|5", "150|3"),
+                fixture.queryStrings(
+                    "SELECT coalesce(read_at, 0) || '|' || read_duration FROM history ORDER BY manga_id",
+                ),
+            )
+            assertTrue(history.deleteAllHistory())
+            assertEquals(listOf("0", "0"), fixture.queryStrings("SELECT state_last_read FROM manga ORDER BY id"))
+            assertEquals(listOf("0"), fixture.queryStrings("SELECT count(*) FROM history"))
+        }
+    }
+
+    @Test
+    fun `a refused history reset rolls back the aggregate reset`() = runTest {
+        Fixture.create().use { fixture ->
+            fixture.seedNovel(1L)
+            fixture.execute("INSERT INTO history(manga_id,chapter_id,read_at,read_duration) VALUES (1,11,100,5)")
+            fixture.execute(
+                "CREATE TRIGGER refuse_reset BEFORE UPDATE OF read_at ON history " +
+                    "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+
+            assertFalse(HistoryRepositoryImpl(fixture.database).resetHistoryByMangaId(1L))
+            assertEquals(listOf("100"), fixture.queryStrings("SELECT state_last_read FROM manga"))
+            assertEquals(listOf("100|5"), fixture.queryStrings("SELECT read_at || '|' || read_duration FROM history"))
+        }
+    }
+
+    @Test
+    fun `a refused history delete rolls back the aggregate reset`() = runTest {
+        Fixture.create().use { fixture ->
+            fixture.seedNovel(1L)
+            fixture.execute("INSERT INTO history(manga_id,chapter_id,read_at,read_duration) VALUES (1,11,100,5)")
+            fixture.execute(
+                "CREATE TRIGGER refuse_delete BEFORE DELETE ON history " +
+                    "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+
+            assertFalse(HistoryRepositoryImpl(fixture.database).deleteAllHistory())
+            assertEquals(listOf("100"), fixture.queryStrings("SELECT state_last_read FROM manga"))
+            assertEquals(listOf("5"), fixture.queryStrings("SELECT read_duration FROM history"))
         }
     }
 

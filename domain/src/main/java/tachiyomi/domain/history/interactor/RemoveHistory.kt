@@ -3,21 +3,25 @@ package tachiyomi.domain.history.interactor
 import dev.zacsweers.metro.Inject
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.history.repository.HistoryRepository
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 
 @Inject
 class RemoveHistory(
     private val repository: HistoryRepository,
+    private val library: GetLibraryManga,
 ) {
 
     suspend fun awaitAll(): Boolean {
-        return repository.deleteAllHistory()
+        if (!repository.deleteAllHistory()) return false
+        library.refreshFromDatabase()
+        return true
     }
 
     suspend fun await(history: HistoryWithRelations) {
-        repository.resetHistory(history.id)
+        if (repository.resetHistory(history.id)) library.refreshFromDatabase()
     }
 
     suspend fun await(mangaId: Long) {
-        repository.resetHistoryByMangaId(mangaId)
+        if (repository.resetHistoryByMangaId(mangaId)) library.refreshFromDatabase()
     }
 }

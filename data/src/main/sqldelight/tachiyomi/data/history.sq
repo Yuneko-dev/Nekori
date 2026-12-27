@@ -122,13 +122,19 @@ UPDATE history
 SET read_at = NULL
 WHERE id = :id;
 
-resetHistoryByMangaId:
-UPDATE history
-SET read_at = NULL
-WHERE manga_id = :mangaId;
+resetHistoryByMangaId {
+    -- Zero once before clearing rows, so the trigger never rescans a progressively smaller max.
+    UPDATE manga SET state_last_read = 0
+    WHERE id = :mangaId AND user_favorite_at IS NOT NULL AND state_last_read != 0;
 
-removeAllHistory:
-DELETE FROM history;
+    UPDATE history SET read_at = NULL WHERE manga_id = :mangaId AND read_at IS NOT NULL;
+}
+
+removeAllHistory {
+    UPDATE manga SET state_last_read = 0 WHERE user_favorite_at IS NOT NULL AND state_last_read != 0;
+
+    DELETE FROM history;
+}
 
 removeResettedHistory:
 DELETE FROM history

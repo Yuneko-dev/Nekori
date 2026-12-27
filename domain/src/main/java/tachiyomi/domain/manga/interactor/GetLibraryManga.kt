@@ -132,6 +132,11 @@ class GetLibraryManga(
         return _libraryState.value
     }
 
+    /** Reload visible library rows after a transaction has already maintained the aggregates. */
+    suspend fun refreshFromDatabase() {
+        refreshInternal(force = true, recompute = false)
+    }
+
     /**
      * Like [refreshForced] but recomputes aggregates for only the given manga instead of the
      * whole favorites table.

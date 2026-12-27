@@ -21,7 +21,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
 
-/** Upgrades a Nekori v37 database through 37.sqm..42.sqm (37 -> 43) and compares with a fresh install. */
+/** Upgrades a Nekori v37 database through the current migrations and compares with a fresh install. */
 class MigrationTest {
 
     private lateinit var db: Connection
@@ -313,10 +313,51 @@ class MigrationTest {
         aggregates() shouldBe viewAggregates()
     }
 
-    private fun migrate() {
+    @Test
+    fun `decreasing or removing the last eligible history uses the remaining max`() {
+        seed()
+        migrate()
+        db.exec("UPDATE history SET read_at = 100 WHERE chapter_id = 1")
+        db.exec("UPDATE history SET read_at = 200 WHERE chapter_id = 2")
+        db.exec("UPDATE history SET read_at = 150 WHERE chapter_id = 5")
+        db.exec("INSERT INTO history(manga_id,chapter_id,read_at,read_duration) VALUES (1,4,300,2)")
+        aggregates() shouldBe viewAggregates() // Chapter 4's scanlator is excluded.
+        db.exec("UPDATE history SET read_at = 400 WHERE chapter_id = 4")
+        aggregates() shouldBe viewAggregates()
+        db.exec("INSERT INTO history(manga_id,chapter_id,read_at,read_duration) VALUES (1,3,200,3)")
+        db.exec("UPDATE history SET read_at = NULL WHERE chapter_id = 2")
+        aggregates() shouldBe viewAggregates() // Chapter 3 still ties the previous maximum.
+        db.exec("DELETE FROM chapter WHERE id = 3")
+        aggregates() shouldBe viewAggregates() // FK cascade, not the manual reset query.
+        db.rows("SELECT id FROM manga WHERE id IN (1,2) ORDER BY state_last_read DESC") shouldBe listOf("2", "1")
+        db.exec("UPDATE history SET read_at = 75 WHERE chapter_id = 1")
+        aggregates() shouldBe viewAggregates()
+        db.exec("DELETE FROM history WHERE chapter_id = 1")
+        aggregates() shouldBe viewAggregates()
+        db.rows("SELECT state_last_read FROM manga WHERE id = 1") shouldBe listOf("0")
+    }
+
+    @Test
+    fun `migration repairs stale last read without changing version or edit timestamps`() {
+        seed()
+        migrate(to = 43)
+        db.exec("UPDATE history SET read_at = 100 WHERE chapter_id = 1")
+        db.exec("INSERT INTO history(manga_id,chapter_id,read_at,read_duration) VALUES (1,4,300,2)")
+        db.exec("UPDATE manga SET state_last_read = 9999 WHERE id IN (1,2)")
+        val syncState = db.rows("SELECT id, version, last_modified_at, favorite_modified_at FROM manga ORDER BY id")
+
+        migrate(from = 43)
+
+        db.rows("SELECT state_last_read FROM manga WHERE id IN (1,2) ORDER BY id") shouldBe listOf("100", "0")
+        aggregates() shouldBe viewAggregates()
+        db.rows("SELECT id, version, last_modified_at, favorite_modified_at FROM manga ORDER BY id") shouldBe syncState
+        db.rows("PRAGMA foreign_key_check").shouldBeEmpty()
+    }
+
+    private fun migrate(from: Long = 37, to: Long = Database.Schema.version) {
         db.exec("PRAGMA foreign_keys = OFF")
         db.autoCommit = false
-        runBlocking { Database.Schema.migrate(ExecuteOnlyDriver(db), 37, Database.Schema.version).await() }
+        runBlocking { Database.Schema.migrate(ExecuteOnlyDriver(db), from, to).await() }
         db.commit()
         db.autoCommit = true
         db.exec("PRAGMA foreign_keys = ON")

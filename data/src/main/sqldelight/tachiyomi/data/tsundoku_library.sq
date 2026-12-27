@@ -73,22 +73,50 @@ BEGIN
     WHERE id = old.manga_id;
 END;
 
+-- Kept row-wise so a lookup by chapter or manga still uses the history indexes.
+CREATE VIEW library_readable_history AS
+SELECT history.manga_id, history.chapter_id, CAST(history.read_at AS INTEGER) AS read_at_millis
+FROM history
+JOIN chapter ON chapter.id = history.chapter_id
+WHERE history.read_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM excluded_scanlator
+    WHERE excluded_scanlator.manga_id = history.manga_id AND excluded_scanlator.scanlator = chapter.remote_scanlator
+);
+
 CREATE TRIGGER manga_agg_history_upsert
 AFTER INSERT ON history
+WHEN new.read_at IS NOT NULL
 BEGIN
-    UPDATE manga SET
-        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
-    WHERE id = new.manga_id
-    AND user_favorite_at IS NOT NULL;
+    UPDATE manga SET state_last_read = CAST(new.read_at AS INTEGER)
+    WHERE id = new.manga_id AND user_favorite_at IS NOT NULL AND state_last_read < CAST(new.read_at AS INTEGER)
+    AND EXISTS (SELECT 1 FROM library_readable_history WHERE chapter_id = new.chapter_id);
 END;
 
 CREATE TRIGGER manga_agg_history_update
 AFTER UPDATE OF read_at ON history
+WHEN old.read_at IS NOT new.read_at
 BEGIN
-    UPDATE manga SET
-        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
-    WHERE id = new.manga_id
-    AND user_favorite_at IS NOT NULL;
+    UPDATE manga SET state_last_read = CASE
+        WHEN CAST(new.read_at AS INTEGER) > state_last_read THEN CAST(new.read_at AS INTEGER)
+        ELSE (SELECT coalesce(max(read_at_millis), 0) FROM library_readable_history WHERE manga_id = old.manga_id)
+    END
+    WHERE id = new.manga_id AND user_favorite_at IS NOT NULL AND (
+        (state_last_read < CAST(new.read_at AS INTEGER)
+            AND EXISTS (SELECT 1 FROM library_readable_history WHERE chapter_id = new.chapter_id))
+        OR (state_last_read = CAST(old.read_at AS INTEGER) AND ifnull(CAST(new.read_at AS INTEGER), 0) < state_last_read)
+    );
+END;
+
+CREATE TRIGGER manga_agg_history_delete
+AFTER DELETE ON history
+WHEN old.read_at IS NOT NULL
+BEGIN
+    -- old.manga_id remains available when a chapter deletion cascades to its history.
+    UPDATE manga SET state_last_read = (
+        SELECT coalesce(max(read_at_millis), 0) FROM library_readable_history WHERE manga_id = old.manga_id
+    )
+    WHERE id = old.manga_id AND user_favorite_at IS NOT NULL AND state_last_read = CAST(old.read_at AS INTEGER)
+    AND state_last_read != 0 AND NOT EXISTS (SELECT 1 FROM tsundoku_aggregate_suspension WHERE manga_id = old.manga_id);
 END;
 
 suspendAggregates:
@@ -97,3 +125,11 @@ SELECT id FROM manga WHERE id IN :mangaIds;
 
 resumeAggregates:
 DELETE FROM tsundoku_aggregate_suspension WHERE manga_id IN :mangaIds;
+
+refreshLastReadForManga:
+UPDATE manga SET state_last_read = (
+    SELECT coalesce(max(read_at_millis), 0) FROM library_readable_history WHERE manga_id = :mangaId
+)
+WHERE id = :mangaId AND user_favorite_at IS NOT NULL AND state_last_read != (
+    SELECT coalesce(max(read_at_millis), 0) FROM library_readable_history WHERE manga_id = :mangaId
+);

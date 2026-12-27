@@ -20,9 +20,9 @@ interface HistoryRepository {
 
     suspend fun getHistoryByMangaId(mangaId: Long): List<History>
 
-    suspend fun resetHistory(historyId: Long)
+    suspend fun resetHistory(historyId: Long): Boolean
 
-    suspend fun resetHistoryByMangaId(mangaId: Long)
+    suspend fun resetHistoryByMangaId(mangaId: Long): Boolean
 
     suspend fun deleteAllHistory(): Boolean
 
