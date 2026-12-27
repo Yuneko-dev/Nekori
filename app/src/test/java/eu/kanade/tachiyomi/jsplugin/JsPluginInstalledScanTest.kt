@@ -472,13 +472,17 @@ class JsPluginInstalledScanTest {
     }
 
     private fun TestScope.createUpdateManager(listedVersion: String = "2.0"): JsPluginManager {
-        runtimeAvailable = true
         loadedMetadata = metadata(version = "1.0")
-        repositoryPreferences = Json.encodeToString(listOf(JsPluginRepository("Configured", REPOSITORY)))
         writePlugin(Json.encodeToString(cache(loadedMetadata)))
+        return createInstallManager(listedVersion, JsPluginAssets(iconUrl = "https://repo.invalid/icon.png"))
+    }
+
+    private fun TestScope.createInstallManager(listedVersion: String, assets: JsPluginAssets): JsPluginManager {
+        runtimeAvailable = true
+        repositoryPreferences = Json.encodeToString(listOf(JsPluginRepository("Configured", REPOSITORY)))
         val listing = metadata(version = listedVersion).toPlugin().copy(
             url = "https://repo.invalid/plugin.js",
-            assets = JsPluginAssets(iconUrl = "https://repo.invalid/icon.png"),
+            assets = assets,
             repositoryUrl = REPOSITORY,
         )
         writeAvailableCache(JsPluginManager.encodeAvailablePluginCache(listOf(listing)))
@@ -558,6 +562,73 @@ class JsPluginInstalledScanTest {
         assertTrue(manager.updatePlugin(manager.installedPlugins.value.single()))
         assertEquals("3.0.0", manager.installedPlugins.value.single().installedVersion)
         coVerify(exactly = 1) { runtime.call("host.activationCommit", any()) }
+    }
+
+    @Test
+    fun `fresh iconless install without assets needs only plugin code`() = runTest {
+        loadedMetadata = metadata(version = "1.0").copy(assets = null)
+        val manager = createInstallManager("1.0", JsPluginAssets())
+        val listing = manager.availableCatalog.value.plugins.single()
+        serveCandidate()
+
+        assertTrue(checkNotNull(manager.prepareJsPluginInstall(listing.toExtension(null, "")))())
+        val installed = manager.installedPlugins.value.single()
+        assertEquals("", manager.getIconUrl(installed.plugin))
+        assertEquals("", installed.customJS)
+        assertEquals("", installed.customCSS)
+        verify(exactly = 1) { network.client }
+
+        runtimeAvailable = false
+        val restarted = createManager()
+        advanceUntilIdle()
+        assertTrue(restarted.isInitialized.value)
+        assertEquals(installed.plugin, restarted.installedPlugins.value.single().plugin)
+    }
+
+    @Test
+    fun `iconless update retains script and style assets through backup and offline restart`() = runTest {
+        loadedMetadata = metadata(version = "1.0")
+        writePlugin(Json.encodeToString(cache(loadedMetadata)))
+        val manager = createInstallManager(
+            "2.0",
+            JsPluginAssets(
+                customJSUrl = "https://repo.invalid/script.js",
+                customCSSUrl = "https://repo.invalid/style.css",
+            ),
+        )
+        val iconFile = File(context.filesDir, "lnreader_icons_cache/scan.source.png")
+        assertTrue(iconFile.isFile)
+        loadedMetadata = metadata(version = "2.0").copy(
+            assets = JsRuntimeAssets(customJS = "dist/script.js", customCSS = "dist/style.css"),
+        )
+        serveCandidate()
+
+        assertTrue(manager.updatePlugin(manager.installedPlugins.value.single()))
+        val updated = manager.installedPlugins.value.single()
+        assertEquals("candidate bytes", updated.customJS)
+        assertEquals("candidate bytes", updated.customCSS)
+        assertFalse(iconFile.exists())
+        assertEquals("", manager.getIconUrl(updated.plugin))
+
+        // Restoring the same iconless artifact must not reuse an unrelated cache file.
+        iconFile.writeText("stale icon")
+        manager.installPluginFromBackup(
+            updated.plugin,
+            updated.code,
+            updated.customJS,
+            updated.customCSS,
+            REPOSITORY,
+        )
+        assertFalse(iconFile.exists())
+
+        runtimeAvailable = false
+        val restarted = createManager()
+        advanceUntilIdle()
+        val restored = restarted.installedPlugins.value.single()
+        assertTrue(restarted.isInitialized.value)
+        assertEquals(updated.customJS, restored.customJS)
+        assertEquals(updated.customCSS, restored.customCSS)
+        assertEquals("", restarted.getIconUrl(restored.plugin))
     }
 
     @Test

@@ -11,6 +11,21 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+// Check supplied fields before decoding turns an omitted iconUrl into the native empty string.
+internal fun validateCanonicalCatalogAssets(element: JsonElement) {
+    val envelope = element.canonicalObject()
+    val items = requireNotNull(envelope["items"] as? JsonArray) { "Expected canonical catalog items" }
+    items.forEach { item ->
+        item.canonicalObject()["assets"]?.let(::validateCatalogAssets)
+    }
+}
+
+private fun validateCatalogAssets(element: JsonElement) {
+    val assets = element.canonicalObject()
+    assets.onlyKeys("iconUrl", "customJSUrl", "customCSSUrl")
+    assets.values.forEach { validateCanonicalDownloadUrl(it.canonicalText()) }
+}
+
 /** Canonical-only decoding. Legacy sidecars are opaque input to the API, never interpreted here. */
 internal fun decodeCanonicalRuntimeMetadata(body: String): JsRuntimeMetadata {
     val metadata = Json.parseToJsonElement(body).canonicalObject()
@@ -26,10 +41,7 @@ internal fun decodeCanonicalPluginMetadataCache(body: String): JsPluginMetadataC
     envelope["catalog"]?.canonicalObject()?.let { catalog ->
         catalog.onlyKeys("url", "assets")
         catalog["url"]?.canonicalText()?.let(::validateCanonicalDownloadUrl)
-        catalog["assets"]?.canonicalObject()?.let { assets ->
-            assets.onlyKeys("iconUrl", "customJSUrl", "customCSSUrl")
-            assets.values.forEach { validateCanonicalDownloadUrl(it.canonicalText()) }
-        }
+        catalog["assets"]?.let(::validateCatalogAssets)
     }
     envelope["host"]?.canonicalObject()?.let { host ->
         host.onlyKeys("customJSFile", "customCSSFile", "repositoryUrl")
@@ -74,9 +86,7 @@ private fun validateRuntimeMetadata(metadata: JsonObject) {
     request["headers"]?.canonicalObject()?.values?.forEach { it.canonicalText() }
     metadata["assets"]?.canonicalObject()?.let { assets ->
         assets.onlyKeys("icon", "customJS", "customCSS")
-        validateCanonicalAssetPath(assets["icon"].canonicalText())
-        assets["customJS"]?.canonicalText()?.let(::validateCanonicalAssetPath)
-        assets["customCSS"]?.canonicalText()?.let(::validateCanonicalAssetPath)
+        assets.values.forEach { validateCanonicalAssetPath(it.canonicalText()) }
     }
 }
 

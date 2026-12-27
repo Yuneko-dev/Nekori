@@ -57,21 +57,21 @@ fun SourceIcon(
         else -> {
             val context = LocalContext.current
             val url = iconUrl ?: (context.appGraph.sourceManager.get(source.id) as? JsSource)?.iconUrl
-            if (url.isNullOrBlank()) {
-                Image(
-                    painter = painterResource(R.mipmap.ic_default_source),
-                    contentDescription = null,
-                    modifier = modifier.then(defaultModifier),
-                )
-            } else {
-                BrowseIcon(url, modifier.then(defaultModifier), R.mipmap.ic_default_source)
-            }
+            BrowseIcon(url, modifier.then(defaultModifier), R.mipmap.ic_default_source)
         }
     }
 }
 
 @Composable
-private fun BrowseIcon(url: String, modifier: Modifier, @DrawableRes errorRes: Int = R.drawable.cover_error) {
+private fun BrowseIcon(url: String?, modifier: Modifier, @DrawableRes errorRes: Int = R.drawable.cover_error) {
+    if (url.isNullOrBlank()) {
+        Image(
+            painter = painterResource(R.mipmap.ic_default_source),
+            contentDescription = null,
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val request = remember(context, url, errorRes) {
         ImageRequest.Builder(context)

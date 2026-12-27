@@ -23,7 +23,7 @@ data class JsRuntimeImageRequestInit(
 /** Authored output paths are not catalog download URLs or native installed filenames. */
 @Serializable
 data class JsRuntimeAssets(
-    val icon: String,
+    val icon: String? = null,
     val customJS: String? = null,
     val customCSS: String? = null,
 )

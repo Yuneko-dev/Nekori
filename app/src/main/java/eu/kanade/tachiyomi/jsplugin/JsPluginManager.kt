@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.jsplugin.model.JsRuntimeMetadata
 import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalPluginMetadataCache
 import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalRuntimeMetadata
 import eu.kanade.tachiyomi.jsplugin.model.validateCanonicalAssetPath
+import eu.kanade.tachiyomi.jsplugin.model.validateCanonicalCatalogAssets
 import eu.kanade.tachiyomi.jsplugin.model.validateCanonicalDownloadUrl
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
@@ -54,6 +55,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
@@ -138,8 +140,11 @@ class JsPluginManager(
         }
 
         /** Decode only the package-normalized, versioned V3 catalog envelope. */
-        internal fun decodeCanonicalCatalog(body: String): List<JsPlugin> =
-            validateCanonicalCatalogEnvelope(Json.decodeFromString<JsPluginCatalogCache>(body))
+        internal fun decodeCanonicalCatalog(body: String): List<JsPlugin> {
+            val envelope = Json.parseToJsonElement(body)
+            validateCanonicalCatalogAssets(envelope)
+            return validateCanonicalCatalogEnvelope(Json.decodeFromJsonElement(envelope))
+        }
 
         private fun validateCanonicalCatalogEnvelope(envelope: JsPluginCatalogCache): List<JsPlugin> {
             require(envelope.schemaVersion == 1) { "Unsupported plugin catalog schema" }
@@ -151,7 +156,7 @@ class JsPluginManager(
             require(plugin.lang.isNotBlank()) { "Missing catalog language" }
             // The API can mark an unresolved site as empty until the installed bundle is inspected.
             plugin.baseUrl.takeIf(String::isNotEmpty)?.let(::validateCanonicalDownloadUrl)
-            listOf(plugin.url, plugin.assets.iconUrl).forEach(::validateCanonicalDownloadUrl)
+            validateCanonicalDownloadUrl(plugin.url)
         }
 
         /** Persist native repository provenance beside, never inside, the canonical catalog. */
@@ -169,7 +174,9 @@ class JsPluginManager(
         }
 
         internal fun decodeAvailablePluginCache(body: String): List<JsPlugin> {
-            val cached = Json.decodeFromString<JsPluginAvailableCache>(body)
+            val envelope = requireNotNull(Json.parseToJsonElement(body) as? JsonObject)
+            validateCanonicalCatalogAssets(requireNotNull(envelope["catalog"]))
+            val cached = Json.decodeFromJsonElement<JsPluginAvailableCache>(envelope)
             val plugins = validateCanonicalCatalogEnvelope(cached.catalog)
             val ids = plugins.mapTo(mutableSetOf()) { it.id }
             require(cached.host.keys.all { it in ids }) { "Unknown cached plugin repository association" }
@@ -654,7 +661,9 @@ class JsPluginManager(
             val inspected = inspectPlugin(code, plugin.id, validateId = true, lang = plugin.lang)
             // Archives do not carry icon bytes. Reuse only the verified identical artifact's icon;
             // otherwise fetch the known catalog location or fail before any reset/final write.
-            val icon = if (existing?.code == code && existing.plugin.assets.iconUrl == plugin.assets.iconUrl) {
+            val icon = if (requiresIcon(plugin, inspected) && existing?.code == code &&
+                existing.plugin.assets.iconUrl == plugin.assets.iconUrl
+            ) {
                 getCachedIconFile(plugin.id)?.readBytes()?.takeIf { cached ->
                     val oldMetadata = runtimeMetadata[plugin.id]
                     oldMetadata != null && existing.artifactId != null && runCatching {

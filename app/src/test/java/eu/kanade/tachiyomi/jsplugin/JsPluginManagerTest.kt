@@ -153,6 +153,32 @@ class JsPluginManagerTest {
     }
 
     @Test
+    fun `catalog optional icons survive available cache and invalid explicit icons fail`() {
+        listOf(
+            CATALOG.replace("\"iconUrl\":\"https://repo.example/icon.png\",", ""),
+            CATALOG.replace(
+                "\"assets\":{\"iconUrl\":\"https://repo.example/icon.png\",\"customJSUrl\":\"https://repo.example/player.js\"}",
+                "\"assets\":{}",
+            ),
+        ).forEach { catalog ->
+            val plugin = JsPluginManager.decodeCanonicalCatalog(catalog).single()
+            assertEquals("", plugin.assets.iconUrl)
+            assertEquals(
+                plugin,
+                JsPluginManager.decodeAvailablePluginCache(
+                    JsPluginManager.encodeAvailablePluginCache(listOf(plugin)),
+                ).single(),
+            )
+        }
+        listOf("\"\"", "null", "42", "{}", "\"file:///icon.png\"").forEach { value ->
+            val catalog = CATALOG.replace("\"https://repo.example/icon.png\"", value)
+            assertThrows(IllegalArgumentException::class.java) { JsPluginManager.decodeCanonicalCatalog(catalog) }
+            val available = """{"catalog":$catalog,"host":{}}"""
+            assertThrows(IllegalArgumentException::class.java) { JsPluginManager.decodeAvailablePluginCache(available) }
+        }
+    }
+
+    @Test
     fun `untrusted catalog is passed unchanged to portable normalizer`() = runBlocking {
         val runtime = mockk<JsRuntime>()
         val raw = Json.parseToJsonElement("""[{"site":"legacy","minApiVersion":2,"unknown":{"nested":true}}]""")
