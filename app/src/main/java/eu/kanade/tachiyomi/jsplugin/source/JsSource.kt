@@ -426,14 +426,9 @@ class JsSource private constructor(
         val path = mangaUrl
         val cacheKey = cacheKey(path, page)
         val requestedAt = System.currentTimeMillis()
+        if (!forceRefresh) freshValue(pageCache, cacheKey)?.let { return@withContext it }
         chapterPageMutex.withLock {
-            val now = System.currentTimeMillis()
-            pageCache[cacheKey]?.takeIf { cached ->
-                if (forceRefresh) cached.second >= requestedAt else now - cached.second < cacheTimeout
-            }?.let {
-                checkCurrent(cacheKey.partition)
-                return@withLock it.first
-            }
+            freshValue(pageCache, cacheKey, requestedAt.takeIf { forceRefresh })?.let { return@withLock it }
 
             ensureLoadedInHermes()
             val payload = buildJsonObject {
@@ -1087,12 +1082,9 @@ class JsSource private constructor(
         ensureLoadedInHermes()
         val path = mangaUrl
         val key = cacheKey(path)
+        freshValue(detailsCache, key)?.let { return it }
         return detailsMutex.withLock {
-            val now = System.currentTimeMillis()
-            detailsCache[key]?.takeIf { (now - it.second) < cacheTimeout }?.let {
-                checkCurrent(key.partition)
-                return@withLock it.first
-            }
+            freshValue(detailsCache, key)?.let { return@withLock it }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
@@ -1147,12 +1139,9 @@ class JsSource private constructor(
                 hints?.let { put("contentHints", it) }
             }.toString(),
         )
+        freshValue(chapterTextCache, cacheKey)?.let { return it }
         return chapterTextMutex.withLock {
-            val now = System.currentTimeMillis()
-            chapterTextCache[cacheKey]?.takeIf { (now - it.second) < cacheTimeout }?.let {
-                checkCurrent(cacheKey.partition)
-                return@withLock it.first
-            }
+            freshValue(chapterTextCache, cacheKey)?.let { return@withLock it }
             ensureLoadedInHermes()
             val payload = buildJsonObject {
                 put("id", pluginId)
@@ -1171,6 +1160,24 @@ class JsSource private constructor(
             }
             content
         }
+    }
+
+    // Hits need no RPC admission. Misses still recheck under the family mutex before calling JS.
+    private suspend fun <T : Any> freshValue(
+        cache: Map<CacheKey, Pair<T, Long>>,
+        key: CacheKey,
+        refreshedSince: Long? = null,
+    ): T? {
+        val (value, writtenAt) = cache[key] ?: return null
+        val fresh = if (refreshedSince != null) {
+            writtenAt >= refreshedSince
+        } else {
+            System.currentTimeMillis() - writtenAt < cacheTimeout
+        }
+        if (!fresh) return null
+        currentCoroutineContext().ensureActive()
+        checkCurrent(key.partition)
+        return value
     }
 
     /** Keep raw caches small; chapter HTML payloads can be large. */

@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.interceptor.DomainForwarding
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModelTestFixture
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import io.mockk.coEvery
@@ -43,9 +44,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.source.model.SourceMetadata
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Native control/cache integration only: not a claim of RN/Hermes or physical network execution. */
 class JsSourceWorkflowContractTest {
@@ -500,6 +504,48 @@ class JsSourceWorkflowContractTest {
         assertThrows<TimeoutException> { source.endSession(token) }
         assertEquals("https://default.invalid/", bound.baseUrl)
         assertThrows<IllegalStateException> { bound.contextStamp(token) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["plugin.chapter", "plugin.details", "plugin.getChapterPage"])
+    fun `hot cache hits do not wait for unrelated misses in the same RPC family`(method: String) = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val rpcCount = AtomicInteger()
+        coEvery { runtime.call(method, any(), any()) } coAnswers {
+            rpcCount.incrementAndGet()
+            val path = Json.parseToJsonElement(secondArg<String>()).jsonObject.getValue("path").jsonPrimitive.content
+            if (path == "/slow") {
+                entered.complete(Unit)
+                release.await()
+            }
+            when (method) {
+                "plugin.chapter" -> """{"state":"ready","contentType":"novel","html":"$path"}"""
+                "plugin.details" -> """{"title":"$path","chapters":[],"layout":"flat"}"""
+                else -> """{"chapters":[]}"""
+            }
+        }
+        suspend fun read(view: JsSource, path: String) = when (method) {
+            "plugin.chapter" -> view.fetchChapterContent(Page(0, path).apply { workPath = "/book" }).html
+            "plugin.details" -> view.getMangaDetails(SManga.create().apply { url = path }).title
+            else -> view.getPage(path, "1", forceRefresh = false).size.toString()
+        }
+
+        val hot = read(source, "/hot")
+        val token = source.beginSession()
+        val slow = async { read(source.forSession(token), "/slow") }
+        try {
+            withTimeout(5_000) {
+                entered.await()
+                assertEquals(hot, read(source, "/hot"))
+                assertFalse(slow.isCompleted)
+            }
+        } finally {
+            release.complete(Unit)
+        }
+        slow.await()
+        assertEquals(2, rpcCount.get())
+        source.endSession(token)
     }
 
     @Test

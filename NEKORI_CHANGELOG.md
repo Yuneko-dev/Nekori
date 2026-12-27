@@ -83,6 +83,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove Android per-host HTTP throttling, source overrides and throttle maintenance controls, download chapter pacing, library update staggering and browse-page delays. Tracker and translation limits and domain forwarding remain unchanged.
 
 ### Fixed
+- Serve valid plugin chapter and details cache hits without waiting for unrelated requests.
 - Clear retired plugin workflow caches even if the runtime rejects or times out while closing the session.
 - Prevent incomplete chapter ZIPs from appearing as finished downloads. Keep temporary files for retry if ZIP verification or renaming fails.
 - Keep Library updates limited to the selected novels across retries. If the saved selection is missing or incomplete, prompt you to select the novels again.
