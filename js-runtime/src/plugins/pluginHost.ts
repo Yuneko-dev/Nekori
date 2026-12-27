@@ -64,7 +64,13 @@ export const pluginRuntime = init({
     // Ordinary fetch/browser networking is not sandboxed by this policy.
     enforceHostPermissions: false,
   },
-  fetch: createPluginFetch((...args) => fetch(...args), getUserAgent),
+  // RN whatwg-fetch resolves at XHR DONE; unlike a streaming fetch, its body is already local.
+  fetch: Object.assign(
+    createPluginFetch((...args) => fetch(...args), getUserAgent),
+    {
+      responseBodyBuffered: true,
+    },
+  ),
   getUserAgent,
   modules: scope =>
     createReactNativeModules({
