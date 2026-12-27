@@ -1,5 +1,3 @@
-import { PluginError } from '@nekori/api/plugin';
-
 import type { JsCommand, Spec } from '../../specs/NativeHostApi';
 
 export type HandlerContext = Readonly<{
@@ -59,13 +57,8 @@ function encodeRejectionStack(error: unknown): string {
     url?: unknown;
   };
   const hasCode = typeof code === 'string' && code.length > 0;
-  // Older plugins may supply only the SDK error code. Preserve an explicit status.
   const httpStatus =
-    typeof status === 'number' && Number.isFinite(status)
-      ? status
-      : code === PluginError.RateLimited
-      ? 429
-      : undefined;
+    typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const hasUrl = typeof url === 'string' && url.length > 0;
   if (!hasCode && httpStatus === undefined && !hasUrl) {
     return stack;

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPluginError, PluginError } from '@nekori/api/plugin';
 import {
   createCommandDispatcher, registerHandler, registerTextHandler, startBridge,
 } from '../src/bridge/nativeHost.ts';
@@ -149,20 +148,24 @@ test('preserves normal plugin error metadata separately from cancellation contro
   assert.match(h.rejected[0][2], /^\[NekoriPluginError:.*"status":429/);
 });
 
-test('code-only rate limits carry HTTP 429 and explicit status wins', async () => {
+test('serializes only explicit finite status without interpreting error codes', async () => {
   const h = harness();
   registerHandler('test.rateLimit', ({status}) => {
-    throw createPluginError(PluginError.RateLimited, { status, message: 'Slow down' });
+    throw Object.assign(new Error('Slow down'), { code: 'rate-limited', status });
   });
   h.invoke('1', 'test.rateLimit');
   h.invoke('2', 'test.rateLimit', JSON.stringify({ status: 403 }));
+  registerHandler('test.invalidStatus', () => {
+    throw Object.assign(new Error('Slow down'), { code: 'rate-limited', status: Infinity });
+  });
+  h.invoke('3', 'test.invalidStatus');
   await settled();
-  assert.equal(h.rejected.length, 2);
+  assert.equal(h.rejected.length, 3);
   for (const [id, message, stack] of h.rejected) {
     const meta = JSON.parse(stack.split('\n')[0].slice('[NekoriPluginError:'.length, -1));
     assert.equal(message, 'Slow down');
-    assert.equal(meta.code, PluginError.RateLimited);
-    assert.equal(meta.status, id === '1' ? 429 : 403);
+    assert.equal(meta.code, 'rate-limited');
+    assert.equal(meta.status, id === '2' ? 403 : undefined);
   }
 });
 

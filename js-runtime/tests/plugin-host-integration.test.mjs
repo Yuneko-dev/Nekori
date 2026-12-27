@@ -54,8 +54,8 @@ test(
         pending.get(id).resolve(JSON.parse(value));
         pending.delete(id);
       },
-      reject(id, message) {
-        pending.get(id).reject(new Error(message));
+      reject(id, message, stack) {
+        pending.get(id).reject(Object.assign(new Error(message), { stack }));
         pending.delete(id);
       },
     };
@@ -149,7 +149,6 @@ test(
     const source = `
     const { definePlugin, NekoriEvents } = require('@nekori/api/plugin');
     const cookie = require('@nekori/cookie');
-    const { fetchApi } = require('@libs/fetch');
     const log = value => globalThis.__nekoriBridgeTest.events.push(value);
     module.exports.default = definePlugin({
       id:'sample', apiVersion:3, name:'Sample', lang:'English', version:'3.0.0',
@@ -178,7 +177,7 @@ test(
           headers: { value: { 'Content-Type': 'application/x-www-form-urlencoded' } },
         });
         await ctx.fetch('https://other.invalid/a', form);
-        await fetchApi('https://other.invalid/b', {
+        await ctx.fetch('https://other.invalid/b', {
           method: 'POST',
           body: 'aid=84',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -269,8 +268,7 @@ test(
       hasSignal: true,
     }));
     assert.deepEqual(requests, [...expectedPair, ...expectedPair]);
-    // Only ctx.fetch participates, while the legacy helper still uses the same RN transport.
-    assert.deepEqual(matched, ['/a', '/a']);
+    assert.deepEqual(matched, ['/a', '/b', '/a', '/b']);
     const second = {
       ...first,
       code: source.replace('3.0.0', '3.0.1'),
@@ -329,8 +327,30 @@ test(
     const legacy = { id: 'legacy', key: 'legacy' };
     await call('plugin.load', {
       ...legacy,
-      code: "module.exports.default = { id:'legacy', name:'Legacy', site:'https://base.invalid', version:'1', webStorageUtilized:true }",
+      code: `
+        const { fetchApi } = require('@libs/fetch');
+        const { createPluginError, PluginError } = require('@libs/pluginError');
+        module.exports.default = {
+          id:'legacy', name:'Legacy', site:'https://base.invalid', version:'1', webStorageUtilized:true,
+          async parseChapter(path) {
+            if (path === 'limited') throw createPluginError(PluginError.RateLimited);
+            if (path === 'forbidden') throw createPluginError(PluginError.RateLimited, { status: 403 });
+            return await (await fetchApi('https://legacy.invalid/chapter')).text();
+          },
+        };
+      `,
     });
+    assert.equal((await call('plugin.chapter', { ...legacy, path: 'ok', work: 'a' })).html, 'ok');
+    assert.equal(requests.at(-1).url, 'https://legacy.invalid/chapter');
+    assert.deepEqual(matched, ['/a', '/b', '/a', '/b']);
+    for (const [path, status] of [['limited', 429], ['forbidden', 403]]) {
+      await assert.rejects(call('plugin.chapter', { ...legacy, path, work: 'a' }), error => {
+        const meta = JSON.parse(error.stack.split('\n')[0].slice('[NekoriPluginError:'.length, -1));
+        assert.equal(meta.status, status);
+        assert.equal(typeof meta.code, 'string');
+        return true;
+      });
+    }
     await call('host.documentStorageSet', {
       ...legacy,
       localStorage: { theme: 'dark' },
