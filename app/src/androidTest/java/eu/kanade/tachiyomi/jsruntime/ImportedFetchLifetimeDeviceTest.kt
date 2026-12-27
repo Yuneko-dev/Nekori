@@ -43,9 +43,7 @@ class ImportedFetchLifetimeDeviceTest {
                 }
             }
             val site = "http://127.0.0.1:${server.localPort}"
-            val code = """
-                const {definePlugin,NekoriEvents}=require('@nekori/api/plugin');
-                const {fetchApi}=require('@libs/fetch');
+            val measurement = """
                 const parent=new AbortController(), signal=parent.signal, listeners=new Set();
                 const add=signal.addEventListener.bind(signal), remove=signal.removeEventListener.bind(signal);
                 Object.defineProperty(signal,'addEventListener',{value:function(t,f,o){
@@ -54,50 +52,65 @@ class ImportedFetchLifetimeDeviceTest {
                 Object.defineProperty(signal,'removeEventListener',{value:function(t,f,o){
                   const v=remove(t,f,o);if(t==='abort')listeners.delete(f);return v;
                 }});
-                let received=0;
+                let received=0, reads=0;
                 const count=()=>received++;
                 signal.addEventListener('abort',count);
                 const positive=listeners.size;
                 signal.removeEventListener('abort',count);
                 const baseline=listeners.size;
-                let ctxCount=-1,importCount=-1,reads=0,cloneText='';
+                async function measure(fetcher,path){
+                  const op=path.split('/').pop();
+                  if(op==='metrics')return [positive,baseline,listeners.size,reads].join('|');
+                  const res=await fetcher('$site/p',{signal});
+                  if(op==='clone'){
+                    const clone=res.clone();
+                    signal.addEventListener('abort',count);parent.abort();
+                    return [received,await res.text(),await clone.text()].join('|');
+                  }
+                  if(op!=='read')throw Error('Unknown operation: '+path);
+                  const text=await res.text();
+                  if(text!=='ok')throw Error('Wrong body');
+                  reads++;
+                  return text;
+                }
+            """.trimIndent()
+            val v3Id = "$id-v3"
+            val v3 = """
+                const {definePlugin,NekoriEvents}=require('@nekori/api/plugin');
+                $measurement
                 exports.default=definePlugin({
-                  apiVersion:3,id:'$id',name:'QA fetch',version:'1.0.0',lang:'English',
-                  baseUrl:'$site',assets:{icon:'icon.png'},
+                  apiVersion:3,id:'$v3Id',name:'QA V3 fetch',version:'1.0.0',lang:'English',
+                  baseUrl:'$site',
                   renderHomepage(){return [{type:'popular'}]},
                   details(){return {path:'w',title:'Work',layout:'flat',chapters:[]}},
-                  async search({ctx,query}){
-                    if(query==='ctx'||query==='import'){
-                      const res=await (query==='ctx'?ctx.fetch:fetchApi)('$site/p',{signal});
-                      if(await res.text()!=='ok')throw Error('Wrong body'); reads++;
-                    }else if(query==='afterCtx'){ctxCount=listeners.size}
-                    else if(query==='afterImport'){importCount=listeners.size}
-                    else if(query==='clone'){
-                      const res=await fetchApi('$site/p',{signal}), clone=res.clone();
-                      signal.addEventListener('abort',count);parent.abort();
-                      cloneText=(await res.text())+':'+(await clone.text());
-                    }
-                    return {items:[],hasNextPage:false};
-                  },
-                  chapter(){return {state:'ready',html:[positive,baseline,ctxCount,importCount,reads,received,cloneText].join('|')}}
+                  async chapter({ctx,path}){return {state:'ready',html:await measure(ctx.fetch,path)}}
                 },e=>{e.handle(NekoriEvents.HomepageAction,()=>({items:[],hasNextPage:false}));});
             """.trimIndent()
+            val legacyId = "$id-legacy"
+            val legacy = """
+                const {fetchApi}=require('@libs/fetch');
+                $measurement
+                module.exports.default={
+                  id:'$legacyId',name:'QA legacy fetch',version:'1',site:'$site',
+                  async parseChapter(path){return measure(fetchApi,path)}
+                };
+            """.trimIndent()
+            suspend fun chapter(pluginId: String, path: String): String {
+                val raw = runtime.call("plugin.chapter", """{"id":"$pluginId","path":"/$path","work":"/w"}""")
+                return Json.parseToJsonElement(raw).jsonObject.getValue("html").jsonPrimitive.content
+            }
             try {
-                runtime.call("plugin.load", """{"id":"$id","code":${JsonPrimitive(code)}}""")
-                try {
-                    suspend fun search(query: String) {
-                        runtime.call("plugin.search", """{"id":"$id","query":"$query","page":1}""")
+                for ((pluginId, code) in listOf(v3Id to v3, legacyId to legacy)) {
+                    runtime.call("plugin.load", """{"id":"$pluginId","code":${JsonPrimitive(code)}}""")
+                    try {
+                        repeat(8) { assertEquals("ok", chapter(pluginId, "read")) }
+                        assertEquals(pluginId, "1|0|0|8", chapter(pluginId, "metrics"))
+                        if (pluginId == legacyId) {
+                            assertEquals("1|ok|ok", chapter(pluginId, "clone"))
+                        }
+                    } finally {
+                        runtime.call("plugin.unload", """{"id":"$pluginId"}""")
                     }
-                    repeat(8) { search("ctx") }
-                    search("afterCtx")
-                    repeat(8) { search("import") }
-                    search("afterImport")
-                    search("clone")
-                    val raw = runtime.call("plugin.chapter", """{"id":"$id","path":"c","work":"w"}""")
-                    val result = Json.parseToJsonElement(raw).jsonObject.getValue("html").jsonPrimitive.content
-                    assertEquals("1|0|0|0|16|1|ok:ok", result)
-                } finally {
-                    runtime.call("plugin.unload", """{"id":"$id"}""")
                 }
             } finally {
                 server.close()
