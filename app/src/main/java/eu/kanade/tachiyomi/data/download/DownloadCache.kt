@@ -48,8 +48,6 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.protobuf.ProtoNumber
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
-import tachiyomi.core.common.storage.extension
-import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
@@ -149,7 +147,7 @@ class DownloadCache(
         .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 
     private val diskCacheFile: File
-        get() = File(context.cacheDir, "dl_index_cache_v3")
+        get() = File(context.cacheDir, DOWNLOAD_CACHE_FILE_NAME)
 
     /**
      * A tiny durable invalidation record. The full index remains available as a retry snapshot,
@@ -237,7 +235,7 @@ class DownloadCache(
 
         return chapters
             .filter { chapter ->
-                provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
+                provider.getChapterBaseNames(chapter.name, chapter.scanlator, chapter.url)
                     .any { it in mangaDir.chapterDirs }
             }
             .mapTo(HashSet()) { it.id }
@@ -272,7 +270,7 @@ class DownloadCache(
         if (sourceDir != null) {
             val mangaDir = sourceDir.mangaDirs[provider.getMangaDirName(mangaTitle)]
             if (mangaDir != null) {
-                return provider.getValidChapterDirNames(
+                return provider.getChapterBaseNames(
                     chapterName,
                     chapterScanlator,
                     chapterUrl,
@@ -421,7 +419,7 @@ class DownloadCache(
             val sourceDirs = matchingSourceDirs(manga.source)
             if (sourceDirs.isEmpty()) return
             val mangaDirName = provider.getMangaDirName(manga.title)
-            val namesToRemove = provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).toSet()
+            val namesToRemove = provider.getChapterBaseNames(chapter.name, chapter.scanlator, chapter.url).toSet()
             val seenMangaDirs = java.util.Collections.newSetFromMap(
                 java.util.IdentityHashMap<MangaDirectory, Boolean>(),
             )
@@ -450,7 +448,7 @@ class DownloadCache(
             if (sourceDirs.isEmpty()) return
             val mangaDirName = provider.getMangaDirName(manga.title)
             val namesToRemove = chapters
-                .flatMap { provider.getValidChapterDirNames(it.name, it.scanlator, it.url) }
+                .flatMap { provider.getChapterBaseNames(it.name, it.scanlator, it.url) }
                 .toSet()
             val seenMangaDirs = java.util.Collections.newSetFromMap(
                 java.util.IdentityHashMap<MangaDirectory, Boolean>(),
@@ -678,23 +676,8 @@ class DownloadCache(
                                     .associate { it.name!! to MangaDirectory(it) }
 
                                 sourceDir.mangaDirs.values.forEach { mangaDir ->
-                                    val chapterDirs = mangaDir.dir.listFilesOrThrow()
-                                        .mapNotNull {
-                                            when {
-                                                // Ignore incomplete downloads
-                                                it.name?.endsWith(Downloader.TMP_DIR_SUFFIX) == true -> null
-                                                // Folder of images
-                                                it.isDirectory -> it.name
-                                                // CBZ files
-                                                it.isFile && (it.extension == "cbz" || it.extension == "zip") ->
-                                                    it.nameWithoutExtension
-                                                // Anything else is irrelevant
-                                                else -> null
-                                            }
-                                        }
-                                        .toSet()
-
-                                    mangaDir.chapterDirs = chapterDirs
+                                    mangaDir.chapterDirs = mangaDir.dir.listFilesOrThrow()
+                                        .mapNotNullTo(mutableSetOf()) { it.chapterBaseName() }
                                 }
                             }
                         }
@@ -874,8 +857,18 @@ private data class DiskCacheSnapshot(
     val complete: Boolean,
 )
 
-internal const val DOWNLOAD_CACHE_INVALIDATION_FILE_NAME = "dl_index_cache_v3.invalidated"
+// A v3 retry could record the logical name for a directory blocking a ZIP destination.
+internal const val DOWNLOAD_CACHE_FILE_NAME = "dl_index_cache_v4"
+internal const val DOWNLOAD_CACHE_INVALIDATION_FILE_NAME = "$DOWNLOAD_CACHE_FILE_NAME.invalidated"
 internal const val DOWNLOAD_CACHE_FAILURE_RETRY_MILLIS = 5_000L
+
+private fun UniFile.chapterBaseName(): String? {
+    val name = name ?: return null
+    if (name.endsWith(Downloader.TMP_DIR_SUFFIX, ignoreCase = true)) return null
+    if (isDirectory) return name
+    if (chapterArchiveSuffixes.none { name.endsWith(it, ignoreCase = true) } || !isFile) return null
+    return name.substringBeforeLast('.').takeUnless { it.endsWith(Downloader.TMP_DIR_SUFFIX, ignoreCase = true) }
+}
 
 private fun UniFile?.listFilesOrThrow(): Array<UniFile> =
     this?.listFiles() ?: throw IOException("Could not list download directory")

@@ -44,6 +44,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
@@ -84,6 +87,53 @@ class DownloadCacheTest {
                     file.absolutePath.split(File.separatorChar).filter(String::isNotEmpty)
             }
         }
+    }
+
+    @Test
+    fun `archive suffixes on directories remain part of the logical key across restart and removal`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        val manga = fixture.manga
+        val chapters = listOf("Blocked", "Blocked.zip", "Book", "Old", "Stage_tmp")
+            .mapIndexed { index, name -> Chapter.create().copy(id = index.toLong(), name = name, url = "/$name") }
+        fixture.addChapters("Blocked.zip", "Blocked.cbz", "Stage_tmp")
+        File(fixture.mangaDirectory, "Book.zip").createNewFile()
+        File(fixture.mangaDirectory, "Old.cbz").createNewFile()
+        File(fixture.mangaDirectory, "Blocked.zip_tmp").createNewFile()
+
+        repeat(2) {
+            val cache = fixture.cache(backgroundScope)
+            assertTrue(cache.awaitReady())
+            assertEquals(setOf(1L, 2L, 3L), cache.getDownloadedChapterIds(chapters, manga.title, manga.source))
+            assertFalse(cache.isChapterDownloaded("Blocked", null, "/Blocked", manga.title, manga.source, false))
+            assertTrue(cache.isChapterDownloaded("Blocked.zip", null, "/Blocked.zip", manga.title, manga.source, false))
+            cache.removeChapter(chapters.first(), manga)
+            cache.removeChapters(listOf(chapters.first()), manga)
+            assertEquals(setOf(1L, 2L, 3L), cache.getDownloadedChapterIds(chapters, manga.title, manga.source))
+            persistDebouncedIndex()
+        }
+        fixture.verifyFullScans(1)
+    }
+
+    @Test
+    fun `old retry snapshot cannot turn a blocked destination into a completed chapter`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val fixture = CacheFixture(tempDir)
+        val manga = fixture.manga
+        fixture.addChapters("Blocked.zip")
+        val oldCache = fixture.cache(backgroundScope)
+        assertTrue(oldCache.awaitReady())
+        // Reproduce the additional logical key previously published by a retry on a folder.
+        oldCache.addChapter("Blocked", fixture.mangaUniFile, manga)
+        persistDebouncedIndex()
+        assertTrue(fixture.indexFile.renameTo(File(fixture.indexFile.parentFile, "dl_index_cache_v3")))
+
+        val reopened = fixture.cache(backgroundScope)
+        assertTrue(reopened.awaitReady())
+        assertFalse(reopened.isChapterDownloaded("Blocked", null, "/Blocked", manga.title, manga.source, false))
+        fixture.verifyFullScans(2)
     }
 
     @Test
@@ -748,10 +798,9 @@ class DownloadCacheTest {
             every { getStubSources() } returns emptyList()
             every { get(SOURCE_ID) } returns source
         }
-        private val provider = mockk<DownloadProvider>(relaxed = true) {
+        private val provider = spyk(DownloadProvider(mockk(), mockk(), LibraryPreferences(InMemoryPreferenceStore()))) {
             every { getSourceDirName(source) } returns SOURCE_NAME
             every { getMangaDirName(any()) } answers { firstArg() }
-            every { getValidChapterDirNames(any(), any(), any()) } answers { listOf(firstArg<String>()) }
             every { findSourceDir(source) } returns sourceUniFile
         }
         private val storageManager = mockk<StorageManager>(relaxed = true) {
@@ -869,7 +918,7 @@ class DownloadCacheTest {
             const val SOURCE_ID = 72L
             const val SOURCE_NAME = "Test source"
             const val MANGA_NAME = "Test novel"
-            const val INDEX_FILE_NAME = "dl_index_cache_v3"
+            const val INDEX_FILE_NAME = DOWNLOAD_CACHE_FILE_NAME
             const val INVALIDATION_FILE_NAME = DOWNLOAD_CACHE_INVALIDATION_FILE_NAME
         }
     }

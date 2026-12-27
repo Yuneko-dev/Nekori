@@ -54,9 +54,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import mihon.core.archive.ZipWriter
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
@@ -509,29 +509,31 @@ class Downloader @Inject internal constructor(
             download.chapterUrl,
         )
 
-        // Being stopped after the download is moved into place but before it's indexed leaves a finished download
-        // on disk that is still queued, and downloading it again would save a second copy next to it
-        if (mangaDir.findFile("$chapterDirname.zip") != null ||
-            mangaDir.findFile("$chapterDirname.cbz") != null ||
-            mangaDir.findFile(chapterDirname) != null
-        ) {
-            mangaDir.findFile(chapterDirname + TMP_DIR_SUFFIX)?.delete()
-            val mangaForCache = getManga.await(download.mangaId) ?: Manga.create().copy(
-                id = download.mangaId,
-                source = download.source.id,
-                title = download.mangaTitle,
-            )
-            cache.addChapter(chapterDirname, mangaDir, mangaForCache)
-            download.status = Download.State.DOWNLOADED
-            return
-        }
-
-        val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)!!
-        var isVideoDownload = false
-        val chapterPolicies = mutableListOf<ChapterPolicySidecar.Entry>()
+        var videoStage: UniFile? = null
         var chapterRequestScope: ChapterRequestScope? = null
 
         try {
+            // Restart between the final rename and queue removal. Never discard staging for an unreadable ZIP.
+            val existing = provider.findChapterDir(
+                mangaDir,
+                download.chapterName,
+                download.chapterScanlator,
+                download.chapterUrl,
+            )
+            if (existing != null) {
+                ChapterContentReader(context, provider).requireReadableDownload(existing)
+                val base = if (existing.isDirectory) existing.name else existing.nameWithoutExtension
+                if (base == chapterDirname) {
+                    mangaDir.findFile(chapterDirname + TMP_DIR_SUFFIX)?.takeIf { it.isDirectory }?.discardChapterStage()
+                }
+                publishDownload(download, checkNotNull(base), mangaDir, getManga.await(download.mangaId))
+                return
+            }
+
+            val tmpDir = checkNotNull(mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)) {
+                "Unable to create chapter staging directory"
+            }
+            val archive = ChapterArchive()
             val sourceContext = (download.source as? JsSource)?.forSession(null)?.captureDocumentContext()
             chapterRequestScope = sourceContext?.let { PluginChapterRequestPolicy(it, networkHelper).newRequestScope() }
             // If the page list already exists, start from the file
@@ -581,8 +583,9 @@ class Downloader @Inject internal constructor(
                 "Plugin context changed while fetching chapter download"
             }
 
+            val isVideoDownload = videoDirectives != null
             if (videoDirectives != null) {
-                isVideoDownload = true
+                videoStage = tmpDir
                 videoChapterDownloader.download(
                     html = firstContent.html,
                     directives = videoDirectives,
@@ -606,7 +609,7 @@ class Downloader @Inject internal constructor(
                 for (page in pageList) {
                     currentCoroutineContext().ensureActive()
                     if (page === firstPage || fetchNovelPageText(page, download)) {
-                        saveNovelPage(page, download, tmpDir, chapterPolicies, sourceContext, chapterRequestScope)
+                        saveNovelPage(page, download, tmpDir, archive, sourceContext, chapterRequestScope)
                     }
                     notifier.onProgressChange(download, novelChapterProgress(download))
                 }
@@ -630,39 +633,27 @@ class Downloader @Inject internal constructor(
                 return
             }
 
-            if (!isVideoDownload) ChapterPolicySidecar.write(tmpDir, chapterPolicies)
+            if (!isVideoDownload) archive.writePolicy(tmpDir, pageList.size)
 
             val manga = getManga.await(download.mangaId)
             val chapter = getChapter.await(download.chapterId)
             if (!isVideoDownload && manga != null && chapter != null) {
-                createComicInfoFile(
-                    tmpDir,
-                    manga,
-                    chapter,
-                    download.source,
-                )
+                archive.record(COMIC_INFO_FILE, createComicInfoFile(tmpDir, manga, chapter, download.source))
             }
 
             if (isVideoDownload) {
                 check(tmpDir.renameTo(chapterDirname)) { "Failed to finalize video chapter directory" }
+                videoStage = null
             } else {
-                archiveChapter(mangaDir, chapterDirname, tmpDir)
+                val level = novelDownloadPreferences.zipCompressionLevel().get()
+                archive.publish(context, mangaDir, chapterDirname, tmpDir, level)
             }
 
-            val mangaForCache = manga ?: Manga.create().copy(
-                id = download.mangaId,
-                source = download.source.id,
-                title = download.mangaTitle,
-            )
-            cache.addChapter(chapterDirname, mangaDir, mangaForCache)
-
-            if (!isVideoDownload) DiskUtil.createNoMediaFile(tmpDir, context)
-
-            download.status = Download.State.DOWNLOADED
+            publishDownload(download, chapterDirname, mangaDir, manga)
 
             // Queue text chapters for translation if enabled.
             if (!isVideoDownload &&
-                chapterPolicies.all { ContentTypeCapabilities.allowsChapterTranslate(it.policy.type) } &&
+                archive.policies.all { ContentTypeCapabilities.allowsChapterTranslate(it.policy.type) } &&
                 translationPreferences.translationEnabled().get() &&
                 translationPreferences.autoTranslateDownloads().get()
             ) {
@@ -676,7 +667,7 @@ class Downloader @Inject internal constructor(
                 }
             }
         } catch (error: Throwable) {
-            if (isVideoDownload) tmpDir.delete()
+            videoStage?.delete()
             if (error is CancellationException) throw error
             // If the page list threw, it will resume here
             logcat(LogPriority.ERROR, error)
@@ -692,7 +683,7 @@ class Downloader @Inject internal constructor(
         page: Page,
         download: Download,
         tmpDir: UniFile,
-        chapterPolicies: MutableList<ChapterPolicySidecar.Entry>,
+        archive: ChapterArchive,
         sourceContext: JsSource.DocumentContext?,
         requestScope: ChapterRequestScope?,
     ) {
@@ -718,6 +709,7 @@ class Downloader @Inject internal constructor(
                 tmpDir,
                 sourceContext?.imageRequestInit,
                 requestScope,
+                onImageSaved = archive::record,
             ) { completed, total ->
                 page.progress = completed * 100 / total
                 notifier.onProgressChange(download, completed to total)
@@ -739,11 +731,9 @@ class Downloader @Inject internal constructor(
             return
         }
 
-        file.openOutputStream().use { it.write(htmlContent.toByteArray()) }
-        chapterPolicies += ChapterPolicySidecar.Entry(
-            file = requireNotNull(file.name) { "Missing downloaded chapter filename" },
-            policy = content.policy,
-        )
+        val bytes = htmlContent.toByteArray()
+        file.openOutputStream().use { it.write(bytes) }
+        archive.addPage(checkNotNull(file.name) { "Missing downloaded chapter filename" }, bytes.size, content.policy)
         page.uri = file.uri
         page.progress = 100
         page.status = Page.State.Ready
@@ -809,16 +799,14 @@ class Downloader @Inject internal constructor(
         return true
     }
 
-    private fun archiveChapter(mangaDir: UniFile, dirname: String, tmpDir: UniFile) {
-        val zip = mangaDir.createFile("$dirname.zip$TMP_DIR_SUFFIX")!!
-        val compressionLevel = novelDownloadPreferences.zipCompressionLevel().get()
-        ZipWriter(context, zip, compressionLevel).use { writer ->
-            tmpDir.listFiles()?.forEach { file ->
-                writer.write(file)
-            }
-        }
-        zip.renameTo("$dirname.zip")
-        tmpDir.delete()
+    private suspend fun publishDownload(download: Download, name: String, mangaDir: UniFile, manga: Manga?) {
+        val mangaForCache = manga ?: Manga.create().copy(
+            id = download.mangaId,
+            source = download.source.id,
+            title = download.mangaTitle,
+        )
+        cache.addChapter(name, mangaDir, mangaForCache)
+        download.status = Download.State.DOWNLOADED
     }
 
     /**
@@ -829,7 +817,7 @@ class Downloader @Inject internal constructor(
         manga: Manga,
         chapter: Chapter,
         source: CatalogueSource,
-    ) {
+    ): Int {
         val categories = getCategories.await(manga.id).map { it.name.trim() }.takeUnless { it.isEmpty() }
         val urls = getTracks.await(manga.id)
             .mapNotNull { track ->
@@ -848,10 +836,11 @@ class Downloader @Inject internal constructor(
 
         // Remove the old file
         dir.findFile(COMIC_INFO_FILE)?.delete()
-        dir.createFile(COMIC_INFO_FILE)!!.openOutputStream().use {
-            val comicInfoString = xml.encodeToString(ComicInfo.serializer(), comicInfo)
-            it.write(comicInfoString.toByteArray())
-        }
+        val file = checkNotNull(dir.createFile(COMIC_INFO_FILE)) { "Unable to create chapter metadata" }
+        check(file.name == COMIC_INFO_FILE) { "Unexpected chapter metadata filename" }
+        val bytes = xml.encodeToString(ComicInfo.serializer(), comicInfo).toByteArray()
+        file.openOutputStream().use { it.write(bytes) }
+        return bytes.size
     }
 
     /**

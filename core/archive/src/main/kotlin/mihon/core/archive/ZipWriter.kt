@@ -53,9 +53,10 @@ class ZipWriter(val context: Context, file: UniFile, compressionLevel: Int = 0) 
     }
 
     override fun close() {
-        ArchiveEntry.free(entry)
-        Archive.writeFree(archive)
-        pfd.close()
+        pfd.use {
+            ArchiveEntry.free(entry)
+            Archive.writeFree(archive)
+        }
     }
 }
 

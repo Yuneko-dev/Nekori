@@ -527,16 +527,14 @@ class DownloadManager(
      * @param newChapter the target chapter with the new name.
      */
     suspend fun renameChapter(source: Source, manga: Manga, oldChapter: Chapter, newChapter: Chapter) {
-        val oldNames = provider.getValidChapterDirNames(oldChapter.name, oldChapter.scanlator, oldChapter.url)
         val mangaDir = provider.getMangaDir(manga.title, source).getOrElse { e ->
             logcat(LogPriority.ERROR, e) { "Manga download folder doesn't exist. Skipping renaming after source sync" }
             return
         }
 
         // Assume there's only 1 version of the chapter name formats present
-        val oldDownload = oldNames.asSequence()
-            .mapNotNull { mangaDir.findFile(it) }
-            .firstOrNull() ?: return
+        val oldDownload = provider.findChapterDir(mangaDir, oldChapter.name, oldChapter.scanlator, oldChapter.url)
+            ?: return
 
         val newDirName = provider.getChapterDirName(newChapter.name, newChapter.scanlator, newChapter.url)
         var newName = newDirName
@@ -552,7 +550,7 @@ class DownloadManager(
             // container suffix only on disk, so do not make the cache key suffix-dependent.
             cache.addChapter(newDirName, mangaDir, manga)
         } else {
-            logcat(LogPriority.ERROR) { "Could not rename downloaded chapter: ${oldNames.joinToString()}" }
+            logcat(LogPriority.ERROR) { "Could not rename downloaded chapter: ${oldDownload.name}" }
         }
     }
 

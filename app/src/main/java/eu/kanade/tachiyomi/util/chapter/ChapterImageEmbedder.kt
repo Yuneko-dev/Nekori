@@ -65,6 +65,7 @@ class ChapterImageEmbedder(
         tmpDir: UniFile,
         imageRequestInit: JsImageRequestInit? = null,
         requestScope: ChapterRequestScope? = null,
+        onImageSaved: ((String, Int) -> Unit)? = null,
         onProgress: ((completed: Int, total: Int) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
         if (!novelDownloadPreferences.downloadChapterImages().get()) {
@@ -105,10 +106,10 @@ class ChapterImageEmbedder(
                             filename = "image_${imageCounter++}.$extension"
                         } while (tmpDir.findFile(filename) != null)
 
-                        checkNotNull(tmpDir.createFile(filename)) { "Unable to create embedded image" }
-                            .openOutputStream()
-                            .use { it.write(imageBytes) }
-
+                        val image = checkNotNull(tmpDir.createFile(filename)) { "Unable to create embedded image" }
+                        check(image.name == filename) { "Unable to preserve embedded image filename" }
+                        image.openOutputStream().use { it.write(imageBytes) }
+                        onImageSaved?.invoke(filename, imageBytes.size)
                         replacements[imageUrl] = novelImageUrl(filename)
                         originals[imageUrl] = absoluteUrl
                         logcat { "ChapterImageEmbedder: Embedded image $imageUrl" }

@@ -19,6 +19,8 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.MR
 import java.io.IOException
 
+internal val chapterArchiveSuffixes = listOf(".cbz", ".zip")
+
 /**
  * This class is used to provide the directories where the downloads should be saved.
  * It uses the following path scheme: /<root downloads dir>/<source name>/<manga>/<chapter>
@@ -109,10 +111,29 @@ class DownloadProvider(
         mangaTitle: String,
         source: Source,
     ): UniFile? {
-        val mangaDir = findMangaDir(mangaTitle, source)
-        return getValidChapterDirNames(chapterName, chapterScanlator, chapterUrl).asSequence()
-            .mapNotNull { mangaDir?.findFile(it) }
-            .firstOrNull()
+        val mangaDir = findMangaDir(mangaTitle, source) ?: return null
+        return findChapterDir(mangaDir, chapterName, chapterScanlator, chapterUrl)
+    }
+
+    internal fun findChapterDir(
+        mangaDir: UniFile,
+        chapterName: String,
+        chapterScanlator: String?,
+        chapterUrl: String,
+    ): UniFile? {
+        return getChapterBaseNames(chapterName, chapterScanlator, chapterUrl).findDownload(mangaDir::findFile)
+    }
+
+    // A legacy folder can itself end in ".zip". Check the type required by the candidate,
+    // never infer it from the suffix alone. Only matching names pay for SAF metadata queries.
+    private inline fun List<String>.findDownload(find: (String) -> UniFile?): UniFile? {
+        for (base in this) {
+            find(base)?.takeIf { it.isDirectory }?.let { return it }
+            for (suffix in chapterArchiveSuffixes) {
+                find(base + suffix)?.takeIf { it.isFile }?.let { return it }
+            }
+        }
+        return null
     }
 
     /**
@@ -135,8 +156,8 @@ class DownloadProvider(
             file.name?.let { filesByName[it] = file }
         }
         return mangaDir to chapters.mapNotNull { chapter ->
-            getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
-                .firstNotNullOfOrNull(filesByName::get)
+            getChapterBaseNames(chapter.name, chapter.scanlator, chapter.url)
+                .findDownload(filesByName::get)
                 ?.let { chapter.id to it }
         }.toMap()
     }
@@ -214,28 +235,23 @@ class DownloadProvider(
             getChapterDirName(newChapter.name, newChapter.scanlator, newChapter.url)
     }
 
-    /**
-     * Returns valid downloaded chapter directory names.
-     *
-     * @param chapter the domain chapter object.
-     */
-    fun getValidChapterDirNames(chapterName: String, chapterScanlator: String?, chapterUrl: String): List<String> {
+    /** Logical cache keys. Archive suffixes are added only when looking for files on disk. */
+    internal fun getChapterBaseNames(chapterName: String, chapterScanlator: String?, chapterUrl: String): List<String> {
         val parts = ChapterDirNameParts(chapterName, chapterScanlator, chapterUrl)
         val chapterDirName = parts.dirName(libraryPreferences.disallowNonAsciiFilenames.get())
-        val legacyChapterDirNames = getLegacyChapterDirNames(parts)
-
-        return buildList {
-            // Folder of images
+        return buildList(3) {
             add(chapterDirName)
-            // Archived chapters
-            add("$chapterDirName.cbz")
-            add("$chapterDirName.zip")
+            for (legacy in getLegacyChapterDirNames(parts)) {
+                if (legacy !in this && !legacy.endsWith(Downloader.TMP_DIR_SUFFIX, ignoreCase = true)) add(legacy)
+            }
+        }
+    }
 
-            // any legacy names
-            legacyChapterDirNames.forEach {
-                add(it)
-                add("$it.cbz")
-                add("$it.zip")
+    fun getValidChapterDirNames(chapterName: String, chapterScanlator: String?, chapterUrl: String): List<String> {
+        return buildList {
+            for (base in getChapterBaseNames(chapterName, chapterScanlator, chapterUrl)) {
+                add(base)
+                for (suffix in chapterArchiveSuffixes) add(base + suffix)
             }
         }
     }

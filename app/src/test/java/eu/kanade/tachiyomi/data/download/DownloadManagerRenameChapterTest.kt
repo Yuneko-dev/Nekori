@@ -38,9 +38,7 @@ class DownloadManagerRenameChapterTest {
         DownloadProvider::class.java.getDeclaredField("libraryPreferences").apply { isAccessible = true }
             .set(provider, preferences)
         every { provider.getMangaDir(manga.title, source) } returns Result.success(parent)
-        every { provider.getValidChapterDirNames(old.name, old.scanlator, old.url) } returns listOf("primary", "legacy")
-        every { parent.findFile("primary") } returns null
-        every { parent.findFile("legacy") } returns download
+        every { provider.findChapterDir(parent, old.name, old.scanlator, old.url) } returns download
         every { provider.getChapterDirName(new.name, new.scanlator, new.url, false) } returns "revised"
     }
 

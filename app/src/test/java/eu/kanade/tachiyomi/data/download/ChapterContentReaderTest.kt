@@ -128,6 +128,23 @@ class ChapterContentReaderTest {
     }
 
     @Test
+    fun `restart rejects an empty second page or referenced image even with a readable first page`() {
+        val uri = mockk<Uri>()
+        val first = file("001.html", uri)
+        val html = """<img src="tsundoku-novel-image://image_0.png">"""
+        every { first.openInputStream() } answers { stream(html) }
+        every { resolver.openInputStream(uri) } answers { stream(html) }
+        val page = file("002.html", mockk())
+        val image = file("image_0.png", mockk())
+        every { page.openInputStream() } answers { stream("") }
+        every { image.openInputStream() } answers { stream("") }
+        assertThrows<IllegalStateException> { reader.requireReadableDownload(directory(first, page, image)) }
+        assertThrows<IllegalStateException> { reader.requireReadableDownload(directory(first, image)) }
+        every { image.openInputStream() } answers { ByteArrayInputStream(byteArrayOf(1)) }
+        reader.requireReadableDownload(directory(first, image))
+    }
+
+    @Test
     fun `text scan reads archive text in one pass without consuming images`() {
         val archive = mockk<ArchiveReader>()
         val imageStream = mockk<InputStream>()

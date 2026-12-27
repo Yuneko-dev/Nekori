@@ -9,14 +9,19 @@ import eu.kanade.tachiyomi.source.model.ChapterContentPolicy
 import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
+import mihon.core.archive.HtmlAssetRewriter
 import mihon.core.archive.NOVEL_IMAGE_SCHEME
+import mihon.core.archive.archiveReader
+import mihon.core.archive.novelImageUrl
 import mihon.core.archive.rewriteResolvedAssetRefs
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.source.local.LocalNovelSource
 import java.io.Closeable
+import java.io.InputStream
 
 /**
  * Shared utility for reading text content (HTML / TXT) from downloaded chapters.
@@ -186,9 +191,59 @@ class ChapterContentReader(
         return result.policy.withHtml(result.content)
     }
 
+    /** Only for a queued download found on disk after a restart, never for a library-wide scan. */
+    internal fun requireReadableDownload(file: UniFile) {
+        if (file.isFile) {
+            file.archiveReader(context).use { archive ->
+                val names = mutableListOf<String>()
+                archive.forEachEntry { entry, input ->
+                    if (entry.isFile && readableEntry(entry.name, input)) names += entry.name
+                }
+                val html = readExportContentFromArchive(archive, includeImages = false, forExport = false)?.content
+                requireReadablePages(html, names) { name -> archive.getInputStream(name) }
+            }
+        } else {
+            val files = checkNotNull(file.listFiles()).filter { child ->
+                child.isFile && child.openInputStream().use { readableEntry(checkNotNull(child.name), it) }
+            }
+            val byName = files.associateBy { checkNotNull(it.name) }
+            val html = readTypedContentFromFiles(files, byName::containsKey)?.html
+            requireReadablePages(html, byName.keys) { name -> byName.getValue(name).openInputStream() }
+        }
+    }
+
+    private fun readableEntry(name: String, input: InputStream): Boolean {
+        if (input.read() != -1) return true
+        check(!name.lowercase().isContentFile() && name != ChapterPolicySidecar.FILE_NAME) {
+            "Empty downloaded chapter page or policy"
+        }
+        return false
+    }
+
+    private fun requireReadablePages(html: String?, names: Collection<String>, open: (String) -> InputStream?) {
+        if (html == null) {
+            // Legacy image-only downloads have no HTML or sidecar. A broken typed chapter cannot use this path.
+            check(
+                ChapterPolicySidecar.FILE_NAME !in names && names.none { it.lowercase().isContentFile() } &&
+                    names.any { name ->
+                        name.isImageFile() || open(name)?.use { ImageUtil.findImageType(it) } != null
+                    },
+            ) { "Unreadable downloaded chapter" }
+        } else if (NOVEL_IMAGE_SCHEME in html) {
+            val assets = names.mapTo(hashSetOf(), ::novelImageUrl)
+            check(
+                HtmlAssetRewriter.extractImageUrls(html).none {
+                    it.startsWith(NOVEL_IMAGE_SCHEME) && it !in assets
+                },
+            ) {
+                "Missing embedded chapter image"
+            }
+        }
+    }
+
     /** Read a location from [DownloadProvider.findChapterDirs] without repeating SAF lookups. */
     fun readDownloadedContent(resolvedFile: UniFile): String? = try {
-        if (resolvedFile.name.isArchiveFile()) {
+        if (resolvedFile.name.isArchiveFile() && resolvedFile.isFile) {
             readContentFromCbz(resolvedFile)
         } else {
             readContentFromDirectory(resolvedFile)
@@ -249,7 +304,7 @@ class ChapterContentReader(
             it.isFile && it.name.isArchiveFile()
         } ?: return null
 
-        val validNames = downloadProvider.getValidChapterDirNames(
+        val validNames = downloadProvider.getChapterBaseNames(
             chapter.name,
             chapter.scanlator,
             chapter.url,
@@ -445,7 +500,7 @@ class ChapterContentReader(
     }
 
     private fun String?.isArchiveFile(): Boolean =
-        this?.let { it.endsWith(".cbz") || it.endsWith(".zip") } == true
+        this != null && chapterArchiveSuffixes.any { endsWith(it, ignoreCase = true) }
 
     private fun String?.isImageFile(): Boolean =
         this?.lowercase()?.let { name -> IMAGE_EXTENSIONS.any(name::endsWith) } == true

@@ -50,7 +50,7 @@ internal object ChapterPolicySidecar {
         return policy.withHtml(html)
     }
 
-    fun write(directory: UniFile, entries: List<Entry>) {
+    fun write(directory: UniFile, entries: List<Entry>): Int {
         val bytes = encode(entries).toByteArray(Charsets.UTF_8)
         val file = directory.findFile(FILE_NAME) ?: checkNotNull(directory.createFile(FILE_NAME)) {
             "Unable to create offline chapter policy"
@@ -60,6 +60,7 @@ internal object ChapterPolicySidecar {
         check(file.openInputStream().use { it.readBytes() }.contentEquals(bytes)) {
             "Offline chapter policy did not persist"
         }
+        return bytes.size
     }
 
     private fun validate(entries: List<Entry>) {

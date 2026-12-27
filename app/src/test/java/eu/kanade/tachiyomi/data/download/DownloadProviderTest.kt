@@ -8,7 +8,9 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -17,6 +19,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.storage.service.StorageManager
+import java.io.File
 
 class DownloadProviderTest {
 
@@ -51,6 +54,41 @@ class DownloadProviderTest {
     }
 
     @Test
+    fun `single and batch lookups require the right type for each current and legacy name`(@TempDir root: File) {
+        val source = mockk<Source> { every { this@mockk.toString() } returns "Source" }
+        val manga = Manga.create().copy(title = "Novel")
+        val chapters = listOf("Blocked", "Blocked.zip", "Plain", "Video", "Archive", "Old", "Stage_tmp")
+            .mapIndexed { index, name -> Chapter.create().copy(id = index.toLong(), name = name, url = URL) }
+        val mangaDir = mockk<UniFile> {
+            every { listFiles() } answers { UniFile.fromFile(root)!!.listFiles() }
+            every { findFile(any()) } answers {
+                File(root, firstArg<String>()).takeIf { it.exists() }?.let { UniFile.fromFile(it) }
+            }
+        }
+        val sourceDir = mockk<UniFile> { every { findFile("Novel") } returns mangaDir }
+        val downloads = mockk<UniFile> { every { findFile("Source") } returns sourceDir }
+        val provider = provider(false, mockk { every { getDownloadsDirectory() } returns downloads })
+        fun base(i: Int) = provider.getChapterDirName(chapters[i].name, null, URL)
+
+        File(root, "${base(0)}.zip").mkdir()
+        File(root, "${base(0)}.cbz").mkdir()
+        File(root, "Blocked.zip").mkdir()
+        File(root, base(2)).createNewFile()
+        File(root, base(3)).mkdir()
+        File(root, "${base(4)}.zip").createNewFile()
+        File(root, "Old.cbz").createNewFile()
+        File(root, "Stage_tmp").mkdir()
+
+        val expected = mapOf(1L to "Blocked.zip", 3L to base(3), 4L to "${base(4)}.zip", 5L to "Old.cbz")
+        chapters.forEach { chapter ->
+            provider.findChapterDir(chapter.name, null, chapter.url, manga.title, source)?.name shouldBe
+                expected[chapter.id]
+        }
+        provider.findChapterDirs(chapters, manga, source).second.mapValues { it.value.name } shouldBe expected
+        verify(exactly = 1) { mangaDir.listFiles() }
+    }
+
+    @Test
     fun `findChapterDirs matches directory names case-insensitively`() {
         val source = mockk<Source> { every { this@mockk.toString() } returns "TestSource" }
         val manga = Manga.create().copy(title = "TestNovel", source = 1L)
@@ -59,6 +97,7 @@ class DownloadProviderTest {
         val expectedName = provider(false).getChapterDirName(chapter.name, chapter.scanlator, chapter.url)
         val archiveFile = mockk<UniFile> {
             every { name } returns "${expectedName.uppercase()}.ZIP"
+            every { isFile } returns true
         }
         val mangaDir = mockk<UniFile> {
             every { listFiles() } returns arrayOf(archiveFile)
