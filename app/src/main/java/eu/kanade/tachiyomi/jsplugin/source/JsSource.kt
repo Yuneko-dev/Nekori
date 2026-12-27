@@ -165,6 +165,14 @@ class JsSource private constructor(
         check(context.stamp == shared.stamp.get()) { "Plugin settings changed during request" }
     }
 
+    // Close evicts under the same monitor, so an in-flight result cannot reinsert a retired token.
+    private inline fun cacheIfCurrent(context: Partition, write: () -> Unit) {
+        synchronized(shared) {
+            checkCurrent(context)
+            write()
+        }
+    }
+
     internal fun retire() {
         shared.active = false
         shared.admitting = false
@@ -200,24 +208,29 @@ class JsSource private constructor(
     }
 
     internal suspend fun endSession(token: String) {
-        // Session retirement must not reload an obsolete source to reclaim its production key.
+        synchronized(shared) {
+            if (!shared.sessions.remove(token)) return
+            shared.metadata.keys.removeAll { it.sessionId == token }
+            shared.filters.keys.removeAll { it.sessionId == token }
+            shared.chapters.keys.removeAll { it.partition.sessionId == token }
+            shared.workContentTypes.keys.removeAll { it.partition.sessionId == token }
+            shared.details.keys.removeAll { it.partition.sessionId == token }
+            shared.pages.keys.removeAll { it.partition.sessionId == token }
+            shared.content.keys.removeAll { it.partition.sessionId == token }
+        }
+        // The host checks the unique token's owner if replacement races this call.
+        // Do not reload the source or delay other sessions/activation while waiting for JS.
         if (!shared.active) return
-        shared.sessions -= token
-        hermesRuntime.call(
-            "host.sessionEnd",
-            buildJsonObject {
-                put("id", pluginId)
-                put("key", runtimeKey)
-                put("sessionId", token)
-            }.toString(),
-        )
-        shared.metadata.keys.removeAll { it.sessionId == token }
-        shared.filters.keys.removeAll { it.sessionId == token }
-        shared.chapters.keys.removeAll { it.partition.sessionId == token }
-        shared.workContentTypes.keys.removeAll { it.partition.sessionId == token }
-        shared.details.keys.removeAll { it.partition.sessionId == token }
-        shared.pages.keys.removeAll { it.partition.sessionId == token }
-        shared.content.keys.removeAll { it.partition.sessionId == token }
+        callPluginWithTimeout {
+            hermesRuntime.call(
+                "host.sessionEnd",
+                buildJsonObject {
+                    put("id", pluginId)
+                    put("key", runtimeKey)
+                    put("sessionId", token)
+                }.toString(),
+            )
+        }
     }
 
     private fun identityPayload() = buildJsonObject {
@@ -280,16 +293,7 @@ class JsSource private constructor(
     private data class BrowseCall(val method: String, val payload: JsonObject)
 
     // Most recently fetched canonical schema, for the synchronous native filter accessor.
-    private var filtersJsonCache: String?
-        get() = shared.filters[partition()]
-        set(value) {
-            if (value == null) {
-                shared.filters.clear()
-            } else {
-                shared.filters[partition()] = value
-                trimSnapshots()
-            }
-        }
+    private val filtersJsonCache: String? get() = shared.filters[partition()]
 
     companion object {
         private val NEXT_EPOCH = AtomicLong()
@@ -444,9 +448,10 @@ class JsSource private constructor(
             }.toString()
             val result = callPlugin("plugin.getChapterPage", json.parseToJsonElement(payload).jsonObject)
             val chapters = prepareSourceChapters(readChapterPage(result, page))
-            checkCurrent(cacheKey.partition)
-            pageCache[cacheKey] = chapters to System.currentTimeMillis()
-            trimPageCache()
+            cacheIfCurrent(cacheKey.partition) {
+                pageCache[cacheKey] = chapters to System.currentTimeMillis()
+                trimPageCache()
+            }
             chapters
         }
     }
@@ -562,7 +567,7 @@ class JsSource private constructor(
         if (pendingSettingsStore()?.let(JsPluginSettingsBackup::pending) != null) ensureLoadedInHermes()
     }
 
-    private fun invalidateSettings() {
+    private fun invalidateSettings() = synchronized(shared) {
         shared.stamp.incrementAndGet()
         shared.metadata.clear()
         shared.filters.clear()
@@ -663,9 +668,11 @@ class JsSource private constructor(
                         shared.metadata[context] == null
                     ) {
                         val metadata = hermesRuntime.call("plugin.metadata", identityPayload().toString(), sessionId)
-                        checkCurrent(context)
-                        shared.metadata[context] = decodeCanonicalRuntimeMetadata(metadata)
-                        trimSnapshots()
+                        val snapshot = decodeCanonicalRuntimeMetadata(metadata)
+                        cacheIfCurrent(context) {
+                            shared.metadata[context] = snapshot
+                            trimSnapshots()
+                        }
                     }
                     hermesRuntime.call(method, payload.toString(), sessionId).also {
                         // A successful write acknowledgement cannot be turned into a failed Save
@@ -785,9 +792,10 @@ class JsSource private constructor(
     private fun applyRuntimeMetadata(metadata: JsRuntimeMetadata, context: Partition) {
         require(metadata.apiVersion == 3) { "Unsupported plugin API version" }
         require(metadata.id == pluginId) { "Plugin metadata identity changed" }
-        checkCurrent(context)
-        shared.metadata[context] = metadata
-        trimSnapshots()
+        cacheIfCurrent(context) {
+            shared.metadata[context] = metadata
+            trimSnapshots()
+        }
     }
 
     private suspend fun refreshRuntimeMetadata() {
@@ -958,20 +966,19 @@ class JsSource private constructor(
 
             val result = detailsCached(manga.url)
             val parsed = parseChapterList(result).let { it.copy(chapters = prepareSourceChapters(it.chapters)) }
-            checkCurrent(key.partition)
-            if (parsed.workContentType != null) {
-                workContentTypes[key] = parsed.workContentType
-                while (workContentTypes.size > 8) {
-                    val victim = workContentTypes.keys.firstOrNull { it != key } ?: break
-                    workContentTypes.remove(victim)
+            cacheIfCurrent(key.partition) {
+                if (parsed.workContentType != null) {
+                    workContentTypes[key] = parsed.workContentType
+                    while (workContentTypes.size > 8) {
+                        val victim = workContentTypes.keys.firstOrNull { it != key } ?: break
+                        workContentTypes.remove(victim)
+                    }
+                } else {
+                    workContentTypes.remove(key)
                 }
-            } else {
-                workContentTypes.remove(key)
+                chaptersCache[key] = parsed to System.currentTimeMillis()
+                trimRawCache(chaptersCache)
             }
-
-            // Cache the result
-            chaptersCache[key] = parsed to System.currentTimeMillis()
-            trimRawCache(chaptersCache)
             parsed
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Error in getChapterList for JS source $id (${e::class.simpleName})" }
@@ -1005,10 +1012,11 @@ class JsSource private constructor(
                     put("id", pluginId)
                     put("key", runtimeKey)
                 },
-            ).also {
-                checkCurrent(context)
-                shared.filters[context] = it
-                trimSnapshots()
+            ).also { filters ->
+                cacheIfCurrent(context) {
+                    shared.filters[context] = filters
+                    trimSnapshots()
+                }
             }
             parseFiltersFromJson(result)
         } catch (error: CancellationException) {
@@ -1092,9 +1100,10 @@ class JsSource private constructor(
                 put("path", path)
             }.toString()
             val result = callPlugin("plugin.details", json.parseToJsonElement(payload).jsonObject)
-            checkCurrent(key.partition)
-            detailsCache[key] = result to System.currentTimeMillis()
-            trimRawCache(detailsCache)
+            cacheIfCurrent(key.partition) {
+                detailsCache[key] = result to System.currentTimeMillis()
+                trimRawCache(detailsCache)
+            }
             result
         }
     }
@@ -1154,11 +1163,12 @@ class JsSource private constructor(
             }.toString()
             val result = callPlugin("plugin.chapter", json.parseToJsonElement(payload).jsonObject)
             val content = parseV3ChapterContent(json.parseToJsonElement(result).jsonObject)
-            checkCurrent(cacheKey.partition)
-            if (!content.noCache && !content.isCheckpoint) {
-                chapterTextCache[cacheKey] = content to System.currentTimeMillis()
+            cacheIfCurrent(cacheKey.partition) {
+                if (!content.noCache && !content.isCheckpoint) {
+                    chapterTextCache[cacheKey] = content to System.currentTimeMillis()
+                }
+                trimRawCache(chapterTextCache)
             }
-            trimRawCache(chapterTextCache)
             content
         }
     }

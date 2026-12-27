@@ -454,6 +454,55 @@ class JsSourceWorkflowContractTest {
     }
 
     @Test
+    fun `closing a session evicts its native snapshot before JS acknowledges or rejects`() = runBlocking {
+        val closedToken = source.beginSession()
+        val closed = source.forSession(closedToken)
+        val keptToken = source.beginSession()
+        val kept = source.forSession(keptToken)
+        val otherToken = source.beginSession()
+        closed.refreshContextMetadata()
+        kept.refreshContextMetadata()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { runtime.call("host.sessionEnd", any(), any()) } coAnswers {
+            if (Json.parseToJsonElement(secondArg<String>()).jsonObject.getValue("sessionId").jsonPrimitive.content ==
+                closedToken
+            ) {
+                entered.complete(Unit)
+                release.await()
+                error("Injected session close failure")
+            }
+            "null"
+        }
+        val close = async { runCatching { source.endSession(closedToken) } }
+        try {
+            withTimeout(5_000) { entered.await() }
+            assertEquals("https://default.invalid/", closed.baseUrl)
+            assertEquals("https://$keptToken.invalid/", kept.baseUrl)
+            assertThrows<IllegalStateException> { closed.contextStamp(closedToken) }
+            withTimeout(5_000) { source.endSession(otherToken) }
+        } finally {
+            release.complete(Unit)
+        }
+        assertEquals("Injected session close failure", close.await().exceptionOrNull()?.message)
+        source.endSession(closedToken) // Idempotent: do not call the failed host a second time.
+        source.retire()
+        source.endSession(keptToken) // Even a replaced source releases its local snapshot.
+        assertEquals("https://default.invalid/", kept.baseUrl)
+    }
+
+    @Test
+    fun `unanswered JS close has a deadline and cannot resurrect a session`() = runTest {
+        val token = source.beginSession()
+        val bound = source.forSession(token)
+        bound.refreshContextMetadata()
+        coEvery { runtime.call("host.sessionEnd", any(), any()) } coAnswers { awaitCancellation() }
+        assertThrows<TimeoutException> { source.endSession(token) }
+        assertEquals("https://default.invalid/", bound.baseUrl)
+        assertThrows<IllegalStateException> { bound.contextStamp(token) }
+    }
+
+    @Test
     fun failedActivationReattachesPreviousPluginOnlyOnceBeforeReuse() = runBlocking {
         source.readHomepage()
         assertEquals(1, calls.count { it.method == "plugin.load" })
