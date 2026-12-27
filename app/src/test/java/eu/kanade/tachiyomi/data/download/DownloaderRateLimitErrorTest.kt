@@ -20,13 +20,9 @@ class DownloaderRateLimitErrorTest {
 
     @Test
     fun `recognizes rate limited plugin and HTTP 429 errors`() {
-        assertTrue(
+        assertFalse(
             Downloader.isRateLimitedNovelDownloadError(
-                JsRuntimeException(
-                    message = "Slow down",
-                    jsStack = "",
-                    pluginErrorCode = "Too many requests (429). Please try again later.",
-                ),
+                JsRuntimeException(message = "Chapter 429 missing", jsStack = "", httpStatus = 404),
             ),
         )
         assertTrue(

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createPluginError, PluginError } from '@nekori/api/plugin';
 import {
   createCommandDispatcher, registerHandler, registerTextHandler, startBridge,
 } from '../src/bridge/nativeHost.ts';
@@ -146,6 +147,23 @@ test('preserves normal plugin error metadata separately from cancellation contro
   await settled();
   assert.equal(h.rejected[0][1], 'rate limited');
   assert.match(h.rejected[0][2], /^\[NekoriPluginError:.*"status":429/);
+});
+
+test('code-only rate limits carry HTTP 429 and explicit status wins', async () => {
+  const h = harness();
+  registerHandler('test.rateLimit', ({status}) => {
+    throw createPluginError(PluginError.RateLimited, { status, message: 'Slow down' });
+  });
+  h.invoke('1', 'test.rateLimit');
+  h.invoke('2', 'test.rateLimit', JSON.stringify({ status: 403 }));
+  await settled();
+  assert.equal(h.rejected.length, 2);
+  for (const [id, message, stack] of h.rejected) {
+    const meta = JSON.parse(stack.split('\n')[0].slice('[NekoriPluginError:'.length, -1));
+    assert.equal(message, 'Slow down');
+    assert.equal(meta.code, PluginError.RateLimited);
+    assert.equal(meta.status, id === '1' ? 429 : 403);
+  }
 });
 
 test('invalid control/id does not cancel another invocation and diagnostics do not echo payloads', async t => {

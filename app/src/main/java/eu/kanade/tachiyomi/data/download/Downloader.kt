@@ -978,7 +978,6 @@ class Downloader @Inject internal constructor(
         const val CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD = 15
         private const val DOWNLOADS_QUEUED_WARNING_THRESHOLD = 30
         private const val RATE_LIMIT_RETRY_DELAY_MS = 3_500L
-        private const val RATE_LIMITED_PLUGIN_ERROR_CODE = "Too many requests (429). Please try again later."
         private val HTTP_429_REGEX = Regex("""\b429\b""")
 
         /** Retries a chapter-text HTTP 429 once; the backoff is independent of request pacing. */
@@ -1008,9 +1007,8 @@ class Downloader @Inject internal constructor(
                     is HttpException -> if (current.code == 429) return true
                     is JsRuntimeException -> {
                         if (
-                            current.pluginErrorCode == RATE_LIMITED_PLUGIN_ERROR_CODE ||
                             current.httpStatus == 429 ||
-                            HTTP_429_REGEX.containsMatchIn(current.message.orEmpty())
+                            (current.httpStatus == null && HTTP_429_REGEX.containsMatchIn(current.message.orEmpty()))
                         ) {
                             return true
                         }
