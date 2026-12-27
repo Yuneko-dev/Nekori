@@ -3,8 +3,7 @@ package eu.kanade.tachiyomi.data.export
 import android.content.Context
 import android.net.Uri
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
+import eu.kanade.tachiyomi.util.source.resolveWorkUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tachiyomi.domain.category.interactor.GetCategories
@@ -164,8 +163,7 @@ object LibraryExporter {
 
                 if (options.includeUrl) {
                     val source = sourceById.getOrPut(manga.source) { sourceManager?.get(manga.source) }
-                    val sManga = SManga.create().apply { url = manga.url }
-                    row.add(source?.getMangaUrlOrNull(sManga) ?: manga.url)
+                    row.add(source?.resolveWorkUrl(manga.url) ?: manga.url)
                 }
 
                 if (options.includeChapterCount) {

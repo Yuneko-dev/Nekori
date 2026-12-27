@@ -82,7 +82,7 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.library.ImportEpubScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
-import eu.kanade.tachiyomi.util.source.resolveRelativeUrl
+import eu.kanade.tachiyomi.util.source.resolveWorkUrl
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -192,7 +192,19 @@ data class BrowseSourceScreen(
         val uriHandler = LocalUriHandler.current
         val snackbarHostState = remember { SnackbarHostState() }
         var showMassImportDialog by remember { mutableStateOf(false) }
+        var massImportInitialText by remember { mutableStateOf<String?>(null) }
         var lastImportResult by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+
+        LaunchedEffect(showMassImportDialog, state.selection, source) {
+            massImportInitialText = null
+            if (showMassImportDialog) {
+                if (state.selection.isEmpty()) {
+                    showMassImportDialog = false
+                } else {
+                    massImportInitialText = state.selection.map { source.resolveWorkUrl(it.url) }.joinToString("\n")
+                }
+            }
+        }
 
         LaunchedEffect(state.translationError) {
             state.translationError?.let {
@@ -782,25 +794,14 @@ data class BrowseSourceScreen(
         }
 
         // Show the library's comprehensive mass import dialog for URL-based imports
-        if (showMassImportDialog) {
-            // Prefill dialog with selected novels' URLs (one per line)
-            val selected = viewModel.state.value.selection
-            val initialText = selected.joinToString("\n") { manga ->
-                when (val resolvedSource = viewModel.source) {
-                    is eu.kanade.tachiyomi.jsplugin.source.JsSource -> resolveRelativeUrl(
-                        resolvedSource.baseUrl,
-                        manga.url,
-                    )
-                    else -> manga.url
-                }
-            }
-
+        if (showMassImportDialog && massImportInitialText != null) {
+            // The dialog remembers its input, so compose only after all work links resolve.
             MassImportDialog(
                 onDismissRequest = {
                     showMassImportDialog = false
                     viewModel.clearSelection()
                 },
-                initialText = initialText,
+                initialText = massImportInitialText.orEmpty(),
                 isNovelMode = viewModel.source.isNovelSource(),
                 preferredSourceId = viewModel.source.id,
             )

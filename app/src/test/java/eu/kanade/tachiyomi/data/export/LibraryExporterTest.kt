@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportProgress
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -37,7 +38,7 @@ class LibraryExporterTest {
         val counts = mockk<MangaRepository>()
         coEvery { counts.getFavoriteIdAndTotalCount() } returns listOf(1L to 0L)
         val source = mockk<JsSource>()
-        every { source.baseUrl } returns "https://example.org"
+        coEvery { source.resolveUrl("/book", isNovel = true) } returns "https://example.org/book"
         val sources = mockk<SourceManager>()
         every { sources.get(7L) } returns source
         every { sources.get(8L) } returns null
@@ -77,6 +78,7 @@ class LibraryExporterTest {
             writer.toString(),
         )
         verify(exactly = 1) { sources.get(7L) }
+        coVerify(exactly = 1) { source.resolveUrl("/book", isNovel = true) }
     }
 
     @Test

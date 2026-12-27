@@ -4,6 +4,16 @@ import androidx.core.net.toUri
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.CancellationException
+
+/** Resolve an explicit work-link action without changing the source's stored identity. */
+suspend fun Source.resolveWorkUrl(path: String): String = try {
+    if (this is JsSource) resolveUrl(path, isNovel = true) else path
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    path
+}
 
 fun resolveRelativeUrl(baseUrl: String, pathOrUrl: String): String {
     val value = pathOrUrl.trim()

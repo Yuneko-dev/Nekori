@@ -83,6 +83,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove Android per-host HTTP throttling, source overrides and throttle maintenance controls, download chapter pacing, library update staggering and browse-page delays. Tracker and translation limits and domain forwarding remain unchanged.
 
 ### Fixed
+- Use the plugin’s work links for CSV exports and Browse mass import. Keep the original path if resolution fails.
 - Release completed imported plugin fetch request listeners without breaking cancellation.
 - Keep exact tag keys in case-sensitive library filtering.
 - Preserve selected library titles when batch translation cannot queue chapters, and explain why.
