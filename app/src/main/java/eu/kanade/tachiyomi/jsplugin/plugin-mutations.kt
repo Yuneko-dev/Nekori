@@ -2,32 +2,42 @@
 
 package eu.kanade.tachiyomi.jsplugin
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Bounded target locks; scans acquire every stripe before inspecting or migrating storage. */
+/** Active folder ownership only; scans close admission and wait for all owners and waiters. */
 internal class PluginMutations {
-    private val stripes = Array(64) { Mutex() }
+    private class Target(val mutex: Mutex = Mutex(), var references: Int = 0)
+
+    private val admission = Mutex()
+    private val targets = mutableMapOf<String, Target>()
+    private var idle = CompletableDeferred(Unit)
 
     suspend fun <T> withPlugin(id: String, action: suspend () -> T): T {
-        // Folder collisions share ownership too, so identity validation cannot race an overwrite.
-        val stripe = (pluginFolderName(id).hashCode() and Int.MAX_VALUE) % stripes.size
-        return stripes[stripe].withLock { action() }
+        // Key actual folders so an identity collision cannot race a physical overwrite.
+        val folder = pluginFolderName(id)
+        val target = admission.withLock {
+            synchronized(targets) {
+                if (targets.isEmpty()) idle = CompletableDeferred()
+                targets.getOrPut(folder) { Target() }.also { it.references++ }
+            }
+        }
+        try {
+            return target.mutex.withLock { action() }
+        } finally {
+            // Include queued callers in lifetime; cleanup must also work after cancellation.
+            synchronized(targets) {
+                if (--target.references == 0) targets.remove(folder)
+                if (targets.isEmpty()) idle.complete(Unit)
+            }
+        }
     }
 
     /** Ownership is non-reentrant: callers must not nest scan or plugin mutation blocks. */
-    suspend fun <T> withScan(action: suspend () -> T): T {
-        var acquired = 0
-        try {
-            // A fixed order prevents competing scans from forming a lock cycle.
-            for (stripe in stripes) {
-                stripe.lock()
-                acquired++
-            }
-            return action()
-        } finally {
-            // Cancellation while waiting for a later stripe must release earlier acquisitions.
-            repeat(acquired) { offset -> stripes[acquired - offset - 1].unlock() }
-        }
+    suspend fun <T> withScan(action: suspend () -> T): T = admission.withLock {
+        val drained = synchronized(targets) { idle }
+        drained.await()
+        action()
     }
 }

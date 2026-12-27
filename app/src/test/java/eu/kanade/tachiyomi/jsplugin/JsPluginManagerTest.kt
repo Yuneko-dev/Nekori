@@ -69,22 +69,12 @@ class JsPluginManagerTest {
     }
 
     @Test
-    fun `canonical asset references retain their content checksums and legacy spelling`() {
-        val first = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'one'")
-        val same = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'one'")
-        val changed = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'two'")
-        val css = JsPluginManager.customAssetFileName("css", "document.body.dataset.plugin = 'one'")
-
-        assertEquals(first, same)
-        assertNotEquals(first, changed)
-        assertNotEquals(first, css)
-        assertTrue(first.endsWith(".custom.js"))
-        assertTrue(JsPluginManager.isCustomAssetFileName(first))
-        assertTrue(
-            JsPluginManager.isCustomAssetFileName(
-                first.replace(".custom.js", ".custom-js"),
-            ),
-        )
+    fun `recognize only historical asset names in the shared legacy folder`() {
+        val hash = "a".repeat(64)
+        assertTrue(JsPluginManager.isCustomAssetFileName("$hash.custom.js"))
+        assertTrue(JsPluginManager.isCustomAssetFileName("$hash.custom-css"))
+        assertFalse(JsPluginManager.isCustomAssetFileName("custom.js"))
+        assertFalse(JsPluginManager.isCustomAssetFileName("plugin.js"))
         assertTrue(JsPluginManager.isSafePluginId("testplugin"))
         assertFalse(JsPluginManager.isSafePluginId("../testplugin"))
     }

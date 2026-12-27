@@ -105,8 +105,6 @@ class JsPluginManager(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     )
     internal companion object {
-        private const val CUSTOM_JS_KIND = "js"
-        private const val CUSTOM_CSS_KIND = "css"
         private const val SCAN_CONCURRENCY = 4
         private val CUSTOM_ASSET_FILE = Regex("""^[0-9a-f]{64}\.custom[.-](js|css)$""")
 
@@ -225,11 +223,6 @@ class JsPluginManager(
                 pluginId != "." &&
                 pluginId != ".." &&
                 pluginId.none { it == '/' || it == '\\' || it == '\u0000' }
-
-        internal fun customAssetFileName(kind: String, content: String): String {
-            require(kind == CUSTOM_JS_KIND || kind == CUSTOM_CSS_KIND)
-            return "${Hash.sha256(content)}.custom.$kind"
-        }
 
         internal fun isCustomAssetFileName(fileName: String): Boolean = CUSTOM_ASSET_FILE.matches(fileName)
 
@@ -369,6 +362,12 @@ class JsPluginManager(
     // True when every installed file has canonical identity; not a Hermes health signal.
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    internal enum class MigrationState { Detecting, Migrating, Idle }
+
+    // Inventory detection blocks only initial presentation, not ordinary runtime registration.
+    private val migration = MutableStateFlow(MigrationState.Detecting)
+    internal val migrationState: StateFlow<MigrationState> = migration.asStateFlow()
 
     // Deliver the list and its completeness together. On retry a partial map must never
     // inherit the previous successful scan's permission to act on missing sources.
@@ -732,11 +731,8 @@ class JsPluginManager(
         val store = currentStorage()
         val previous = _installedPlugins.value.find { it.plugin.id == catalog.id }
         val expected = previous?.artifactId ?: activationReceipts.getString(catalog.id, null)
-        val installedMetadata = mergePluginMetadata(inspected.toPlugin(), catalog).copy(
-            customJSFile = customJs?.let { customAssetFileName(CUSTOM_JS_KIND, it) },
-            customCSSFile = customCss?.let { customAssetFileName(CUSTOM_CSS_KIND, it) },
-            repositoryUrl = repositoryUrl,
-        )
+        val installedMetadata = mergePluginMetadata(inspected.toPlugin(), catalog)
+            .withCustomFiles(customJs, customCss, repositoryUrl)
         val installed = InstalledJsPlugin(
             installedMetadata,
             code,
@@ -825,6 +821,15 @@ class JsPluginManager(
     private fun requiresIcon(plugin: JsPlugin, metadata: JsRuntimeMetadata): Boolean =
         metadata.assets?.icon != null || plugin.assets.iconUrl.isNotBlank()
 
+    private fun requireReaderAssets(plugin: JsPlugin, metadata: JsRuntimeMetadata, js: String?, css: String?) {
+        require((metadata.assets?.customJS == null && plugin.assets.customJSUrl.isNullOrBlank()) || js != null) {
+            "Declared JavaScript asset is unavailable"
+        }
+        require((metadata.assets?.customCSS == null && plugin.assets.customCSSUrl.isNullOrBlank()) || css != null) {
+            "Declared CSS asset is unavailable"
+        }
+    }
+
     private fun artifactAssets(
         plugin: JsPlugin,
         metadata: JsRuntimeMetadata,
@@ -835,12 +840,7 @@ class JsPluginManager(
         require(!requiresIcon(plugin, metadata) || (icon != null && icon.isNotEmpty())) {
             "Declared icon bytes are unavailable"
         }
-        require((metadata.assets?.customJS == null && plugin.assets.customJSUrl.isNullOrBlank()) || js != null) {
-            "Declared JavaScript asset is unavailable"
-        }
-        require((metadata.assets?.customCSS == null && plugin.assets.customCSSUrl.isNullOrBlank()) || css != null) {
-            "Declared CSS asset is unavailable"
-        }
+        requireReaderAssets(plugin, metadata, js, css)
         return listOf(
             PluginArtifactIdentity.Asset("icon", metadata.assets?.icon, icon),
             PluginArtifactIdentity.Asset("customJS", metadata.assets?.customJS, js?.toByteArray(Charsets.UTF_8)),
@@ -863,8 +863,8 @@ class JsPluginManager(
             check(metadata.toPlugin().sourceId() == installed.plugin.sourceId()) {
                 "Plugin identity changed; refresh installed sources"
             }
-            val js = installed.plugin.customJSFile?.let { readCustomAsset(dir, it, CUSTOM_JS_KIND) }
-            val css = installed.plugin.customCSSFile?.let { readCustomAsset(dir, it, CUSTOM_CSS_KIND) }
+            val js = installed.plugin.customJSFile?.let { checkNotNull(dir.read(it)) }
+            val css = installed.plugin.customCSSFile?.let { checkNotNull(dir.read(it)) }
             check(js.orEmpty() == installed.customJS && css.orEmpty() == installed.customCSS) {
                 "Plugin assets changed"
             }
@@ -1131,12 +1131,20 @@ class JsPluginManager(
             var loadedCount = 0
             var verifiedCount = 0
             val unavailable = linkedSetOf<String>()
+            val migrationErrors = linkedMapOf<String, String>()
+            var migrationAttempt = false
             var completed = false
             try {
                 val dirStartNs = System.nanoTime()
                 storage = null
                 val store = openStorage()
+                migrationAttempt = store.hasLegacy
                 val entries = store.entries()
+                migration.value = if (migrationAttempt) {
+                    MigrationState.Migrating
+                } else {
+                    MigrationState.Idle
+                }
                 dirListMs = (System.nanoTime() - dirStartNs) / 1_000_000
                 val previousInstalledById = _installedPlugins.value.associateBy { it.plugin.id }
 
@@ -1145,19 +1153,18 @@ class JsPluginManager(
                 } else {
                     val preloadStartNs = System.nanoTime()
                     val ioSemaphore = Semaphore(SCAN_CONCURRENCY)
-                    val (runtimeAvailable, preloaded) = coroutineScope {
+                    val (runtimeStart, preloaded) = coroutineScope {
                         val runtimeStartJob = async {
                             val rnStartNs = System.nanoTime()
-                            val ok = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
+                            val result = runCatching { registrationCall(20_000L) { hermesRuntime.start() } }
                                 .onFailure {
                                     if (it is CancellationException) throw it
                                     logcat(LogPriority.ERROR, it) {
                                         "JS runtime unavailable; canonical cache fallback only"
                                     }
                                 }
-                                .isSuccess
                             rnStartMs = (System.nanoTime() - rnStartNs) / 1_000_000
-                            ok
+                            result
                         }
                         val preloadedJobs = entries.map { entry ->
                             async {
@@ -1180,7 +1187,9 @@ class JsPluginManager(
                                         }
                                         require(isSafePluginId(fileId) && pluginFolderName(fileId) == entry.name)
                                         require(entry.legacyId == null || entry.legacyId == fileId)
-                                        val code = checkNotNull(directory.read(if (legacy) "$fileId.js" else CODE))
+                                        val code = checkNotNull(directory.read(if (legacy) "$fileId.js" else CODE)) {
+                                            "Plugin code file is missing"
+                                        }
                                         require(code.isNotBlank()) { "Plugin code is empty" }
                                         val icon = readInstalledIcon(fileId)
                                         PreloadedPlugin.Ready(
@@ -1206,6 +1215,7 @@ class JsPluginManager(
                         }
                         runtimeStartJob.await() to preloadedJobs.awaitAll()
                     }
+                    val runtimeAvailable = runtimeStart.isSuccess
                     preloadAndRnMs = (System.nanoTime() - preloadStartNs) / 1_000_000
 
                     val pluginsStartNs = System.nanoTime()
@@ -1222,11 +1232,13 @@ class JsPluginManager(
                             when (item) {
                                 is PreloadedPlugin.Failed -> throw item.error
                                 is PreloadedPlugin.Ready -> {
+                                    if (item.legacy) runtimeStart.getOrThrow()
                                     val cache = item.canonical ?: item.rawCache?.let { raw ->
                                         if (runtimeAvailable) {
                                             runCatching { registrationCall { normalizeMetadataCache(raw) } }
                                                 .onFailure {
                                                     if (it is CancellationException) throw it
+                                                    if (item.legacy) throw it
                                                     logcat(LogPriority.WARN) {
                                                         "Could not normalize plugin cache '$fileId' " +
                                                             "(${it.javaClass.simpleName})"
@@ -1255,7 +1267,10 @@ class JsPluginManager(
                                             logcat(LogPriority.WARN, it) {
                                                 "Runtime could not load '$fileId'"
                                             }
-                                        }.getOrNull()
+                                        }.getOrElse {
+                                            if (item.legacy) throw it
+                                            null
+                                        }
                                     } else {
                                         null
                                     }
@@ -1267,21 +1282,30 @@ class JsPluginManager(
                                         isUnavailable = true
                                         previousInstalledById[fileId]
                                     } else {
-                                        val (cssFile, css) = loadCustomAsset(
+                                        val css = loadCustomAsset(
                                             item,
                                             plugin.customCSSFile,
-                                            CUSTOM_CSS_KIND,
+                                            CUSTOM_CSS,
                                             plugin.assets.customCSSUrl,
                                         )
-                                        val (jsFile, js) = loadCustomAsset(
+                                        val js = loadCustomAsset(
                                             item,
                                             plugin.customJSFile,
-                                            CUSTOM_JS_KIND,
+                                            CUSTOM_JS,
                                             plugin.assets.customJSUrl,
                                         )
-                                        plugin = plugin.copy(customCSSFile = cssFile, customJSFile = jsFile)
+                                        plugin = plugin.withCustomFiles(js, css)
                                         val effectiveMetadata = engine ?: cache?.metadata
                                             ?: error("Canonical metadata unavailable")
+                                        requireReaderAssets(plugin, effectiveMetadata, js, css)
+                                        if (item.legacy) {
+                                            check(item.rawCache == null || cache != null) {
+                                                "Unresolved legacy metadata"
+                                            }
+                                            check(!requiresIcon(plugin, effectiveMetadata) || item.icon != null) {
+                                                "Declared icon bytes are unavailable in the app icon cache"
+                                            }
+                                        }
                                         // The icon is optional for discovery, but part of artifact identity.
                                         // Never fetch it on the startup path, hash substitute bytes or bypass verification.
                                         val icon = if (engine != null) item.icon else null
@@ -1294,11 +1318,13 @@ class JsPluginManager(
                                                     plugin,
                                                     effectiveMetadata,
                                                     item.code,
-                                                    js.takeIf { jsFile != null },
-                                                    css.takeIf { cssFile != null },
+                                                    js,
+                                                    css,
                                                     icon,
                                                 ) { item.directory.read(if (item.legacy) "$fileId.js" else CODE) }
-                                            } catch (_: RegistrationTimeout) {
+                                            } catch (error: RegistrationTimeout) {
+                                                if (item.legacy) throw error
+                                                migrationErrors[fileId] = error.message.orEmpty()
                                                 logcat(LogPriority.WARN) {
                                                     "Plugin '$fileId' activation timed out; verify on use"
                                                 }
@@ -1308,38 +1334,37 @@ class JsPluginManager(
                                             null
                                         }
                                         pluginAttachNs = System.nanoTime() - attachStartNs
-                                        val artifact = attachment?.first
-                                        val canonicalCache = cacheFor(
+                                        val artifact = attachment?.first ?: matchingReaderArtifact(
+                                            item,
                                             plugin,
-                                            attachment?.second ?: effectiveMetadata,
+                                            effectiveMetadata,
+                                            js,
+                                            css,
                                         )
-                                        if (item.legacy) {
-                                            check(item.rawCache == null || cache != null) {
-                                                "Unresolved legacy metadata"
-                                            }
-                                            val metadata = if (canonicalCache == item.canonical) {
-                                                checkNotNull(item.rawCache)
-                                            } else {
-                                                json.encodeToString(canonicalCache)
-                                            }
+                                        val inspectedCache = cacheFor(plugin, effectiveMetadata)
+                                        val canonicalCache = attachment?.second
+                                            ?.takeUnless { it == effectiveMetadata }
+                                            ?.let { cacheFor(plugin, it) } ?: inspectedCache
+                                        // Only activated legacy bundles become installed directories.
+                                        val directory = if (item.legacy) {
+                                            checkNotNull(attachment) { "Plugin activation did not complete" }
                                             store.publishNew(
                                                 fileId,
-                                                pluginFiles(
-                                                    item.code,
-                                                    metadata,
-                                                    js.takeIf { jsFile != null },
-                                                    css.takeIf { cssFile != null },
-                                                ),
+                                                pluginFiles(item.code, json.encodeToString(canonicalCache), js, css),
                                             )
-                                        } else if (attachment != null && canonicalCache != item.canonical) {
+                                        } else {
+                                            item.directory
+                                        }
+                                        if (!item.legacy && attachment != null && canonicalCache != item.canonical) {
                                             try {
                                                 persistScannedMetadata(
-                                                    item.directory,
+                                                    directory,
                                                     json.encodeToString(canonicalCache),
                                                 )
                                             } catch (error: Exception) {
                                                 if (error is CancellationException) throw error
                                                 isUnavailable = true
+                                                migrationErrors[fileId] = error.message ?: error.javaClass.simpleName
                                                 logcat(LogPriority.WARN, error) {
                                                     "Keeping previous metadata for '$fileId'"
                                                 }
@@ -1359,8 +1384,8 @@ class JsPluginManager(
                                             item.code,
                                             plugin.version,
                                             plugin.repositoryUrl.orEmpty(),
-                                            css,
-                                            js,
+                                            css.orEmpty(),
+                                            js.orEmpty(),
                                             artifact,
                                             executionVerified = attachment != null,
                                         )
@@ -1370,6 +1395,7 @@ class JsPluginManager(
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
                             isUnavailable = true
+                            migrationErrors[fileId] = error.message ?: error.javaClass.simpleName
                             logcat(LogPriority.ERROR, error) {
                                 "Plugin '$fileId' temporarily unavailable"
                             }
@@ -1411,21 +1437,26 @@ class JsPluginManager(
                 rebuildSources(unavailable)
                 rebuildMs = (System.nanoTime() - rebuildStartNs) / 1_000_000
                 completed = true
-                if (unavailable.isEmpty()) {
-                    runCatching { store.finishMigration(entries) }.onFailure {
-                        logcat(LogPriority.WARN, it) { "Legacy plugin cleanup needs retry" }
-                    }
+                runCatching { store.finishMigration() }.onFailure {
+                    migrationErrors["lnreader_plugins"] = it.message ?: it.javaClass.simpleName
+                    logcat(LogPriority.WARN, it) { "Could not archive legacy plugins" }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 unavailable += "storage"
+                migrationErrors["lnreader_plugins"] = error.message ?: error.javaClass.simpleName
                 logcat(LogPriority.ERROR, error) { "Plugin registration scan failed" }
             } finally {
                 // Missing canonical identity is an incomplete registration scan, not an uninstall.
-                currentCoroutineContext().ensureActive()
-                _isInitialized.value = completed && unavailable.isEmpty()
-                registrationState.value = Registration(_jsSources.value, _isInitialized.value)
+                try {
+                    currentCoroutineContext().ensureActive()
+                    _isInitialized.value = completed && unavailable.isEmpty()
+                    registrationState.value = Registration(_jsSources.value, _isInitialized.value)
+                } finally {
+                    // Failed and cancelled attempts leave files available for a later retry.
+                    migration.value = MigrationState.Idle
+                }
                 val totalScanMs = (System.nanoTime() - scanStartNs) / 1_000_000
                 logcat(LogPriority.INFO) {
                     "[Startup] JsPluginManager.scan: total=${totalScanMs}ms " +
@@ -1437,6 +1468,11 @@ class JsPluginManager(
                 }
                 if (unavailable.isNotEmpty()) {
                     logcat(LogPriority.WARN) { "Plugin registration pending: ${unavailable.joinToString()}" }
+                }
+                if (migrationAttempt && migrationErrors.isNotEmpty()) {
+                    runCatching { reportPluginMigrationErrors(context, migrationErrors) }.onFailure {
+                        logcat(LogPriority.WARN, it) { "Could not report plugin migration errors" }
+                    }
                 }
             }
         }
@@ -1661,40 +1697,48 @@ class JsPluginManager(
             response.body.bytes().also { check(it.isNotEmpty()) { "Plugin asset is empty" } }
         }
 
+    // Downloaded chapters can use reader assets before Hermes starts. Only trust an accepted bundle.
+    private fun matchingReaderArtifact(
+        item: PreloadedPlugin.Ready,
+        plugin: JsPlugin,
+        metadata: JsRuntimeMetadata,
+        js: String?,
+        css: String?,
+    ): String? {
+        if (js == null && css == null) return null
+        val accepted = activationReceipts.getString(plugin.id, null) ?: return null
+        if (item.icon == null && requiresIcon(plugin, metadata)) return null
+        val assets = artifactAssets(plugin, metadata, js, css, item.icon)
+        return accepted.takeIf { it == PluginArtifactIdentity.calculate(item.code, assets) }
+    }
+
+    private fun JsPlugin.withCustomFiles(js: String?, css: String?, repository: String? = repositoryUrl) = copy(
+        customJSFile = js?.let { CUSTOM_JS },
+        customCSSFile = css?.let { CUSTOM_CSS },
+        repositoryUrl = repository,
+    )
+
     private fun loadCustomAsset(
         item: PreloadedPlugin.Ready,
         reference: String?,
-        kind: String,
+        name: String,
         url: String?,
-    ): Pair<String?, String> {
-        val asset = readCustomAsset(item.directory, reference, kind, item.legacy)
-        if (asset != null) return reference to asset
-        if (reference == null && url.isNullOrBlank()) return null to ""
-        val content = downloadText(checkNotNull(url?.takeIf(String::isNotBlank)) { "Plugin asset unavailable" })
-        val restored = verifiedAssetReference(reference, kind, content)
-        if (!item.legacy) item.directory.write("custom.$kind", content)
-        return restored to content
-    }
-
-    // Existing canonical host references carry integrity digests. Only legacy files use them as paths.
-    private fun readCustomAsset(
-        dir: PluginDirectory,
-        reference: String?,
-        kind: String,
-        legacy: Boolean = false,
     ): String? {
-        if (reference == null) return null
-        require(isCustomAssetFileName(reference)) { "Invalid plugin asset reference" }
-        val content = dir.read(if (legacy) reference else "custom.$kind") ?: return null
-        verifiedAssetReference(reference, kind, content)
-        return content
-    }
-
-    private fun verifiedAssetReference(reference: String?, kind: String, content: String): String {
-        val actual = customAssetFileName(kind, content)
-        check(reference == null || reference.replace(".custom-", ".custom.") == actual) {
-            "Plugin asset checksum mismatch"
+        if (reference == null && url.isNullOrBlank()) return null
+        // Older metadata used a checksum in both layouts. Only the flat store used it as a path.
+        val hashed = reference != null && isCustomAssetFileName(reference)
+        require(reference == null || hashed || (!item.legacy && reference == name)) {
+            "Invalid $name reference: $reference"
         }
-        return actual
+        val local = reference?.let { item.directory.read(if (item.legacy) it else name) }
+        val content =
+            local ?: downloadText(checkNotNull(url?.takeIf(String::isNotBlank)) { "Missing ${reference ?: name}" })
+        if (hashed) {
+            check(reference.replace(".custom-", ".custom.") == "${Hash.sha256(content)}.$name") {
+                "Checksum mismatch: $reference"
+            }
+        }
+        if (local == null && !item.legacy) item.directory.write(name, content)
+        return content
     }
 }

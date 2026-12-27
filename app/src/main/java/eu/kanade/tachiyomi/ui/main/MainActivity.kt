@@ -109,6 +109,7 @@ import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.collectAsState
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -194,7 +195,10 @@ class MainActivity : BaseActivity() {
         setComposeContent {
             val appMigrating by isAppMigrating.collectAsState()
             val databaseMigrating by databaseRepository.isMigrating.collectAsState()
-            val migrating = appMigrating || databaseMigrating
+            val pluginMigration by jsPluginManager.migrationState.collectAsState()
+            val migrating = appMigrating || databaseMigrating ||
+                pluginMigration == JsPluginManager.MigrationState.Migrating
+            var contentStarted by remember { mutableStateOf(false) }
             var migratingSince by remember {
                 mutableStateOf(if (migrating) kotlin.time.TimeSource.Monotonic.markNow() else null)
             }
@@ -208,12 +212,20 @@ class MainActivity : BaseActivity() {
                     migratingSince = null
                 }
             }
-            if (migrating || migratingSince != null) {
-                AppMigratingScreen()
-                // Release the splash screen so the reason for the wait shows
-                LaunchedEffect(Unit) { ready = true }
+            val showMigration = migrating || migratingSince != null
+            if (!contentStarted &&
+                (showMigration || pluginMigration == JsPluginManager.MigrationState.Detecting)
+            ) {
+                if (showMigration) {
+                    AppMigratingScreen()
+                    // Release the splash screen so the reason for the wait shows
+                    LaunchedEffect(Unit) { ready = true }
+                } else {
+                    LoadingScreen()
+                }
                 return@setComposeContent
             }
+            LaunchedEffect(Unit) { contentStarted = true }
 
             val context = LocalContext.current
 
@@ -335,6 +347,9 @@ class MainActivity : BaseActivity() {
                 ShowOnboarding()
                 // ShowDonationCampaign()
             }
+
+            // Keep the navigator and its launch effects alive during later storage migrations.
+            if (showMigration) AppMigratingScreen()
         }
 
         val startTime = System.currentTimeMillis()

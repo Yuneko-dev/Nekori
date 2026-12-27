@@ -163,7 +163,7 @@ private fun RepositoryItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = MaterialTheme.padding.medium),
+                    .padding(start = MaterialTheme.padding.medium, end = MaterialTheme.padding.small),
             ) {
                 Text(text = repo.name, style = MaterialTheme.typography.titleMedium)
                 Text(

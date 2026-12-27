@@ -2,9 +2,11 @@
 
 package eu.kanade.tachiyomi.jsplugin
 
+import android.content.ContentResolver
 import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.jsplugin.model.decodeCanonicalPluginMetadataCache
+import java.io.File
 
 /** One storage selection, retained until the next exclusive scan. */
 internal class PluginStorage(
@@ -14,6 +16,7 @@ internal class PluginStorage(
     legacyFolder: UniFile?,
 ) {
     private var legacy = legacyFolder?.let { PluginDirectory(context, it) }
+    val hasLegacy: Boolean get() = legacy != null
 
     data class Entry(val name: String, val folder: UniFile?, val legacyId: String? = null)
 
@@ -64,20 +67,23 @@ internal class PluginStorage(
     @Synchronized
     fun retireLegacy(id: String) {
         val old = legacy ?: return
-        if ("$id.js" !in old.names) return
-        old.remove("$id.js")
         old.remove("$id.json")
         old.remove("$id.json.previous")
+        old.remove("$id.js")
     }
 
-    /** Only after the complete inventory has been read and all destinations verified. */
-    fun finishMigration(entries: List<Entry>) {
+    /** Keep every original, including failed plugins and historical bookkeeping, for recovery. */
+    fun finishMigration() {
         val old = legacy ?: return
-        entries.mapNotNull { it.legacyId }.forEach(::retireLegacy)
-        old.names.filter { it == ".nomedia" || JsPluginManager.isCustomAssetFileName(it) }
-            .forEach(old::remove)
-        // Never recursively remove unknown data, including documents added during the copy.
-        if (PluginDirectory(context, old.dir).names.isEmpty()) check(old.dir.delete())
+        val parent = checkNotNull(
+            if (old.dir.uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                old.dir.parentFile
+            } else {
+                File(checkNotNull(old.dir.filePath)).parentFile?.let(UniFile::fromFile)
+            },
+        ) { "Legacy plugin parent unavailable" }
+        check(parent.findFile("old.lnreader_plugins") == null) { "Legacy plugin archive already exists" }
+        check(old.dir.renameTo("old.lnreader_plugins")) { "Could not archive legacy plugins" }
         legacy = null
     }
 }

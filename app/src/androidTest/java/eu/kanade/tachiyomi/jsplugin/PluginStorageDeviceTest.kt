@@ -117,6 +117,9 @@ class PluginStorageDeviceTest {
         assertEquals(customCss(version), File(directory, "custom.css").readText())
         val metadata = Json.parseToJsonElement(File(directory, "metadata.json").readText()).jsonObject
         assertEquals(id, metadata.getValue("metadata").jsonObject.getValue("id").jsonPrimitive.content)
+        val host = metadata.getValue("host").jsonObject
+        assertEquals("custom.js", host.getValue("customJSFile").jsonPrimitive.content)
+        assertEquals("custom.css", host.getValue("customCSSFile").jsonPrimitive.content)
     }
 
     private fun plugin(id: String, version: Int) = JsPlugin(

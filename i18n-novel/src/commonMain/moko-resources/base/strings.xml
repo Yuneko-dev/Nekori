@@ -803,6 +803,7 @@
     <string name="plugin_type_image">Image</string>
     <string name="plugin_type_video">Video</string>
     <string name="plugin_type_mixed">Mixed media</string>
+    <string name="plugin_migration_errors">Plugin migration errors</string>
     <string name="plugin_uninstall_failed">Could not uninstall the plugin. Try again.</string>
     <string name="plugin_filters_changed">This source changed its filters. Review them or clear the filters to continue.</string>
     <string name="plugin_setting_save_failed">Could not save the setting. Try again.</string>

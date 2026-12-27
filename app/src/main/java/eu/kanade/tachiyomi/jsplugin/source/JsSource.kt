@@ -460,8 +460,9 @@ class JsSource private constructor(
 
     val iconUrl: String = plugin.assets.iconUrl
     val version: String = plugin.version
-    val customCSS: String get() = installedPlugin.customCSS
-    val customJS: String get() = installedPlugin.customJS
+    private val canUseReaderAssets get() = shared.executionVerified || shared.artifactId != null
+    val customCSS: String get() = if (canUseReaderAssets) installedPlugin.customCSS else ""
+    val customJS: String get() = if (canUseReaderAssets) installedPlugin.customJS else ""
 
     suspend fun getCurrentBaseUrl(): String {
         ensureLoadedInHermes()

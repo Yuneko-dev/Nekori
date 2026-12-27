@@ -80,6 +80,7 @@ object Notifications {
     const val ID_APP_UPDATER = 1
     const val CHANNEL_EXTENSIONS_UPDATE = "ext_apk_update_channel"
     const val ID_UPDATES_TO_EXTS = -401
+    const val ID_PLUGIN_MIGRATION_ERROR = -402
 
     /**
      * Notification channel and ids used by the mass import.

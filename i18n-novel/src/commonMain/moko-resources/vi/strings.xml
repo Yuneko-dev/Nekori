@@ -768,6 +768,7 @@
     <string name="plugin_type_image">Ảnh</string>
     <string name="plugin_type_video">Video</string>
     <string name="plugin_type_mixed">Hỗn hợp</string>
+    <string name="plugin_migration_errors">Lỗi chuyển dữ liệu plugin</string>
     <string name="plugin_uninstall_failed">Không gỡ được plugin. Hãy thử lại.</string>
     <string name="plugin_filters_changed">Bộ lọc của nguồn đã thay đổi. Hãy chọn lại hoặc bỏ bộ lọc để tiếp tục.</string>
     <string name="plugin_setting_save_failed">Không lưu được cài đặt. Hãy thử lại.</string>
