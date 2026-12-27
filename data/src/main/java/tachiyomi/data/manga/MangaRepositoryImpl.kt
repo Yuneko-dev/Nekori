@@ -894,19 +894,6 @@ class MangaRepositoryImpl private constructor(
         invalidateLibraryCacheInternal()
     }
 
-    override suspend fun refreshLibraryCacheIncremental() {
-        logcat(LogPriority.INFO) { "MangaRepositoryImpl.refreshLibraryCacheIncremental: Recomputing all aggregates" }
-        val queryStart = System.currentTimeMillis()
-        database.transaction {
-            database.mangaQueries.recomputeAllAggregates()
-        }
-        val queryDuration = System.currentTimeMillis() - queryStart
-        logcat(LogPriority.INFO) {
-            "MangaRepositoryImpl.refreshLibraryCacheIncremental: Completed in ${queryDuration}ms"
-        }
-        invalidateLibraryCacheInternal()
-    }
-
     override suspend fun refreshLibraryCacheForManga(mangaId: Long) {
         logcat(LogPriority.DEBUG) {
             "MangaRepositoryImpl.refreshLibraryCacheForManga: Recomputing aggregates for manga $mangaId"

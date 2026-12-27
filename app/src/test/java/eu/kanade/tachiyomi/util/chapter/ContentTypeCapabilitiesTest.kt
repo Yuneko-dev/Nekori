@@ -10,9 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.model.SourceMetadata
@@ -194,57 +192,5 @@ class ContentTypeCapabilitiesTest {
                 )
             }
         }
-    }
-
-    @Test
-    fun `3-tier validation enforces plugin-work-chapter narrowing invariant`() {
-        // Non-mixed plugin: only exact match allowed for work & chapter
-        for (plugin in listOf("novel", "image", "video")) {
-            for (candidate in allTypes) {
-                assertEquals(
-                    candidate == plugin,
-                    ContentTypeCapabilities.isAllowedWorkContentType(candidate, plugin),
-                    "work($candidate, plugin=$plugin)",
-                )
-                assertEquals(
-                    candidate == plugin,
-                    ContentTypeCapabilities.isAllowedChapterContentType(candidate, plugin, null),
-                    "chapter($candidate, plugin=$plugin, work=null)",
-                )
-                assertEquals(
-                    candidate == plugin,
-                    ContentTypeCapabilities.isAllowedChapterContentType(candidate, plugin, plugin),
-                    "chapter($candidate, plugin=$plugin, work=$plugin)",
-                )
-            }
-        }
-
-        // Mixed plugin: work can be any valid type
-        for (candidate in allTypes) {
-            assertTrue(ContentTypeCapabilities.isAllowedWorkContentType(candidate, "mixed"))
-            assertTrue(ContentTypeCapabilities.isAllowedChapterContentType(candidate, "mixed", null))
-        }
-
-        // Mixed plugin with explicit narrow work type: chapter must match work type
-        for (narrowWork in listOf("novel", "image", "video")) {
-            for (chapter in allTypes) {
-                assertEquals(
-                    chapter == narrowWork,
-                    ContentTypeCapabilities.isAllowedChapterContentType(chapter, "mixed", narrowWork),
-                    "chapter($chapter, plugin=mixed, work=$narrowWork)",
-                )
-            }
-        }
-
-        // Mixed plugin with explicit mixed work type: allows mixed/image/video, forbids novel
-        assertFalse(ContentTypeCapabilities.isAllowedChapterContentType("novel", "mixed", "mixed"))
-        assertTrue(ContentTypeCapabilities.isAllowedChapterContentType("mixed", "mixed", "mixed"))
-        assertTrue(ContentTypeCapabilities.isAllowedChapterContentType("image", "mixed", "mixed"))
-        assertTrue(ContentTypeCapabilities.isAllowedChapterContentType("video", "mixed", "mixed"))
-
-        // Invalid values always rejected
-        assertFalse(ContentTypeCapabilities.isAllowedWorkContentType("unknown", "mixed"))
-        assertFalse(ContentTypeCapabilities.isAllowedChapterContentType("unknown", "mixed", null))
-        assertFalse(ContentTypeCapabilities.isAllowedChapterContentType("novel", "unknown", null))
     }
 }

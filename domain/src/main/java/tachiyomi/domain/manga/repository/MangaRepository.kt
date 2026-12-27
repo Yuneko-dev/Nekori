@@ -264,11 +264,6 @@ interface MangaRepository {
     suspend fun refreshLibraryCache()
 
     /**
-     * Incrementally refresh the library cache
-     */
-    suspend fun refreshLibraryCacheIncremental()
-
-    /**
      * Refresh the library cache for a specific manga.
      * Useful after individual manga operations.
      */

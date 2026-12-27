@@ -22399,7 +22399,7 @@ HSPLeu/kanade/tachiyomi/crash/GlobalExceptionHandler$Companion;-><init>(Lkotlin/
 HSPLeu/kanade/tachiyomi/crash/GlobalExceptionHandler$Companion;->initialize(Landroid/content/Context;Ljava/lang/Class;)V
 Leu/kanade/tachiyomi/data/cache/ChapterCache;
 HSPLeu/kanade/tachiyomi/data/cache/ChapterCache;-><clinit>()V
-HSPLeu/kanade/tachiyomi/data/cache/ChapterCache;-><init>(Landroid/content/Context;Lkotlinx/serialization/json/Json;)V
+HSPLeu/kanade/tachiyomi/data/cache/ChapterCache;-><init>(Landroid/content/Context;)V
 Leu/kanade/tachiyomi/data/cache/CoverCache;
 HSPLeu/kanade/tachiyomi/data/cache/CoverCache;-><clinit>()V
 HSPLeu/kanade/tachiyomi/data/cache/CoverCache;-><init>(Landroid/content/Context;)V

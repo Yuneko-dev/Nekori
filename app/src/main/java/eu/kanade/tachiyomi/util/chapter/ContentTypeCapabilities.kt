@@ -10,7 +10,7 @@ import tachiyomi.source.model.SourceMetadata
  * Single Source of Truth for Model X content-type capability rules (O(1), zero-allocation).
  *
  * Separates work-level 2-class rules (`novel` vs non-novel) from chapter-level 4-class rules
- * (`novel`, `mixed`, `image`, `video`) and mirrors the NekoriAPI 3-tier narrowing hierarchy.
+ * (`novel`, `mixed`, `image`, `video`). NekoriAPI owns content-type validation.
  */
 object ContentTypeCapabilities {
     const val CONTENT_TYPE_NOVEL = "novel"
@@ -101,25 +101,4 @@ object ContentTypeCapabilities {
 
     fun allowsFindInChapter(chapterContentType: String): Boolean =
         chapterContentType == CONTENT_TYPE_NOVEL || chapterContentType == CONTENT_TYPE_MIXED
-
-    // 3-tier validation helpers matching NekoriAPI
-
-    fun isAllowedWorkContentType(value: String, pluginDefault: String): Boolean {
-        if (value !in VALID_CONTENT_TYPES) return false
-        return if (pluginDefault == CONTENT_TYPE_MIXED) true else value == pluginDefault
-    }
-
-    fun isAllowedChapterContentType(
-        value: String,
-        pluginDefault: String,
-        knownWorkType: String? = null,
-    ): Boolean {
-        if (value !in VALID_CONTENT_TYPES) return false
-        if (pluginDefault != CONTENT_TYPE_MIXED) return value == pluginDefault
-        return when (knownWorkType) {
-            null -> true
-            CONTENT_TYPE_MIXED -> value != CONTENT_TYPE_NOVEL
-            else -> value == knownWorkType
-        }
-    }
 }
