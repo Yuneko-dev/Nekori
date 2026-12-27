@@ -32,18 +32,11 @@ internal class PluginWebViewBackend(
         }
         require(id.isNotBlank() && !pages.containsKey(id)) { "Invalid or duplicate WebView id" }
         check(pages.size < 4) { "WEBVIEW_LIMIT: Too many plugin WebViews" }
-        val allowedOrigin = if (options.isNull("allowedOrigin")) {
-            null
-        } else {
-            val raw = options.opt("allowedOrigin")
-            require(raw is String) { "Invalid allowedOrigin" }
-            raw
-        }
         pages[id] = PluginWebViewPage(
             context,
             options.getString("bootstrap"),
             options.optString("userAgent").ifBlank(defaultUserAgent),
-            allowedOrigin,
+            if (options.isNull("navigationOrigin")) null else options.getString("navigationOrigin"),
         ) { code, message ->
             pages.remove(id)?.close()
             closed(id, code, message)
