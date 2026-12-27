@@ -384,8 +384,8 @@ class LibraryViewModel(
         val tagIncluded = preferences.includedTags
         val tagExcluded = preferences.excludedTags
         val tagCaseSensitive = preferences.tagCaseSensitive
-        val normalizedIncluded = if (tagCaseSensitive) tagIncluded else tagIncluded.mapTo(HashSet()) { it.lowercase() }
-        val normalizedExcluded = if (tagCaseSensitive) tagExcluded else tagExcluded.mapTo(HashSet()) { it.lowercase() }
+        val normalizedIncluded = tagIncluded.mapTo(HashSet()) { libraryTagKey(it, tagCaseSensitive) }
+        val normalizedExcluded = tagExcluded.mapTo(HashSet()) { libraryTagKey(it, tagCaseSensitive) }
         val tagIncludeModeAnd = preferences.tagIncludeModeAnd
         val tagExcludeModeAnd = preferences.tagExcludeModeAnd
 
@@ -473,10 +473,10 @@ class LibraryViewModel(
                 if (normalizedExcluded.isNotEmpty()) {
                     val hasExcludedTag = if (tagExcludeModeAnd) {
                         normalizedExcluded.all { excludedTag ->
-                            mangaTags.any { tag -> normalizeTag(tag, tagCaseSensitive) == excludedTag }
+                            mangaTags.any { tag -> libraryTagKey(tag, tagCaseSensitive) == excludedTag }
                         }
                     } else {
-                        mangaTags.any { tag -> normalizeTag(tag, tagCaseSensitive) in normalizedExcluded }
+                        mangaTags.any { tag -> libraryTagKey(tag, tagCaseSensitive) in normalizedExcluded }
                     }
                     if (hasExcludedTag) return@fastFilter false
                 }
@@ -484,10 +484,10 @@ class LibraryViewModel(
                 if (normalizedIncluded.isNotEmpty()) {
                     val hasIncludedTag = if (tagIncludeModeAnd) {
                         normalizedIncluded.all { includedTag ->
-                            mangaTags.any { tag -> normalizeTag(tag, tagCaseSensitive) == includedTag }
+                            mangaTags.any { tag -> libraryTagKey(tag, tagCaseSensitive) == includedTag }
                         }
                     } else {
-                        mangaTags.any { tag -> normalizeTag(tag, tagCaseSensitive) in normalizedIncluded }
+                        mangaTags.any { tag -> libraryTagKey(tag, tagCaseSensitive) in normalizedIncluded }
                     }
                     if (!hasIncludedTag) return@fastFilter false
                 }
@@ -501,11 +501,6 @@ class LibraryViewModel(
         }
 
         return result
-    }
-
-    private fun normalizeTag(tag: String, caseSensitive: Boolean): String {
-        val trimmedTag = tag.trim()
-        return if (caseSensitive) trimmedTag else trimmedTag.lowercase()
     }
 
     private fun Map<Category, List</* LibraryItem */ Long>>.applySort(

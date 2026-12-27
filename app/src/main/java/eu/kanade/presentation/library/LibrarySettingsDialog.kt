@@ -61,6 +61,9 @@ import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.presentation.components.toTabTitles
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
+import eu.kanade.tachiyomi.ui.library.libraryTagCounts
+import eu.kanade.tachiyomi.ui.library.libraryTagKey
+import eu.kanade.tachiyomi.ui.library.libraryTagLabel
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import kotlinx.coroutines.delay
 import tachiyomi.core.common.preference.TriState
@@ -652,6 +655,13 @@ private fun ColumnScope.TagsPage(
         ),
     )
 
+    val includedKeys = remember(includedTags, tagCaseSensitive) {
+        includedTags.mapTo(HashSet()) { libraryTagKey(it, tagCaseSensitive) }
+    }
+    val excludedKeys = remember(excludedTags, tagCaseSensitive) {
+        excludedTags.mapTo(HashSet()) { libraryTagKey(it, tagCaseSensitive) }
+    }
+
     // Sort and filter tags. Active (included/excluded) tags missing from the library's loaded tags
     // are surfaced as count-0 entries so cross-type or stale filters stay visible and clearable;
     // these prefs are shared across the manga/novel/all libraries, so a tag included on one type
@@ -667,17 +677,7 @@ private fun ColumnScope.TagsPage(
             excludedTags,
             tagCaseSensitive,
         ) {
-            val loadedKeys = if (tagCaseSensitive) {
-                tags.mapTo(HashSet()) { it.first }
-            } else {
-                tags.mapTo(HashSet()) { it.first.lowercase() }
-            }
-            fun isLoaded(tag: String) =
-                if (tagCaseSensitive) tag in loadedKeys else tag.lowercase() in loadedKeys
-            val phantomActive = (includedTags + excludedTags)
-                .filterNot { isLoaded(it) }
-                .map { it to 0 }
-            val allTags = phantomActive + tags
+            val allTags = libraryTagCounts(tags, includedKeys, excludedKeys, tagCaseSensitive)
 
             val filtered = if (committedTagQuery.isBlank()) {
                 allTags
@@ -690,7 +690,7 @@ private fun ColumnScope.TagsPage(
             }
 
             val (activeTags, inactiveTags) = filtered.partition { (tag, _) ->
-                tag in includedTags || tag in excludedTags
+                tag in includedKeys || tag in excludedKeys
             }
 
             val sortComparator: Comparator<Pair<String, Int>> = if (tagSortByName) {
@@ -751,11 +751,12 @@ private fun ColumnScope.TagsPage(
         ) {
             items(sortedTags.size, key = { sortedTags[it].first }) { index ->
                 val (tag, count) = sortedTags[index]
-                val isIncluded = tag in includedTags
-                val isExcluded = tag in excludedTags
+                val isExcluded = tag in excludedKeys
+                val isIncluded = !isExcluded && tag in includedKeys
+                val label = if (tagCaseSensitive) tag else libraryTagLabel(tag)
 
                 TagFilterChip(
-                    label = "$tag ($count)",
+                    label = "$label ($count)",
                     isIncluded = isIncluded,
                     isExcluded = isExcluded,
                     onClick = { viewModel.toggleTagIncluded(tag) },

@@ -22,7 +22,7 @@ class LibrarySettingsCache(private val context: Context) {
         File(context.filesDir, "library_cache").apply { mkdirs() }
     }
 
-    private val tagsFile by lazy { File(cacheDir, "tags.json") }
+    private val tagsFile by lazy { File(cacheDir, "tags_raw.json") }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -61,6 +61,7 @@ class LibrarySettingsCache(private val context: Context) {
                 noTagsCount = noTagsCount,
             )
             tagsFile.writeText(json.encodeToString(data))
+            File(cacheDir, "tags.json").delete() // Old cache contained lossy title-cased labels.
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to save tags cache" }
         }

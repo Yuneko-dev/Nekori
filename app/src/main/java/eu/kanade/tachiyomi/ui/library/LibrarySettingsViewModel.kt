@@ -176,20 +176,21 @@ class LibrarySettingsViewModel(
         val included = libraryPreferences.includedTags.get()
         val excluded = libraryPreferences.excludedTags.get()
 
+        val sensitive = libraryPreferences.tagCaseSensitive.get()
+        val key = libraryTagKey(tag, sensitive)
+        val matchingIncluded = included.filter { libraryTagKey(it, sensitive) == key }.toSet()
+        val matchingExcluded = excluded.filter { libraryTagKey(it, sensitive) == key }.toSet()
         when {
-            tag in included -> {
-                // Currently included -> move to excluded
-                libraryPreferences.includedTags.set(included - tag)
-                libraryPreferences.excludedTags.set(excluded + tag)
+            matchingExcluded.isNotEmpty() -> {
+                // Exclusion wins when older filters collapse to one case-insensitive key.
+                libraryPreferences.includedTags.set(included - matchingIncluded)
+                libraryPreferences.excludedTags.set(excluded - matchingExcluded)
             }
-            tag in excluded -> {
-                // Currently excluded -> remove filter
-                libraryPreferences.excludedTags.set(excluded - tag)
+            matchingIncluded.isNotEmpty() -> {
+                libraryPreferences.includedTags.set(included - matchingIncluded)
+                libraryPreferences.excludedTags.set(excluded + key)
             }
-            else -> {
-                // Not filtered -> include
-                libraryPreferences.includedTags.set(included + tag)
-            }
+            else -> libraryPreferences.includedTags.set(included + key)
         }
     }
 
@@ -320,25 +321,8 @@ class LibrarySettingsViewModel(
                 }
                 val (rawCounts, noTagsCount) = getLibraryManga.awaitGenreTagCounts(novelSourceIds, wantNovel)
 
-                // Merge raw tags into their normalized (title-cased) form. Operates on the small
-                // distinct-tag map, not the full library.
-                val tagCounts = mutableMapOf<String, Int>()
-                val tagCache = mutableMapOf<String, String>()
-                for ((rawTag, count) in rawCounts) {
-                    val normalizedTag = tagCache.getOrPut(rawTag) { normalizeTag(rawTag) }
-                    if (normalizedTag.isNotBlank()) {
-                        tagCounts[normalizedTag] = (tagCounts[normalizedTag] ?: 0) + count
-                    }
-                }
-
-                logcat(LogPriority.INFO) {
-                    "LibrarySettingsViewModel: Found ${tagCounts.size} unique tags, $noTagsCount items without tags (type=$type)"
-                }
-
-                val tagsList = tagCounts.entries
-                    .sortedByDescending { it.value }
-                    .map { it.key to it.value }
-
+                // Keep the exact keys on disk. The chip list follows the current case setting.
+                val tagsList = rawCounts.toList()
                 _tagsFlow.value = tagsList
                 _noTagsCountFlow.value = noTagsCount
 
@@ -354,24 +338,5 @@ class LibrarySettingsViewModel(
                 _tagsLoading.value = false
             }
         }
-    }
-
-    /** Title-case a raw genre tag for display ("dark fantasy" -> "Dark Fantasy"). */
-    private fun normalizeTag(tag: String): String {
-        val lowered = tag.lowercase()
-        val result = StringBuilder(lowered.length)
-        var capitalizeNext = true
-        for (c in lowered) {
-            if (c.isWhitespace()) {
-                capitalizeNext = true
-                result.append(c)
-            } else if (capitalizeNext) {
-                result.append(c.titlecaseChar())
-                capitalizeNext = false
-            } else {
-                result.append(c)
-            }
-        }
-        return result.toString()
     }
 }
