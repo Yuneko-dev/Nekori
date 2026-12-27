@@ -19,6 +19,15 @@ import org.junit.jupiter.api.Test
 
 class JsPluginManagerTest {
 
+    @Test
+    fun `plugin folder is unsigned FNV-1a64 base36 of the exact UTF8 identity`() {
+        assertEquals("214ng2xt5fmco", pluginFolderName("foobar"))
+        assertEquals("387lm71sy64fv", pluginFolderName("Việt.本"))
+        assertEquals("21jo0yqlfwylj", pluginFolderName("Nekori"))
+        assertEquals("133feg7wr9lc7", pluginFolderName("nekori"))
+        assertNotEquals(pluginFolderName("é"), pluginFolderName("e\u0301"))
+    }
+
     /**
      * The repository listing and the installed code disagreeing is the case this exists for: the
      * listing said v2 while the file on disk is still the v1 that runs. Believing the listing is
@@ -60,7 +69,7 @@ class JsPluginManagerTest {
     }
 
     @Test
-    fun `custom asset names are content addressed and path safe`() {
+    fun `canonical asset references retain their content checksums and legacy spelling`() {
         val first = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'one'")
         val same = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'one'")
         val changed = JsPluginManager.customAssetFileName("js", "document.body.dataset.plugin = 'two'")

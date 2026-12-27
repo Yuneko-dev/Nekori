@@ -79,6 +79,7 @@ class JsPluginInstalledScanTest {
     private lateinit var sourcePreferences: SourcePreferences
     private lateinit var network: NetworkHelper
     private lateinit var pluginsDirectory: File
+    private lateinit var legacyDirectory: File
     private val scopes = mutableListOf<CoroutineScope>()
     private val storageChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var runtimeAvailable = false
@@ -90,6 +91,7 @@ class JsPluginInstalledScanTest {
     @BeforeEach
     fun setup() {
         pluginsDirectory = File(root, "plugins").apply { mkdirs() }
+        legacyDirectory = File(root, "lnreader_plugins")
         context = mockk {
             every { filesDir } returns File(root, "files").apply { mkdirs() }
             every { cacheDir } returns File(root, "cache").apply { mkdirs() }
@@ -120,7 +122,10 @@ class JsPluginInstalledScanTest {
         coEvery { runtime.call("host.activationCommit", any()) } returns "null"
         coEvery { runtime.call("pluginCatalog.normalizeMetadata", any()) } answers { normalizedCache }
         storage = mockk {
-            every { getLNReaderPluginsDirectory() } answers { UniFile.fromFile(pluginsDirectory) }
+            every { getPluginsDirectory() } answers { UniFile.fromFile(pluginsDirectory) }
+            every { getLegacyPluginsDirectory() } answers {
+                legacyDirectory.takeIf { it.exists() }?.let { UniFile.fromFile(it) }
+            }
             every { changes } returns storageChanges
         }
         sourcePreferences = mockk {
@@ -149,9 +154,9 @@ class JsPluginInstalledScanTest {
             {"id":"scan.source","name":"Historical source","site":"old raw value",
               "lang":"‎العربية","version":"old label"}
         """.trimIndent()
-        val sidecar = writePlugin(raw)
+        val sidecar = writeLegacyPlugin(raw)
         val originalBytes = sidecar.readBytes()
-        val unclaimedAsset = File(pluginsDirectory, JsPluginManager.customAssetFileName("js", "unresolved asset"))
+        val unclaimedAsset = File(legacyDirectory, JsPluginManager.customAssetFileName("js", "unresolved asset"))
             .apply { writeText("unresolved asset") }
         val manager = createManager()
         advanceUntilIdle()
@@ -175,7 +180,8 @@ class JsPluginInstalledScanTest {
         assertEquals("new label", installed.installedVersion)
         assertEquals("custom-protocol://host//", installed.plugin.baseUrl)
         assertNotNull(manager.getSource(installed.plugin.sourceId()))
-        assertEquals(loadedMetadata, JsPluginManager.decodeCanonicalMetadataCache(sidecar.readText()).metadata)
+        val migrated = JsPluginManager.decodeCanonicalMetadataCache(pluginFile("metadata.json").readText())
+        assertEquals(loadedMetadata, migrated.metadata)
         coVerify(exactly = 1) {
             runtime.call(
                 "pluginCatalog.normalizeMetadata",
@@ -187,10 +193,150 @@ class JsPluginInstalledScanTest {
     }
 
     @Test
+    fun `canonical legacy bundle migrates offline and removes its old root after verification`() = runTest {
+        val js = "legacy script bytes"
+        val css = "legacy style bytes"
+        val jsHash = JsPluginManager.customAssetFileName("js", js)
+        val cssHash = JsPluginManager.customAssetFileName("css", css)
+        val canonical = cache(metadata()).copy(host = JsPluginHostFiles(jsHash, cssHash, REPOSITORY))
+        writeLegacyPlugin(Json.encodeToString(canonical))
+        File(legacyDirectory, jsHash).writeText(js)
+        File(legacyDirectory, cssHash).writeText(css)
+        val manager = createManager()
+        advanceUntilIdle()
+
+        assertTrue(manager.isInitialized.value)
+        val installed = manager.installedPlugins.value.single()
+        assertEquals(canonical.metadata.id, installed.plugin.id)
+        assertEquals(canonical.metadata.toPlugin().sourceId(), installed.plugin.sourceId())
+        assertEquals(js, installed.customJS)
+        assertEquals(css, installed.customCSS)
+        assertEquals("opaque installed source bytes", pluginFile("plugin.js").readText())
+        assertEquals(canonical, JsPluginManager.decodeCanonicalMetadataCache(pluginFile("metadata.json").readText()))
+        assertEquals(js, pluginFile("custom.js").readText())
+        assertEquals(css, pluginFile("custom.css").readText())
+        assertFalse(legacyDirectory.exists())
+        coVerify(exactly = 0) { runtime.call(any(), any()) }
+    }
+
+    @Test
+    fun `legacy asset checksum mismatch preserves authoritative bytes for retry`() = runTest {
+        val hash = JsPluginManager.customAssetFileName("js", "expected script")
+        val canonical = cache(metadata()).copy(
+            host = JsPluginHostFiles(customJSFile = hash, repositoryUrl = REPOSITORY),
+        )
+        val sidecar = writeLegacyPlugin(Json.encodeToString(canonical))
+        val asset = File(legacyDirectory, hash).apply { writeText("truncated") }
+        val original = sidecar.readText()
+        val manager = createManager()
+        advanceUntilIdle()
+
+        assertFalse(manager.isInitialized.value)
+        assertTrue(manager.installedPlugins.value.isEmpty())
+        assertEquals(original, sidecar.readText())
+        assertEquals("truncated", asset.readText())
+        assertTrue(File(legacyDirectory, "scan.source.js").exists())
+        coVerify(exactly = 0) { runtime.call(any(), any()) }
+    }
+
+    @Test
+    fun `interrupted migration resumes without replacing valid destinations or deleting unknown files`() = runTest {
+        val sharedJs = "shared legacy script"
+        val reference = JsPluginManager.customAssetFileName("js", sharedJs)
+        val first = cache(metadata()).copy(host = JsPluginHostFiles(customJSFile = reference))
+        val second = cache(metadata().copy(id = "second", name = "Second"))
+            .copy(host = JsPluginHostFiles(customJSFile = reference))
+        writeLegacyPlugin(Json.encodeToString(first))
+        val secondSidecar = writeLegacyPlugin("{interrupted", "second")
+        File(legacyDirectory, reference).writeText(sharedJs)
+        val unknown = File(legacyDirectory, "user-note.txt").apply { writeText("keep me") }
+        val interrupted = createManager()
+        advanceUntilIdle()
+        assertFalse(interrupted.isInitialized.value)
+        assertEquals("scan.source", interrupted.installedPlugins.value.single().plugin.id)
+        assertTrue(File(legacyDirectory, "scan.source.js").exists())
+        assertEquals("{interrupted", secondSidecar.readText())
+        scopes.last().cancel()
+
+        // A newer valid destination already published before interruption is authoritative.
+        pluginFile("plugin.js").writeText("new destination code")
+        secondSidecar.writeText(Json.encodeToString(second))
+        val restarted = createManager()
+        advanceUntilIdle()
+        assertTrue(restarted.isInitialized.value)
+        assertEquals(setOf("scan.source", "second"), restarted.installedPlugins.value.map { it.plugin.id }.toSet())
+        assertEquals("new destination code", restarted.getInstalledPlugin("scan.source")?.code)
+        assertEquals(sharedJs, pluginFile("custom.js").readText())
+        assertEquals(sharedJs, pluginFile("custom.js", "second").readText())
+        assertEquals("keep me", unknown.readText())
+        assertFalse(File(legacyDirectory, "scan.source.js").exists())
+        assertFalse(File(legacyDirectory, "second.js").exists())
+    }
+
+    @Test
+    fun `uninstall during partial migration cannot resurrect the retired legacy plugin on restart`() = runTest {
+        writeLegacyPlugin(Json.encodeToString(cache(metadata())))
+        writeLegacyPlugin("{unresolved", "second")
+        val manager = createManager()
+        advanceUntilIdle()
+        assertFalse(manager.isInitialized.value)
+        assertTrue(manager.uninstallPlugin("scan.source"))
+        assertFalse(File(legacyDirectory, "scan.source.js").exists())
+        scopes.last().cancel()
+
+        val restarted = createManager()
+        advanceUntilIdle()
+        assertEquals(null, restarted.getInstalledPlugin("scan.source"))
+        assertFalse(File(pluginsDirectory, pluginFolderName("scan.source")).exists())
+        assertTrue(File(legacyDirectory, "second.js").exists())
+    }
+
+    @Test
+    fun `mismatched folder occupant prevents backup overwrite and uninstall`() = runTest {
+        runtimeAvailable = true
+        loadedMetadata = metadata().copy(assets = JsRuntimeAssets())
+        val occupant = metadata().copy(id = "actual.owner", name = "Actual owner", assets = JsRuntimeAssets())
+        pluginFile("plugin.js").writeText("occupant bytes")
+        val sidecar = pluginFile("metadata.json").apply { writeText(Json.encodeToString(cache(occupant))) }
+        val original = sidecar.readText()
+        val manager = createManager()
+        advanceUntilIdle()
+        assertFalse(manager.isInitialized.value)
+        assertThrows<IllegalStateException> {
+            manager.installPluginFromBackup(loadedMetadata.toPlugin(), "replacement bytes", null, null, REPOSITORY)
+        }
+        assertFalse(manager.uninstallPlugin("scan.source"))
+        assertEquals("occupant bytes", pluginFile("plugin.js").readText())
+        assertEquals(original, sidecar.readText())
+        coVerify(exactly = 0) { runtime.call("host.activationCommit", any()) }
+        coVerify(exactly = 0) { runtime.call("plugin.unload", match { !it.contains("inspect:") }) }
+    }
+
+    @Test
+    fun `backup restore skips an older version without inspecting or replacing installed bytes`() = runTest {
+        val sidecar = writePlugin(Json.encodeToString(cache(metadata(version = "3.0"))))
+        val original = sidecar.readText()
+        val manager = createManager()
+        advanceUntilIdle()
+        val result = manager.installPluginFromBackup(
+            metadata(version = "2.0").toPlugin(),
+            "older backup code",
+            null,
+            null,
+            REPOSITORY,
+        )
+        assertFalse(result.installed)
+        assertEquals("3.0", result.plugin.version)
+        assertEquals("opaque installed source bytes", pluginFile("plugin.js").readText())
+        assertEquals(original, sidecar.readText())
+        coVerify(exactly = 0) { runtime.call(any(), any()) }
+    }
+
+    @Test
     fun `canonical cache registers offline with exact source identity assets and host files`() = runTest {
         val customJs = "window.exactSourceAsset = ' // bytes /# ';"
         val customFile = JsPluginManager.customAssetFileName("js", customJs)
-        File(pluginsDirectory, customFile).writeText(customJs)
+        pluginFile("custom.js").writeText(customJs)
         val canonical = cache(metadata(baseUrl = "historical non HTTP URL")).copy(
             host = JsPluginHostFiles(customJSFile = customFile, repositoryUrl = REPOSITORY),
         )
@@ -223,7 +369,7 @@ class JsPluginInstalledScanTest {
         )
         val css = "exact source CSS"
         val cssName = JsPluginManager.customAssetFileName("css", css)
-        File(pluginsDirectory, cssName).writeText(css)
+        pluginFile("custom.css").writeText(css)
         val before = cache(stale).copy(host = JsPluginHostFiles(customCSSFile = cssName, repositoryUrl = REPOSITORY))
         sidecar.writeText(Json.encodeToString(before))
         val online = createManager()
@@ -255,7 +401,7 @@ class JsPluginInstalledScanTest {
     @Test
     fun `unknown or malformed caches never fabricate filename based source identity while runtime is down`() = runTest {
         for (raw in listOf("{invalid", "{\"schemaVersion\":2}", "{}")) {
-            val sidecar = writePlugin(raw)
+            val sidecar = writeLegacyPlugin(raw)
             val manager = createManager()
             advanceUntilIdle()
             assertFalse(manager.isInitialized.value)
@@ -277,7 +423,7 @@ class JsPluginInstalledScanTest {
             assertTrue(manager.installedPlugins.value.isEmpty(), case.name)
             assertTrue(manager.getSources().isEmpty(), case.name)
             assertTrue(original.contentEquals(sidecar.readBytes()), case.name)
-            assertTrue(File(pluginsDirectory, "scan.source.js").exists(), case.name)
+            assertTrue(pluginFile("plugin.js").exists(), case.name)
         }
         coVerify(exactly = 0) { runtime.call(any(), any()) }
     }
@@ -287,8 +433,9 @@ class JsPluginInstalledScanTest {
         runtimeAvailable = true
         val original = "  " + Json.encodeToString(cache(metadata()))
         val sidecar = writePlugin(original)
-        val broken = File(pluginsDirectory, "broken.js").apply { writeText("never resolves") }
-        val orphan = File(pluginsDirectory, JsPluginManager.customAssetFileName("js", "pending"))
+        legacyDirectory.mkdirs()
+        val broken = File(legacyDirectory, "broken.js").apply { writeText("never resolves") }
+        val orphan = File(legacyDirectory, JsPluginManager.customAssetFileName("js", "pending"))
             .apply { writeText("pending") }
         coEvery { runtime.call("plugin.load", any()) } coAnswers {
             val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
@@ -339,8 +486,8 @@ class JsPluginInstalledScanTest {
     fun `lazy verified source keeps its session when an unrelated plugin is removed`() = runTest {
         writePlugin(Json.encodeToString(cache(metadata())))
         val other = metadata().copy(id = "other", name = "Other")
-        File(pluginsDirectory, "other.js").writeText("another installed plugin")
-        File(pluginsDirectory, "other.json").writeText(Json.encodeToString(cache(other)))
+        pluginFile("plugin.js", "other").writeText("another installed plugin")
+        pluginFile("metadata.json", "other").writeText(Json.encodeToString(cache(other)))
         val manager = createManager()
         advanceUntilIdle()
         val source = manager.getSource(
@@ -420,7 +567,9 @@ class JsPluginInstalledScanTest {
         advanceUntilIdle()
         val first = checkNotNull(manager.registration.value)
         assertTrue(first.complete)
-        val bad = File(pluginsDirectory, "broken.js").apply { writeText("") }
+        val bad = pluginFile("plugin.js", "broken").apply { writeText("") }
+        val broken = metadata().copy(id = "broken", name = "Broken")
+        pluginFile("metadata.json", "broken").writeText(Json.encodeToString(cache(broken)))
         assertTrue(storageChanges.tryEmit(Unit))
         advanceUntilIdle()
         val retry = checkNotNull(manager.registration.value)
@@ -428,7 +577,7 @@ class JsPluginInstalledScanTest {
         assertEquals(first.sources, retry.sources)
         assertTrue(bad.exists())
 
-        every { storage.getLNReaderPluginsDirectory() } returns mockk {
+        every { storage.getPluginsDirectory() } returns mockk {
             every { listFiles() } throws IOException("Directory unavailable")
         }
         assertTrue(storageChanges.tryEmit(Unit))
@@ -448,14 +597,14 @@ class JsPluginInstalledScanTest {
         val source = manager.getSources().single()
         assertTrue(manager.isInitialized.value)
 
-        every { storage.getLNReaderPluginsDirectory() } returns null
+        every { storage.getPluginsDirectory() } returns null
         assertTrue(storageChanges.tryEmit(Unit))
         advanceUntilIdle()
 
         assertFalse(manager.isInitialized.value)
         assertFalse(checkNotNull(manager.registration.value).complete)
         assertTrue(manager.getSources().single() === source)
-        assertFalse(File(context.filesDir, "lnreader_plugins").exists())
+        assertFalse(File(context.filesDir, "plugins").exists())
     }
 
     @Test
@@ -463,12 +612,12 @@ class JsPluginInstalledScanTest {
         val preferences = mockk<StoragePreferences> {
             every { baseStorageDirectory } returns mockk { every { get() } returns "file:///default" }
         }
-        every { storage.getLNReaderPluginsDirectory() } returns null
+        every { storage.getPluginsDirectory() } returns null
         val manager = createManager(preferences)
         advanceUntilIdle()
 
         assertTrue(manager.isInitialized.value)
-        assertTrue(File(context.filesDir, "lnreader_plugins").isDirectory)
+        assertTrue(File(context.filesDir, "plugins").isDirectory)
     }
 
     private fun TestScope.createUpdateManager(listedVersion: String = "2.0"): JsPluginManager {
@@ -536,7 +685,7 @@ class JsPluginInstalledScanTest {
         }
         verify(exactly = 5) { network.client } // code only; never the listing's icon
         coVerify(exactly = 0) { runtime.call("host.activationCommit", any()) }
-        assertEquals(original.code, File(pluginsDirectory, "scan.source.js").readText())
+        assertEquals(original.code, pluginFile("plugin.js").readText())
     }
 
     @Test
@@ -551,7 +700,7 @@ class JsPluginInstalledScanTest {
         verify(exactly = 1) { network.client }
         coVerify(exactly = 0) { runtime.call("host.activationCommit", any()) }
         assertTrue(manager.installedPlugins.value.isEmpty())
-        assertFalse(File(pluginsDirectory, "scan.source.js").exists())
+        assertFalse(pluginFile("plugin.js").exists())
     }
 
     @Test
@@ -656,13 +805,13 @@ class JsPluginInstalledScanTest {
         assertFalse(update.await())
         assertFalse(manager.updatePlugin(original))
         assertTrue(manager.installedPlugins.value.isEmpty())
-        assertFalse(File(pluginsDirectory, "scan.source.js").exists())
+        assertFalse(pluginFile("plugin.js").exists())
         coVerify(exactly = 0) { runtime.call("host.activationCommit", any()) }
     }
 
     @Test
     fun `failed directory enumeration cannot publish completed initialization`() = runTest {
-        every { storage.getLNReaderPluginsDirectory() } returns mockk {
+        every { storage.getPluginsDirectory() } returns mockk {
             every { listFiles() } throws IOException("Directory unavailable")
         }
         val manager = createManager()
@@ -673,13 +822,27 @@ class JsPluginInstalledScanTest {
     }
 
     @Test
-    fun `known activation rejection restores prior code metadata and icon without implicit retry`() = runTest {
+    fun `known activation rejection restores prior code metadata assets and icon without implicit retry`() = runTest {
         runtimeAvailable = true
-        val sidecar = writePlugin(Json.encodeToString(cache(metadata())))
+        val oldJs = "old script bytes"
+        val oldCss = "old style bytes"
+        val sidecar = writePlugin(
+            Json.encodeToString(
+                cache(metadata()).copy(
+                    host = JsPluginHostFiles(
+                        customJSFile = JsPluginManager.customAssetFileName("js", oldJs),
+                        customCSSFile = JsPluginManager.customAssetFileName("css", oldCss),
+                        repositoryUrl = REPOSITORY,
+                    ),
+                ),
+            ),
+        )
+        pluginFile("custom.js").writeText(oldJs)
+        pluginFile("custom.css").writeText(oldCss)
         val manager = createManager()
         advanceUntilIdle()
         val before = manager.installedPlugins.value.single()
-        val oldCode = File(pluginsDirectory, "scan.source.js").readText()
+        val oldCode = pluginFile("plugin.js").readText()
         val oldMetadata = sidecar.readText()
         val iconFile = File(context.filesDir, "lnreader_icons_cache/scan.source.png")
         val oldIcon = iconFile.readBytes()
@@ -690,20 +853,139 @@ class JsPluginInstalledScanTest {
             manager.installPluginFromBackup(
                 before.plugin,
                 "changed candidate code",
-                null,
-                null,
+                "new script bytes",
+                "new style bytes",
                 REPOSITORY,
                 "new icon".toByteArray(),
             )
         }
-        assertEquals(oldCode, File(pluginsDirectory, "scan.source.js").readText())
+        assertEquals(oldCode, pluginFile("plugin.js").readText())
         assertEquals(oldMetadata, sidecar.readText())
+        assertEquals(oldJs, pluginFile("custom.js").readText())
+        assertEquals(oldCss, pluginFile("custom.css").readText())
         assertTrue(oldIcon.contentEquals(iconFile.readBytes()))
         assertEquals(before, manager.installedPlugins.value.single())
         // An unrelated later source operation must not secretly resubmit the rejected activation.
         coEvery { runtime.call("plugin.metadata", any(), any()) } returns Json.encodeToString(loadedMetadata)
         (manager.getSources().single() as eu.kanade.tachiyomi.jsplugin.source.JsSource).getCurrentBaseUrl()
         coVerify(exactly = 1) { runtime.call("host.activationCommit", any()) }
+    }
+
+    @Test
+    fun `interrupted replacement recovers previous code and optional asset presence before registration`() = runTest {
+        val js = "original asset"
+        val canonical = cache(metadata()).copy(
+            host = JsPluginHostFiles(customJSFile = JsPluginManager.customAssetFileName("js", js)),
+        )
+        val oldMetadata = Json.encodeToString(canonical)
+        val sidecar = writePlugin(oldMetadata)
+        pluginFile("custom.js").writeText(js)
+        val dir = PluginDirectory(context, checkNotNull(UniFile.fromFile(sidecar.parentFile)))
+        val icon = File(context.filesDir, "lnreader_icons_cache/scan.source.png")
+        val oldIcon = icon.readBytes()
+        dir.stagePrevious(dir.snapshot(), oldIcon)
+        icon.writeText("partial icon")
+        dir.write(CODE, "new candidate")
+        dir.remove(CUSTOM_JS)
+        dir.write(CUSTOM_CSS, "new style")
+        dir.remove(METADATA)
+
+        val manager = createManager()
+        advanceUntilIdle()
+        assertTrue(manager.isInitialized.value)
+        val installed = manager.installedPlugins.value.single()
+        assertEquals("opaque installed source bytes", installed.code)
+        assertEquals(js, installed.customJS)
+        assertEquals(oldMetadata, sidecar.readText())
+        assertTrue(oldIcon.contentEquals(icon.readBytes()))
+        assertEquals(setOf(CODE, METADATA, CUSTOM_JS), checkNotNull(sidecar.parentFile).list().orEmpty().toSet())
+        coVerify(exactly = 0) { runtime.call(any(), any()) }
+    }
+
+    @Test
+    fun `a suspended activation does not block another target and excludes same target removal`() = runTest {
+        runtimeAvailable = true
+        val manager = createManager()
+        advanceUntilIdle()
+        val firstMetadata = metadata().copy(id = "first", name = "First", assets = JsRuntimeAssets())
+        val secondMetadata = metadata().copy(id = "second", name = "Second", assets = JsRuntimeAssets())
+        coEvery { runtime.call("plugin.load", any()) } answers {
+            val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
+            Json.encodeToString(if (payload["id"] == JsonPrimitive("first")) firstMetadata else secondMetadata)
+        }
+        manager.installPluginFromBackup(firstMetadata.toPlugin(), "old first", null, null, REPOSITORY)
+        val paused = checkNotNull(manager.getSource(firstMetadata.toPlugin().sourceId()))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { runtime.call("host.activationCommit", any()) } coAnswers {
+            val payload = Json.parseToJsonElement(secondArg<String>()).jsonObject
+            if (payload["id"] == JsonPrimitive("first")) {
+                entered.complete(Unit)
+                release.await()
+            }
+            "null"
+        }
+        val first = async {
+            manager.installPluginFromBackup(firstMetadata.toPlugin(), "first code", null, null, REPOSITORY, null)
+        }
+        entered.await()
+        val removalStarted = CompletableDeferred<Unit>()
+        val removal = async {
+            removalStarted.complete(Unit)
+            manager.uninstallPlugin("first")
+        }
+        removalStarted.await()
+        try {
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    manager.installPluginFromBackup(
+                        secondMetadata.toPlugin(),
+                        "second code",
+                        null,
+                        null,
+                        REPOSITORY,
+                        null,
+                    )
+                }
+            }
+            assertFalse(first.isCompleted)
+            assertFalse(removal.isCompleted, "Same-target removal must wait for activation settlement")
+            assertTrue(manager.getSource(paused.id) === paused)
+            assertEquals("second code", manager.getInstalledPlugin("second")?.code)
+            assertEquals("second code", pluginFile("plugin.js", "second").readText())
+        } finally {
+            release.complete(Unit)
+        }
+        first.await()
+        assertTrue(removal.await())
+        assertEquals(null, manager.getInstalledPlugin("first"))
+        assertEquals("second code", manager.getInstalledPlugin("second")?.code)
+    }
+
+    @Test
+    fun `uncertain activation after dispatch retains candidate files and retires only its source`() = runTest {
+        runtimeAvailable = true
+        writePlugin(Json.encodeToString(cache(metadata())))
+        val manager = createManager()
+        advanceUntilIdle()
+        val before = manager.installedPlugins.value.single()
+        coEvery { runtime.call("host.activationCommit", any()) } throws IOException("acknowledgement lost")
+        assertThrows<IOException> {
+            manager.installPluginFromBackup(
+                before.plugin,
+                "possibly accepted",
+                "script",
+                null,
+                REPOSITORY,
+                "candidate icon".toByteArray(),
+            )
+        }
+        assertFalse(manager.isInitialized.value)
+        assertTrue(manager.getSources().isEmpty())
+        assertEquals("possibly accepted", pluginFile(CODE).readText())
+        assertEquals("script", pluginFile(CUSTOM_JS).readText())
+        assertFalse(pluginFile(".metadata.json.previous").exists())
+        assertEquals("candidate icon", File(context.filesDir, "lnreader_icons_cache/scan.source.png").readText())
     }
 
     @Test
@@ -743,7 +1025,7 @@ class JsPluginInstalledScanTest {
             }
         }
         assertThrows<CancellationException> { waiter.await() }
-        assertEquals("acknowledged new code", File(pluginsDirectory, "scan.source.js").readText())
+        assertEquals("acknowledged new code", pluginFile("plugin.js").readText())
         assertEquals("changed icon", File(context.filesDir, "lnreader_icons_cache/scan.source.png").readText())
         assertTrue(manager.installedPlugins.value.single().artifactId != before.artifactId)
     }
@@ -940,7 +1222,9 @@ class JsPluginInstalledScanTest {
     }
 
     private fun TestScope.createManager(
-        storagePreferences: StoragePreferences = mockk(relaxed = true),
+        storagePreferences: StoragePreferences = mockk {
+            every { baseStorageDirectory } returns mockk { every { get() } returns "file:///default" }
+        },
     ): JsPluginManager {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also(scopes::add)
         return JsPluginManager(
@@ -987,15 +1271,26 @@ class JsPluginInstalledScanTest {
 
     private fun writePlugin(sidecar: String): File {
         // No metadata can be derived from these bytes; the runtime transport owns inspection.
-        File(pluginsDirectory, "scan.source.js").writeText("opaque installed source bytes")
+        pluginFile("plugin.js").writeText("opaque installed source bytes")
         File(context.filesDir, "lnreader_icons_cache").apply { mkdirs() }
             .resolve("scan.source.png").writeText("verified icon bytes")
-        return File(pluginsDirectory, "scan.source.json").apply { writeText(sidecar) }
+        return pluginFile("metadata.json").apply { writeText(sidecar) }
+    }
+
+    private fun pluginFile(name: String, id: String = "scan.source"): File =
+        File(pluginsDirectory, pluginFolderName(id)).apply { mkdirs() }.resolve(name)
+
+    private fun writeLegacyPlugin(sidecar: String, id: String = "scan.source"): File {
+        legacyDirectory.mkdirs()
+        File(legacyDirectory, "$id.js").writeText("opaque installed source bytes")
+        File(context.filesDir, "lnreader_icons_cache").apply { mkdirs() }
+            .resolve("$id.png").writeText("verified icon bytes")
+        return File(legacyDirectory, "$id.json").apply { writeText(sidecar) }
     }
 
     private fun writeAvailableCache(body: String): File =
         File(context.cacheDir, "lnreader_plugins_cache/plugin_list_cache.json").apply {
-            parentFile.mkdirs()
+            checkNotNull(parentFile).mkdirs()
             writeText(body)
         }
 

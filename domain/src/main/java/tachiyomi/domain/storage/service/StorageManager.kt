@@ -29,15 +29,20 @@ import java.util.concurrent.ConcurrentHashMap
 @SingleIn(AppScope::class)
 class StorageManager(
     private val context: Context,
-    storagePreferences: StoragePreferences,
+    private val storagePreferences: StoragePreferences,
 ) {
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
-    @Volatile
-    private var baseDirLazy: Lazy<UniFile?> = lazy { getBaseDir(storagePreferences.baseStorageDirectory.get()) }
+    private val baseDirectoryLock = Any()
+    private var cachedBaseDirectory: Pair<String, UniFile?>? = null
     private val baseDir: UniFile?
-        get() = baseDirLazy.value
+        get() = synchronized(baseDirectoryLock) {
+            // Read the preference here: its asynchronous observer may not have run yet.
+            val uri = storagePreferences.baseStorageDirectory.get()
+            cachedBaseDirectory?.takeIf { it.first == uri }?.let { return@synchronized it.second }
+            getBaseDir(uri).also { cachedBaseDirectory = uri to it }
+        }
 
     // On SAF, createDirectory lists the whole base directory to find an existing child, so a resolved child
     // is reused while it's under the current base directory and still exists; it can be deleted outside the app
@@ -53,15 +58,14 @@ class StorageManager(
         storagePreferences.baseStorageDirectory.changes()
             .drop(1)
             .distinctUntilChanged()
-            .onEach { uri ->
-                baseDirLazy = lazyOf(getBaseDir(uri))
+            .onEach {
                 baseDir?.let { parent ->
                     getOrCreateDirectory(parent, AUTOMATIC_BACKUPS_PATH)
                     getOrCreateDirectory(parent, LOCAL_SOURCE_PATH)
                     getOrCreateDirectory(parent, LOCAL_NOVEL_SOURCE_PATH).also {
                         DiskUtil.createNoMediaFile(it, context)
                     }
-                    getOrCreateDirectory(parent, LNREADER_PLUGINS_PATH).also {
+                    getOrCreateDirectory(parent, PLUGINS_PATH, exactName = true).also {
                         DiskUtil.createNoMediaFile(it, context)
                     }
                     getOrCreateDirectory(parent, FONTS_PATH)
@@ -81,14 +85,19 @@ class StorageManager(
             .takeIf { it?.exists() == true }
     }
 
-    private fun getOrCreateDirectory(parent: UniFile?, name: String): UniFile? {
+    private fun getOrCreateDirectory(parent: UniFile?, name: String, exactName: Boolean = false): UniFile? {
         parent ?: return null
         childDirectories[name]
-            ?.takeIf { (cachedParent, directory) -> cachedParent === parent && directory.exists() }
+            ?.takeIf { (cachedParent, directory) ->
+                cachedParent === parent && directory.exists() && (!exactName || directory.name == name)
+            }
             ?.let { (_, directory) -> return directory }
         val lock = directoryLocks.getOrPut(parent.uri.toString() to name) { Any() }
         synchronized(lock) {
-            val directory = parent.findFile(name)?.takeIf { it.isDirectory } ?: parent.createDirectory(name)
+            val existing = parent.findFile(name)
+            if (exactName && existing != null && (!existing.isDirectory || existing.name != name)) return null
+            val directory = (existing?.takeIf { it.isDirectory } ?: parent.createDirectory(name))
+                ?.takeIf { !exactName || (it.isDirectory && it.name == name) }
             return directory?.also { childDirectories[name] = parent to it }
         }
     }
@@ -105,8 +114,16 @@ class StorageManager(
         return getOrCreateDirectory(baseDir, LOCAL_NOVEL_SOURCE_PATH)
     }
 
-    fun getLNReaderPluginsDirectory(): UniFile? {
-        return getOrCreateDirectory(baseDir, LNREADER_PLUGINS_PATH)
+    fun getPluginsDirectory(): UniFile? {
+        val parent = baseDir ?: return null
+        return checkNotNull(getOrCreateDirectory(parent, PLUGINS_PATH, exactName = true))
+            .also { DiskUtil.createNoMediaFile(it, context) }
+    }
+
+    /** Lookup only: successful migration must not recreate the retired directory. */
+    fun getLegacyPluginsDirectory(): UniFile? {
+        return baseDir?.findFile(LEGACY_PLUGINS_PATH)
+            ?.takeIf { it.isDirectory && it.name == LEGACY_PLUGINS_PATH }
     }
 
     fun getFontsDirectory(): UniFile? {
@@ -143,7 +160,7 @@ class StorageManager(
             downloadedChaptersBytes = sizeOf(DOWNLOADS_PATH),
             localNovelsBytes = sizeOf(LOCAL_NOVEL_SOURCE_PATH),
             translationsBytes = sizeOf(TRANSLATIONS_PATH),
-            pluginsAndFontsBytes = sizeOf(LNREADER_PLUGINS_PATH, FONTS_PATH),
+            pluginsAndFontsBytes = sizeOf(PLUGINS_PATH, LEGACY_PLUGINS_PATH, FONTS_PATH),
             backupsAndOtherBytes = sizeOf(
                 AUTOMATIC_BACKUPS_PATH,
                 LOCAL_SOURCE_PATH,
@@ -240,7 +257,8 @@ private const val AUTOMATIC_BACKUPS_PATH = "autobackup"
 private const val DOWNLOADS_PATH = "downloads"
 private const val LOCAL_SOURCE_PATH = "local"
 private const val LOCAL_NOVEL_SOURCE_PATH = "localnovels"
-private const val LNREADER_PLUGINS_PATH = "lnreader_plugins"
+private const val PLUGINS_PATH = "plugins"
+private const val LEGACY_PLUGINS_PATH = "lnreader_plugins"
 private const val FONTS_PATH = "fonts"
 private const val BACKGROUNDS_PATH = "backgrounds"
 private const val TRANSLATIONS_PATH = "translations"
@@ -252,7 +270,8 @@ private val MANAGED_PATHS = setOf(
     DOWNLOADS_PATH,
     LOCAL_SOURCE_PATH,
     LOCAL_NOVEL_SOURCE_PATH,
-    LNREADER_PLUGINS_PATH,
+    PLUGINS_PATH,
+    LEGACY_PLUGINS_PATH,
     FONTS_PATH,
     BACKGROUNDS_PATH,
     TRANSLATIONS_PATH,

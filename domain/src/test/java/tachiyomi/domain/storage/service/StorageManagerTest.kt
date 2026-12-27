@@ -108,6 +108,18 @@ class StorageManagerTest {
     }
 
     @Test
+    fun `occupied plugin path fails without creating an alternate installation or a legacy directory`() {
+        val parent = mockk<UniFile>()
+        every { parent.exists() } returns true
+        every { parent.findFile("plugins") } returns file(32)
+        every { parent.findFile("lnreader_plugins") } returns null
+        val manager = manager(parent)
+        assertThrows(IllegalStateException::class.java) { manager.getPluginsDirectory() }
+        manager.getLegacyPluginsDirectory() shouldBe null
+        verify(exactly = 0) { parent.createDirectory(any()) }
+    }
+
+    @Test
     fun `managed directory creation failure remains null`() {
         val parent = mockk<UniFile>()
         every { parent.exists() } returns true
