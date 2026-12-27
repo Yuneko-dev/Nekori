@@ -623,6 +623,7 @@
 
     <!-- Batch update -->
     <string name="update_selected_title">Update selected</string>
+    <string name="update_selected_failed">Could not start the update. Select the entries again and retry.</string>
     <string name="update_selected_fetch_chapters">Fetch chapters</string>
     <string name="update_selected_fetch_details">Fetch manga details</string>
     <string name="update_selected_ignore_skip">Ignore \'Skip recently updated\' and force update</string>

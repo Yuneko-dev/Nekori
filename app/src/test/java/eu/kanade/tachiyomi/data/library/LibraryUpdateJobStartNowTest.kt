@@ -3,10 +3,11 @@ package eu.kanade.tachiyomi.data.library
 import android.content.Context
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.Operation
 import androidx.work.WorkContinuation
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.Futures
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import io.mockk.every
@@ -15,6 +16,7 @@ import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.flow.flowOf
 import mihon.app.di.AppGraph
 import mihon.core.metro.GraphProvider
 import org.junit.jupiter.api.AfterEach
@@ -27,15 +29,20 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 class LibraryUpdateJobStartNowTest {
+    @TempDir
+    lateinit var cacheDir: File
+
     private lateinit var context: Context
     private lateinit var workManager: WorkManager
     private lateinit var graph: AppGraph
+    private val requests = mutableListOf<OneTimeWorkRequest>()
 
     @BeforeEach
     fun setUp() {
         graph = mockk(relaxed = true)
         context = mockk(moreInterfaces = arrayOf(GraphProvider::class)) {
             every { applicationContext } returns this@mockk
+            every { cacheDir } returns this@LibraryUpdateJobStartNowTest.cacheDir
             every { (this@mockk as GraphProvider<*>).graph } returns graph
         }
         workManager = mockk(relaxed = true)
@@ -44,6 +51,11 @@ class LibraryUpdateJobStartNowTest {
         every { WorkManager.getInstance(context) } returns workManager
         setSyncEnabled(false)
         setWorkInfos()
+        val info = workInfo(WorkInfo.State.ENQUEUED)
+        every { workManager.getWorkInfoById(any()) } returns Futures.immediateFuture(info)
+        every { workManager.getWorkInfoByIdFlow(any()) } returns flowOf(info)
+        val operation = mockk<Operation> { every { result } returns Futures.immediateFuture(Operation.SUCCESS) }
+        every { workManager.enqueueUniqueWork(any(), any(), capture(requests)) } returns operation
     }
 
     @AfterEach
@@ -53,8 +65,6 @@ class LibraryUpdateJobStartNowTest {
 
     @Test
     fun `generated request distinguishes absent true and false novel restriction`() {
-        val requests = captureManualRequests()
-
         assertTrue(LibraryUpdateJob.startNow(context))
         assertTrue(LibraryUpdateJob.startNow(context, restrictToNovel = true))
         assertTrue(LibraryUpdateJob.startNow(context, restrictToNovel = false))
@@ -72,27 +82,15 @@ class LibraryUpdateJobStartNowTest {
     @Test
     fun `unfinished manual unique work prevents another request`() {
         setWorkInfos(manualUniqueWork = listOf(workInfo(WorkInfo.State.ENQUEUED)))
-        val requests = captureManualRequests()
-
         assertFalse(LibraryUpdateJob.startNow(context))
-
         assertTrue(requests.isEmpty())
-        verify(exactly = 0) {
-            workManager.enqueueUniqueWork(any(), any(), any<OneTimeWorkRequest>())
-        }
     }
 
     @Test
     fun `running library update tag prevents another request`() {
         setWorkInfos(taggedWork = listOf(workInfo(WorkInfo.State.RUNNING)))
-        val requests = captureManualRequests()
-
         assertFalse(LibraryUpdateJob.startNow(context))
-
         assertTrue(requests.isEmpty())
-        verify(exactly = 0) {
-            workManager.enqueueUniqueWork(any(), any(), any<OneTimeWorkRequest>())
-        }
     }
 
     @Test
@@ -129,7 +127,6 @@ class LibraryUpdateJobStartNowTest {
 
     @Test
     fun `500 selected IDs travel inline without a recovery file`() {
-        val requests = captureManualRequests()
         val ids = LongArray(500) { Long.MAX_VALUE - it }
 
         assertTrue(LibraryUpdateJob.startNow(context, mangaIds = ids))
@@ -140,9 +137,7 @@ class LibraryUpdateJobStartNowTest {
     }
 
     @Test
-    fun `501 selected IDs travel through the cache file in selection order`(@TempDir cacheDir: File) {
-        every { context.cacheDir } returns cacheDir
-        val requests = captureManualRequests()
+    fun `501 selected IDs travel through the cache file in selection order`() {
         val ids = LongArray(501) { Long.MAX_VALUE - it }
 
         assertTrue(LibraryUpdateJob.startNow(context, mangaIds = ids))
@@ -152,17 +147,31 @@ class LibraryUpdateJobStartNowTest {
         val file = File(requireNotNull(input.getString("ids_file")))
         assertEquals(cacheDir.canonicalFile, file.canonicalFile.parentFile)
         assertEquals(ids.toList(), file.readText().split(',').map(String::toLong))
+        val selection = LibraryUpdateSelection.read(input, cacheDir, requests.single().id)
+        assertEquals(ids.toList(), (selection as LibraryUpdateSelection.Selected).ids.toList())
+        assertTrue("LibraryUpdate-selected" in requests.single().tags)
     }
 
-    private fun captureManualRequests(): MutableList<OneTimeWorkRequest> {
-        val requests = mutableListOf<OneTimeWorkRequest>()
-        every {
-            workManager.enqueueUniqueWork(any(), any(), any<OneTimeWorkRequest>())
-        } answers {
-            requests += thirdArg<OneTimeWorkRequest>()
-            mockk(relaxed = true)
-        }
-        return requests
+    @Test
+    fun `running sync prevents creating a selection file`() {
+        setSyncEnabled(true)
+        val sync = Futures.immediateFuture(listOf(workInfo(WorkInfo.State.RUNNING)))
+        every { workManager.getWorkInfosByTag("SyncDataJob") } returns sync
+
+        assertFalse(LibraryUpdateJob.startNow(context, mangaIds = LongArray(501)))
+        verify(exactly = 0) { context.cacheDir }
+    }
+
+    @Test
+    fun `KEEP losing a race removes only the rejected selection file`() {
+        val ids = LongArray(501) { it.toLong() }
+        assertTrue(LibraryUpdateJob.startNow(context, mangaIds = ids))
+        every { workManager.getWorkInfoById(any()) } returns Futures.immediateFuture(null)
+        assertFalse(LibraryUpdateJob.startNow(context, mangaIds = ids))
+
+        assertTrue(requests.first().id != requests.last().id)
+        assertTrue(File(requireNotNull(requests.first().workSpec.input.getString("ids_file"))).isFile)
+        assertFalse(File(requireNotNull(requests.last().workSpec.input.getString("ids_file"))).exists())
     }
 
     private fun setSyncEnabled(enabled: Boolean) {
@@ -176,14 +185,9 @@ class LibraryUpdateJobStartNowTest {
         taggedWork: List<WorkInfo> = emptyList(),
         manualUniqueWork: List<WorkInfo> = emptyList(),
     ) {
-        every { workManager.getWorkInfosByTag(any()) } returns workInfosFuture(taggedWork)
-        every { workManager.getWorkInfosForUniqueWork(any()) } returns workInfosFuture(manualUniqueWork)
+        every { workManager.getWorkInfosByTag(any()) } returns Futures.immediateFuture(taggedWork)
+        every { workManager.getWorkInfosForUniqueWork(any()) } returns Futures.immediateFuture(manualUniqueWork)
     }
-
-    private fun workInfosFuture(workInfos: List<WorkInfo>): ListenableFuture<List<WorkInfo>> =
-        mockk<ListenableFuture<List<WorkInfo>>> {
-            every { get() } returns workInfos
-        }
 
     private fun workInfo(state: WorkInfo.State): WorkInfo = mockk {
         every { this@mockk.state } returns state

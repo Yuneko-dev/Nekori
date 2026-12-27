@@ -1504,26 +1504,31 @@ class LibraryViewModel(
         ignoreSkipRecentlyUpdated: Boolean,
     ) {
         if (mangaList.isEmpty()) return
-        clearSelection()
-
-        val started = LibraryUpdateJob.startNow(
-            context = context,
-            mangaIds = mangaList.map { it.id }.toLongArray(),
-            fetchChapters = fetchChapters,
-            fetchDetails = fetchDetails,
-            ignoreSkipRecentlyUpdated = ignoreSkipRecentlyUpdated,
-        )
+        val selection = state.value.selection
         viewModelScope.launchNonCancellable {
-            if (started) {
-                snackbarHostState.showSnackbar(
-                    message = context.stringResource(TDMR.strings.batch_updating_entries, mangaList.size),
-                    duration = SnackbarDuration.Short,
+            val started = try {
+                LibraryUpdateJob.startNow(
+                    context = context,
+                    mangaIds = mangaList.map { it.id }.toLongArray(),
+                    fetchChapters = fetchChapters,
+                    fetchDetails = fetchDetails,
+                    ignoreSkipRecentlyUpdated = ignoreSkipRecentlyUpdated,
                 )
-            } else {
-                snackbarHostState.showSnackbar(
-                    message = context.stringResource(MR.strings.update_already_running),
-                    duration = SnackbarDuration.Short,
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            withUIContext {
+                val message = when (started) {
+                    true -> {
+                        if (state.value.selection == selection) clearSelection()
+                        context.stringResource(TDMR.strings.batch_updating_entries, mangaList.size)
+                    }
+                    false -> context.stringResource(MR.strings.update_already_running)
+                    null -> context.stringResource(TDMR.strings.update_selected_failed)
+                }
+                context.toast(message)
             }
         }
     }

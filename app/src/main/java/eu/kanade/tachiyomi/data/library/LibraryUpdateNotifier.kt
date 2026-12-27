@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.library
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -31,15 +32,18 @@ import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.DelicateCoroutinesApi
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchUI
+import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import java.math.RoundingMode
 import java.text.NumberFormat
 import mihon.icons.materialsymbols.R as MaterialSymbolsR
@@ -154,6 +158,24 @@ class LibraryUpdateNotifier(
             setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_warning)
             setTimeoutAfter(Downloader.WARNING_NOTIF_TIMEOUT_MS)
             setContentIntent(NotificationHandler.openUrl(context, HELP_WARNING_URL))
+        }
+    }
+
+    suspend fun showSelectionErrorNotification() {
+        val manager = NotificationManagerCompat.from(context)
+        val channel = manager.getNotificationChannel(Notifications.CHANNEL_LIBRARY_ERROR)
+        val message = context.stringResource(TDMR.strings.update_selected_failed)
+        if (!manager.areNotificationsEnabled() || channel == null ||
+            channel.importance == NotificationManager.IMPORTANCE_NONE
+        ) {
+            withUIContext { context.toast(message) }
+            return
+        }
+        context.notify(Notifications.ID_LIBRARY_ERROR, Notifications.CHANNEL_LIBRARY_ERROR) {
+            setContentTitle(context.stringResource(TDMR.strings.update_selected_title))
+            setContentText(message)
+            setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            setSmallIcon(R.drawable.ic_mihon)
         }
     }
 

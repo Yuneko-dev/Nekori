@@ -8,17 +8,18 @@ import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import eu.kanade.domain.manga.model.toSManga
-import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -72,6 +73,7 @@ import tachiyomi.domain.source.model.SourceNotInstalledException
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -130,15 +132,32 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             return Result.retry()
         }
 
+        val selection = withIOContext {
+            if (TAG_SELECTED in tags) {
+                LibraryUpdateSelection.resumeCleanup(context.workManager, inputData, context.cacheDir, id)
+            }
+            LibraryUpdateSelection.read(inputData, context.cacheDir, id)
+        }
+        if (selection == LibraryUpdateSelection.Invalid ||
+            (selection == LibraryUpdateSelection.General && TAG_SELECTED in tags)
+        ) {
+            notifier.cancelProgressNotification()
+            notifier.showSelectionErrorNotification()
+            return Result.failure()
+        }
+        if (selection is LibraryUpdateSelection.Selected && selection.ids.isEmpty()) {
+            notifier.cancelProgressNotification()
+            return Result.success()
+        }
+
         libraryPreferences.lastUpdatedTimestamp.set(Clock.System.now().toEpochMilliseconds())
 
-        val mangaIds = loadMangaIds()
         forceFetchDetails = inputData.getBoolean(KEY_FETCH_DETAILS, false)
         skipChapterFetch = !inputData.getBoolean(KEY_FETCH_CHAPTERS, true)
         val ignoreSkip = inputData.getBoolean(KEY_IGNORE_SKIP, false)
 
-        if (mangaIds != null) {
-            addSpecificMangaToQueue(mangaIds, ignoreSkip)
+        if (selection is LibraryUpdateSelection.Selected) {
+            addSpecificMangaToQueue(selection.ids, ignoreSkip)
         } else {
             val categoryId = inputData.getLong(KEY_CATEGORY, -1L)
             val restrictToNovel = if (inputData.hasKeyWithValueOfType(
@@ -158,14 +177,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             try {
                 updateChapterList()
                 Result.success()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is CancellationException) {
-                    // Assume success although cancelled
-                    Result.success()
-                } else {
-                    logcat(LogPriority.ERROR, e)
-                    Result.failure()
-                }
+                logcat(LogPriority.ERROR, e)
+                Result.failure()
             } finally {
                 notifier.cancelProgressNotification()
                 libraryUpdateStatus.stop()
@@ -404,6 +420,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
                                             newUpdates.add(update.manga to newChapters.toTypedArray())
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Throwable) {
                                         val errorMessage = when (e) {
                                             is NoChaptersException -> context.stringResource(
@@ -586,22 +604,9 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         return File("")
     }
 
-    private fun loadMangaIds(): LongArray? {
-        inputData.getLongArray(KEY_MANGA_IDS)?.let { return it }
-        val filePath = inputData.getString(KEY_IDS_FILE) ?: return null
-        return try {
-            val file = java.io.File(filePath)
-            val ids = file.readText().split(",").mapNotNull { it.trim().toLongOrNull() }.toLongArray()
-            file.delete()
-            ids
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to read manga IDs from file: $filePath" }
-            null
-        }
-    }
-
     companion object {
         private const val TAG = "LibraryUpdate"
+        private const val TAG_SELECTED = "LibraryUpdate-selected"
         private const val WORK_NAME_AUTO = "LibraryUpdate-auto"
         private const val WORK_NAME_MANUAL = "LibraryUpdate-manual"
 
@@ -617,8 +622,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         /**
          * Keys for "Update Selected" mode — specific manga IDs with options.
          */
-        private const val KEY_MANGA_IDS = "manga_ids"
-        private const val KEY_IDS_FILE = "ids_file"
         private const val KEY_FETCH_DETAILS = "fetch_details"
         private const val KEY_FETCH_CHAPTERS = "fetch_chapters"
         private const val KEY_IGNORE_SKIP = "ignore_skip"
@@ -693,55 +696,43 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 return false
             }
 
-            val inputDataBuilder = androidx.work.Data.Builder().apply {
+            val syncEnabled = context.appGraph.syncPreferences.isSyncEnabled()
+            if (syncEnabled && SyncDataJob.isRunning(context)) return false
+
+            val input = Data.Builder().apply {
                 if (category != null) putLong(KEY_CATEGORY, category.id)
                 putBoolean(KEY_FETCH_DETAILS, fetchDetails)
                 putBoolean(KEY_FETCH_CHAPTERS, fetchChapters)
                 putBoolean(KEY_IGNORE_SKIP, ignoreSkipRecentlyUpdated)
                 if (restrictToNovel != null) putBoolean(KEY_RESTRICT_TO_NOVEL, restrictToNovel)
-
-                if (mangaIds != null) {
-                    if (mangaIds.size <= 500) {
-                        putLongArray(KEY_MANGA_IDS, mangaIds)
-                    } else {
-                        val idsFile = java.io.File(context.cacheDir, "update_job_ids_${System.currentTimeMillis()}.txt")
-                        idsFile.writeText(mangaIds.joinToString(","))
-                        putString(KEY_IDS_FILE, idsFile.absolutePath)
-                    }
-                }
             }
+            val workId = UUID.randomUUID()
 
-            val inputData = inputDataBuilder.build()
-            val syncPreferences: SyncPreferences = context.appGraph.syncPreferences
-
-            // Always sync the data before library update if syncing is enabled.
-            if (syncPreferences.isSyncEnabled()) {
-                if (SyncDataJob.isRunning(context)) {
-                    return false
+            fun submit(): Operation {
+                val request = OneTimeWorkRequestBuilder<LibraryUpdateJob>()
+                    .setId(workId)
+                    .addTag(TAG)
+                    .addTag(WORK_NAME_MANUAL)
+                    .apply { if (mangaIds != null) addTag(TAG_SELECTED) }
+                    .setInputData(input.build())
+                    .build()
+                if (!syncEnabled) {
+                    return wm.enqueueUniqueWork(WORK_NAME_MANUAL, ExistingWorkPolicy.KEEP, request)
                 }
 
-                val syncDataJob = OneTimeWorkRequestBuilder<SyncDataJob>()
+                val sync = OneTimeWorkRequestBuilder<SyncDataJob>()
                     .addTag(SyncDataJob.TAG_MANUAL)
                     .build()
-
-                val libraryUpdateJob = OneTimeWorkRequestBuilder<LibraryUpdateJob>()
-                    .addTag(TAG)
-                    .addTag(WORK_NAME_MANUAL)
-                    .setInputData(inputData)
-                    .build()
-
-                wm.beginUniqueWork(WORK_NAME_MANUAL, ExistingWorkPolicy.KEEP, syncDataJob)
-                    .then(libraryUpdateJob)
+                return wm.beginUniqueWork(WORK_NAME_MANUAL, ExistingWorkPolicy.KEEP, sync)
+                    .then(request)
                     .enqueue()
-            } else {
-                val request = OneTimeWorkRequestBuilder<LibraryUpdateJob>()
-                    .addTag(TAG)
-                    .addTag(WORK_NAME_MANUAL)
-                    .setInputData(inputData)
-                    .build()
-                wm.enqueueUniqueWork(WORK_NAME_MANUAL, ExistingWorkPolicy.KEEP, request)
             }
 
+            if (mangaIds != null) {
+                val spill = LibraryUpdateSelection.write(input, context.cacheDir, workId, mangaIds)
+                return LibraryUpdateSelection.enqueue(wm, workId, spill, ::submit)
+            }
+            submit()
             return true
         }
 

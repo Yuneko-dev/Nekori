@@ -590,6 +590,7 @@
 
     <!-- Batch update -->
     <string name="update_selected_title">Cập nhật mục đã chọn</string>
+    <string name="update_selected_failed">Không thể bắt đầu cập nhật. Hãy chọn lại các truyện và thử lại.</string>
     <string name="update_selected_fetch_chapters">Lấy chương</string>
     <string name="update_selected_fetch_details">Lấy thông tin truyện</string>
     <string name="update_selected_ignore_skip">Bỏ qua “Bỏ qua mục mới cập nhật” và buộc cập nhật</string>
