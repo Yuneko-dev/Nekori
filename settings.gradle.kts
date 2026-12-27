@@ -8,6 +8,16 @@ pluginManagement {
     } else {
         "node"
     }
+    // The RN plugin is itself an installed dependency, so a project task would run too late.
+    val apiCheck = providers.exec {
+        workingDir(rootDir.resolve("js-runtime"))
+        commandLine(nodeExecutable, "../scripts/ensure-nekori.mjs", "api")
+        if (gradle.startParameter.isOffline) args("--offline")
+        isIgnoreExitValue = true
+    }
+    check(apiCheck.result.get().exitValue == 0) {
+        apiCheck.standardOutput.asText.get() + apiCheck.standardError.asText.get()
+    }
     val reactNativeGradlePlugin = File(
         providers.exec {
             workingDir(rootDir.resolve("js-runtime"))

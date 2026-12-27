@@ -629,6 +629,12 @@ apollo {
     }
 }
 
+val ensureReaderRuntime = tasks.register<Exec>("ensureReaderRuntime") {
+    workingDir(layout.projectDirectory.dir("tools/reader-runtime"))
+    commandLine("node", rootProject.file("scripts/ensure-nekori.mjs"), "reader")
+    if (gradle.startParameter.isOffline) args("--offline")
+}
+
 val prepareDevToolsAssets = tasks.register<PrepareDevToolsAssets>("prepareDevToolsAssets") {
     val toolsDir = rootProject.layout.projectDirectory.dir("app/tools/devtools-lite")
     lockFile.set(
@@ -689,6 +695,7 @@ androidComponents {
         val buildReaderRuntimeTask = tasks.register<BuildReaderRuntimeAssets>(
             "build${variantName}ReaderRuntime",
         ) {
+            dependsOn(ensureReaderRuntime)
             sourceDirectory.set(readerPackageDir.dir("node_modules/@nekori/reader/dist"))
             packageFiles.from(
                 readerPackageDir.file("package.json"),

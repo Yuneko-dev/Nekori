@@ -7,7 +7,7 @@ embedding example, see the installed package's `README.md` or the pinned NekoriR
 
 ## Prepare and check
 
-Use Node 24, npm and Git. From the Android repository root, before running reader Gradle tasks:
+Use Node 24, npm and Git. Run these commands from the Android repository root for manual setup.
 
 ```sh
 npm --prefix app/tools/reader-runtime run setup
@@ -18,8 +18,9 @@ npm --prefix app/tools/reader-runtime run check
 [package.json](package.json), fetches that GitHub commit into a temporary checkout, verifies HEAD,
 installs its locked dependencies, builds and packs it. `setup` then runs `npm ci --ignore-scripts`
 here to verify the archive against [package-lock.json](package-lock.json) and install the host.
-A fresh checkout needs network access. Bare `npm ci` cannot create the missing archive, and Gradle
-does not run setup. No sibling checkout is used.
+Gradle runs `ensureReaderRuntime` before packaging. It compares the installed revision and integrity
+with the lockfile and reuses a matching archive when reinstalling. If the archive is missing or
+stale, Gradle runs `setup` online. A fresh checkout needs network access. No sibling checkout is used.
 
 - `npm run check` (also `npm test`) runs [android-assets.test.mjs](android-assets.test.mjs):
   byte comparisons under `dist/check/`, dependency input resolution including VanJS, and output

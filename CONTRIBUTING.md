@@ -17,7 +17,9 @@ as specified in the [version catalog](./gradle/mihon.versions.toml). For device 
 the [Android and WebView requirements](./README.md#download).
 
 Install [Node.js 24](./js-runtime/.nvmrc) with npm and [pnpm 10.33.0](./js-runtime/package.json).
-Before opening the project or running Gradle, run these commands from the repository root:
+Gradle checks the installed NekoriAPI revision before loading React Native and checks NekoriReader
+before building reader assets. Missing or stale packages are installed at the exact locked revisions.
+To prepare them manually, run these commands from the repository root.
 
 ```sh
 pnpm --dir js-runtime install --frozen-lockfile
@@ -25,8 +27,8 @@ npm --prefix app/tools/reader-runtime run setup
 ```
 
 Gradle resolves the React Native plugin from `js-runtime/node_modules` during configuration.
-Keep Node and Git on `PATH`. A clean install requires access to the pinned revisions below;
-no sibling checkout is needed. A local commit in a sibling repository alone is not enough for CI.
+Keep Node, Git, npm and pnpm on `PATH`. A clean install requires access to the pinned revisions below.
+No sibling checkout is needed. A local commit in a sibling repository alone is not enough for CI.
 
 - **Plugin host:** [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI) owns the SDK, plugin contracts,
   JavaScript helpers and legacy adapters. pnpm prepares `@nekori/api` from `packages/api` at the
