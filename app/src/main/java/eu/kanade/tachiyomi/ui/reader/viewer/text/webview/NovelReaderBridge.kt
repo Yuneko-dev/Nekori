@@ -28,7 +28,7 @@ internal class NovelReaderBridge(
     private var registeredOrigin: String? = null
     private var chapterIds = emptySet<String>()
     private val pending = mutableMapOf<String, (String?) -> Unit>()
-    private val queued = mutableListOf<String>()
+    private val queued = linkedMapOf<String, String>()
     var documentId: String? = null
         private set
 
@@ -80,13 +80,13 @@ internal class NovelReaderBridge(
             pending[requestId] = callback
             handler.postDelayed({
                 pending.remove(requestId)?.let {
-                    send(envelope("cancel", requestId))
+                    if (queued.remove(requestId) == null) send(envelope("cancel", requestId))
                     it(null)
                 }
             }, REQUEST_TIMEOUT_MS)
         }
         val wire = envelope("command", requestId, command.method, command.payload, id)
-        if (ready) send(wire) else queued.add(wire)
+        if (ready) send(wire) else queued[requestId] = wire
     }
 
     private fun receive(message: NovelReaderProtocol.Message, replyProxy: JavaScriptReplyProxy) {
@@ -99,7 +99,7 @@ internal class NovelReaderBridge(
             "ready" -> {
                 if (proxy == null || ready) return
                 ready = true
-                val commands = queued.toList()
+                val commands = queued.values.toList()
                 queued.clear()
                 commands.forEach(::send)
                 onReady()
