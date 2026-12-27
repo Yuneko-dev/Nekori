@@ -932,26 +932,46 @@ class LibraryViewModel(
         }
     }
 
-    /**
-     * Queues all downloaded chapters from the selected novels for translation.
-     * Only processes chapters that haven't been translated yet.
-     */
     fun translateSelectedNovels() {
         if (!translationPreferences.translationEnabled().get()) return
         val selected = state.value.selectedManga
-        clearSelection()
         viewModelScope.launchNonCancellable {
-            val mangas = filterNovelWorksForBatchAction(selected)
-            if (mangas.isEmpty()) return@launchNonCancellable
-            var queued = 0
-            mangas.forEach { manga ->
-                val chapters = getChaptersByMangaId.await(manga.id)
-                // Queue all chapters for translation (TranslationService will skip already translated ones)
-                queued += translationService.enqueueAll(manga, chapters)
+            val accepted = mutableSetOf<Long>()
+            val notice = try {
+                val novels = filterNovelWorksForBatchAction(selected)
+                for (manga in novels) {
+                    val chapters = getChaptersByMangaId.await(manga.id)
+                    if (translationService.enqueueAll(manga, chapters) > 0) accepted += manga.id
+                }
+                when {
+                    novels.isEmpty() -> TDMR.strings.library_translate_no_novels
+                    accepted.isEmpty() -> TDMR.strings.library_translate_nothing_added
+                    else -> null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Failed to queue selected novels for translation" }
+                TDMR.strings.library_translate_queue_failed
             }
-            // Start background worker with notification
-            if (queued > 0) {
-                TranslationJob.start(context)
+
+            if (accepted.isNotEmpty()) {
+                try {
+                    TranslationJob.start(context)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Failed to start the batch translation worker" }
+                    withUIContext { context.toast(TDMR.strings.library_translate_queue_failed) }
+                    return@launchNonCancellable
+                }
+            }
+            withUIContext {
+                if (accepted.isNotEmpty()) {
+                    val remaining = state.updateAndGet { it.copy(selection = it.selection - accepted) }
+                    if (remaining.selection.isEmpty()) lastSelectionCategory = null
+                }
+                notice?.let { context.toast(it) }
             }
         }
     }

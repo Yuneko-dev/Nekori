@@ -534,6 +534,9 @@
     <string name="not_set">Chưa đặt</string>
     <string name="no_limit">Không giới hạn</string>
     <string name="no_downloaded_chapters">Không tìm thấy chương đã tải</string>
+    <string name="library_translate_no_novels">Hãy chọn truyện chữ để dịch. Không thể dịch truyện ảnh hoặc video.</string>
+    <string name="library_translate_nothing_added">Không có chương mới nào được thêm vào hàng đợi dịch.</string>
+    <string name="library_translate_queue_failed">Không thể thêm tất cả truyện đã chọn vào hàng đợi dịch.</string>
     <string name="translation_nothing_queued">Các chương đã chọn hiện đã nằm trong hàng đợi dịch</string>
     <string name="translation_disabled">Tính năng dịch đang tắt. Hãy bật trong cài đặt dịch</string>
 

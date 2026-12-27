@@ -567,6 +567,9 @@
     <string name="not_set">Not set</string>
     <string name="no_limit">No limit</string>
     <string name="no_downloaded_chapters">No downloaded chapters found</string>
+    <string name="library_translate_no_novels">Select a novel to translate. Image and video works cannot be translated.</string>
+    <string name="library_translate_nothing_added">No new chapters were added to the translation queue.</string>
+    <string name="library_translate_queue_failed">Could not queue all selected novels for translation.</string>
     <string name="translation_nothing_queued">Selected chapters are already queued</string>
     <string name="translation_disabled">Translation is disabled. Enable it in translation settings</string>
 

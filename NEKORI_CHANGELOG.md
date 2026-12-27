@@ -83,6 +83,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove Android per-host HTTP throttling, source overrides and throttle maintenance controls, download chapter pacing, library update staggering and browse-page delays. Tracker and translation limits and domain forwarding remain unchanged.
 
 ### Fixed
+- Preserve selected library titles when batch translation cannot queue chapters, and explain why.
 - Keep the library Last Read order correct when reading history is reset or removed.
 - Discard Reader commands that time out before the WebView is ready.
 - Serve valid plugin chapter and details cache hits without waiting for unrelated requests.
