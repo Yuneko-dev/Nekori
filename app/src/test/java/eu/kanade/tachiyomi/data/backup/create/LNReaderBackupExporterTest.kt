@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
+import eu.kanade.domain.chapter.interactor.pagedSourceOrder
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.restore.LNReaderBackupImporter
@@ -171,6 +172,32 @@ class LNReaderBackupExporterTest {
         assertEquals(
             chapters.getValue(2).associate { it.url to it.sourceOrder },
             paged.chapters.associate { it.url to it.sourceOrder },
+        )
+    }
+
+    @Test
+    fun `chapters of a paged novel are exported in reading order`() {
+        novels += novel(3, shared.plugin)
+        // Pages 3 to 9 and 11 are not loaded yet. The repository returns the chapters in no useful order.
+        val pages = mapOf(1L to listOf(31L, 32, 33), 2L to listOf(38L, 34), 10L to listOf(35L, 39), 12L to listOf(30L))
+        chapters[3] = pages
+            .flatMap { (page, ids) ->
+                ids.mapIndexed { index, id -> chapter(id, 3, pagedSourceOrder(totalPages = 12, page, index)) }
+            }
+            .sortedBy { it.id }
+        structures[3] = NovelStructureSnapshot(
+            NovelLayout.PAGED,
+            12,
+            pages.map { (page, ids) -> section("$page", page, *ids.toLongArray()) },
+        )
+
+        val novel = export().novel(3)
+
+        assertEquals("12", novel.text("totalPages"))
+        assertEquals(
+            pages.flatMap { (page, ids) -> ids.mapIndexed { index, id -> "page $page, $index: /3/$id" } },
+            novel.getValue("chapters").jsonArray.map { it.jsonObject }
+                .map { "page ${it.text("page")}, ${it.text("position")}: ${it.text("path")}" },
         )
     }
 

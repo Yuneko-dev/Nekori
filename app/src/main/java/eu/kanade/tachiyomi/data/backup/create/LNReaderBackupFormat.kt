@@ -176,9 +176,12 @@ internal object LNReaderBackupFormat {
             ?.flatMap { section -> section.chapterIds.map { it to section.name } }
             ?.toMap()
             .orEmpty()
-        // LNReader counts from the oldest chapter. Here only paged novels are stored in that order.
+        // LNReader counts from the oldest chapter. Here only the pages of paged novels are stored in that order,
+        // with the last page first, see pagedSourceOrder.
         val ordered = if (structure?.layout == NovelLayout.PAGED) {
-            chapters.sortedBy { it.sourceOrder }
+            chapters.sortedWith(
+                compareBy({ pageByChapter[it.id]?.toLongOrNull() ?: FIRST_PAGE }, { it.sourceOrder }),
+            )
         } else {
             chapters.sortedByDescending { it.sourceOrder }
         }
@@ -290,6 +293,7 @@ internal object LNReaderBackupFormat {
     private fun readTime(time: Instant, zone: ZoneId): String = READ_TIME.format(time.toJavaInstant().atZone(zone))
 
     private const val DEFAULT_PAGE = "1"
+    private const val FIRST_PAGE = 1L
     private val NEKORI_MODULE = Regex("""\brequire\(\s*["'`]@nekori/""")
     private val RELEASE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.ROOT)
     private val READ_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
