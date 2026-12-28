@@ -77,7 +77,7 @@ This list describes the current source tree, including unreleased work. See the
   Either list works on its own. If both are unavailable, Browser warns you and continues without
   filtering. Turning off ad blocking prevents new downloads. These controls apply
   only to user tabs and their child windows, with no separate cookie profile or saved browsing session.
-* Set the simultaneous plugin WebView limit in **Advanced → Network**, from 1 to 8, with a default
+* Set the simultaneous plugin WebView limit in **Browse → Extensions**, from 1 to 8, with a default
   of 4. Hidden plugin reads also count. Lowering the limit affects new pages.
 
 **Reader**

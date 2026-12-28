@@ -7,7 +7,7 @@ class SliderPreferenceStepsTest {
 
     /** Every step-1 range the settings screens pass today. The default must not move for any of them. */
     private val stepOneRanges = listOf(
-        0..5, 0..9, 0..10, 1..10, 0..20, 1..15, 1..20, 2..20, 1..30, 0..30,
+        0..5, 1..8, 0..9, 0..10, 1..10, 0..20, 1..15, 1..20, 2..20, 1..30, 0..30,
         1..50, 0..50, 10..30, 10..40, 50..100, 0..100, 1..100, 0..120,
         0..300, 1..500, 0..2000, 0..10000, 0..120000,
     )

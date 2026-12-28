@@ -2,7 +2,6 @@ package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -18,6 +17,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 
 object SettingsBrowseScreen : SearchableSettings {
 
@@ -33,6 +33,8 @@ object SettingsBrowseScreen : SearchableSettings {
         val navigator = LocalNavigator.currentOrThrow
 
         val sourcePreferences = remember(context) { context.appGraph.sourcePreferences }
+        val pluginWebViewLimitPref = remember(context) { context.appGraph.networkPreferences.pluginWebViewLimit }
+        val pluginWebViewLimit by pluginWebViewLimitPref.collectAsState()
 
         return listOf(
             Preference.PreferenceGroup(
@@ -64,12 +66,25 @@ object SettingsBrowseScreen : SearchableSettings {
                             20 to "20 pages",
                         ).toMap(),
                     ),
+                ),
+            ),
+            Preference.PreferenceGroup(
+                title = stringResource(MR.strings.label_extensions),
+                preferenceItems = listOf(
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(TDMR.strings.pref_novel_extension_repos),
                         subtitle = stringResource(TDMR.strings.pref_novel_extension_repos_summary),
                         onClick = {
                             navigator.push(NovelExtensionReposScreen())
                         },
+                    ),
+                    Preference.PreferenceItem.SliderPreference(
+                        value = pluginWebViewLimit,
+                        title = stringResource(TDMR.strings.browser_plugin_limit),
+                        subtitle = stringResource(TDMR.strings.browser_plugin_limit_summary),
+                        valueRange = 1..8,
+                        onValueChanged = pluginWebViewLimitPref::set,
+                        preference = pluginWebViewLimitPref,
                     ),
                 ),
             ),

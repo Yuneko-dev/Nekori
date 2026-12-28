@@ -1592,7 +1592,8 @@
     <string name="browser_title">Trình duyệt nội bộ</string>
     <string name="browser_summary">Duyệt web, quản lý tab và xem yêu cầu từ tiện ích</string>
     <string name="browser_plugin_request">%1$s cần bạn thao tác trong trình duyệt</string>
-    <string name="browser_plugin_limit">Số tab tiện ích tối đa mở cùng lúc</string>
+    <string name="browser_plugin_limit">Số WebView tối đa của phần mở rộng</string>
+    <string name="browser_plugin_limit_summary">Tính cả các WebView chạy ẩn.</string>
     <string name="browser_popup_blocked">Đã chặn cửa sổ bật lên</string>
     <string name="browser_deny">Từ chối</string>
     <string name="browser_filter_error">Không tải được bộ lọc. Trình duyệt sẽ tạm thời không chặn quảng cáo.</string>
