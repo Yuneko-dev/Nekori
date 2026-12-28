@@ -6,17 +6,25 @@ x86_64), using the app's NDK pin and Android API 26. ELF loads use 16 KiB alignm
 JNI libraries and registry license texts are generated under `app/build/` and added
 through AGP's generated-source APIs. No prebuilt binary is committed.
 
-Install rustup, then from this directory run `rustup show active-toolchain` to install
-the version/targets in `rust-toolchain.toml`. Keep Rust and Node on PATH. Windows
-MSVC hosts require Visual C++ build tools. A GNU host can instead use
-`RUSTUP_TOOLCHAIN=1.101.0-x86_64-pc-windows-gnu` after installing that toolchain and
-the three Android targets; the override applies only to that command/session.
-Do not change the machine's default toolchain for this project.
+Install rustup and keep Rust and Node on PATH. From this directory, run
+`rustup show active-toolchain` to install the version and targets in `rust-toolchain.toml`.
+Windows MSVC hosts need Visual C++ Build Tools for Rust build scripts, even when
+the NDK links the Android libraries.
+
+On x64 Windows without `link.exe`, run these commands once **in this directory**.
+The override applies to this crate across terminal sessions and leaves the machine
+default unchanged. Update it when the Rust pin changes, or remove it here with
+`rustup override unset` to use MSVC again.
+
+```powershell
+rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --profile minimal --target armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
+rustup override set 1.101.0-x86_64-pc-windows-gnu
+```
 
 From the repository root:
 
 ```sh
-cargo test --locked --manifest-path app/tools/browser-adblock/Cargo.toml
+(cd app/tools/browser-adblock && cargo test --locked)
 ./gradlew :app:buildBrowserAdBlock
 ./gradlew :app:testDebugUnitTest --tests '*BrowserAdBlockTest'
 ```

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
@@ -16,7 +15,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -80,12 +79,10 @@ internal fun BrowserNavigationBar(browser: WebViewViewModel, onBack: () -> Unit,
 internal fun BrowserTabsButton(count: Int, requests: Int, onClick: () -> Unit) {
     val label = stringResource(TDMR.strings.browser_tabs, count)
     val pending = stringResource(TDMR.strings.browser_request_count, requests)
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.semantics { contentDescription = if (requests > 0) "$label. $pending" else label },
-    ) {
-        BadgedBox(
-            badge = { if (requests > 0) Badge(Modifier.offset(x = 5.dp, y = (-4).dp)) { Text(requests.toString()) } },
+    Box {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.semantics { contentDescription = if (requests > 0) "$label. $pending" else label },
         ) {
             Box(
                 Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.extraSmall)
@@ -93,6 +90,11 @@ internal fun BrowserTabsButton(count: Int, requests: Int, onClick: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(if (count > 99) "99+" else count.toString(), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (requests > 0) {
+            Badge(Modifier.align(Alignment.TopEnd).padding(top = 4.dp).clearAndSetSemantics {}) {
+                Text(requests.toString())
             }
         }
     }
