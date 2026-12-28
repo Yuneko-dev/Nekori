@@ -7,16 +7,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -103,7 +105,6 @@ fun WebViewScreenContent(launch: BrowserLaunch, onNavigateUp: () -> Unit, onUrlC
     }
     val navigate: (String) -> Unit = { if (tab != null) browser.navigate(tab, it) }
     Scaffold(
-        modifier = Modifier.imePadding(),
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
         topBar = {
             Column(Modifier.statusBarsPadding()) {
@@ -124,7 +125,12 @@ fun WebViewScreenContent(launch: BrowserLaunch, onNavigateUp: () -> Unit, onUrlC
                 }
             }
         },
-        bottomBar = { if (!WindowInsets.isImeVisible) BrowserNavigationBar(browser, ::back, tabsButton) },
+        bottomBar = {
+            Box(contentAlignment = Alignment.BottomCenter) {
+                BrowserNavigationBar(browser, ::back, tabsButton)
+                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
+            }
+        },
         snackbarHost = { PluginWebViewNotice { browser.select(it.id, it.showRequestToken) } },
     ) { padding ->
         if (popup || window?.canGoBack == true || browser.tabs.size > 1) BackHandler(onBack = ::back)

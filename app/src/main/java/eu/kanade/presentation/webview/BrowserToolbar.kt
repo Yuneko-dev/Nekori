@@ -26,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.components.AppBarTitle
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -54,7 +56,18 @@ internal fun BrowserToolbar(
     onClose: () -> Unit,
     onNavigate: (String) -> Unit,
 ) {
-    val window = userTab?.window
+    if (userTab != null && userTab.window == null && userTab.pendingUrl == null) {
+        TopAppBar(
+            title = { AppBarTitle(stringResource(TDMR.strings.browser_title)) },
+            navigationIcon = {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Outlined.Close, stringResource(TDMR.strings.browser_close))
+                }
+            },
+        )
+        return
+    }
+
     val popup = userTab != null && userTab.windows.size > 1
     val focusManager = LocalFocusManager.current
     var editing by remember(tab.id) { mutableStateOf(false) }
@@ -92,13 +105,6 @@ internal fun BrowserToolbar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            window == null && userTab.pendingUrl == null -> {
-                Text(
-                    stringResource(TDMR.strings.browser_title),
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                )
             }
             else -> BrowserAddressField(
                 tab,
