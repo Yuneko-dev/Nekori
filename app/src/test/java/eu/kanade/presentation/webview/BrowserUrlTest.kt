@@ -28,6 +28,7 @@ class BrowserUrlTest {
         assertEquals("https://[::1]:8080/test", BrowserUrl.fromAddress("[::1]:8080/test"))
         assertEquals("http://example.com/path?q=1#x", BrowserUrl.fromAddress("http://example.com/path?q=1#x"))
         assertEquals("https://example.com/@user", BrowserUrl.fromAddress("https://example.com/@user"))
+        assertEquals("https://nas.test/My%20Book", BrowserUrl.fromAddress("HTTPS://nas.test/My Book"))
         assertEquals("http://[::1]:8080/test", BrowserUrl.fromAddress("http://[::1]:8080/test"))
     }
 
@@ -46,9 +47,8 @@ class BrowserUrlTest {
             "how do ? and / work",
             "site:docln.sbs",
             "truyện/tiểu thuyết hay",
-            "https://",
-            "https:///example.com",
-            "https://bad host",
+            "Kotlin @Composable",
+            "@Composable",
             "example.com/has space",
             "example.com:invalid",
             "[::1",
@@ -66,6 +66,8 @@ class BrowserUrlTest {
         listOf(
             "", "   ", "javascript:alert(1)", "file:///etc/passwd", "intent://test", "about:blank",
             "https://user@example.com", "user:pass@example.com", "user@example.com", "hello user:pass@example.com",
+            "https://", "https:///example.com", "https://bad host", "http://bad host/private/path",
+            "https://intranet.test:invalid/private/path", "@example.com/private", "Kotlin @Composable name@example.com",
             "https://bad host/?token=private", "example.com/has space#private", "ftp://example.com",
             "example.com:invalid?token=private", "example.com:invalid#private",
             "tel:+15551234567", "SMS:+15551234567", "mailto:private", "ftp:example.com/private", "ssh:private-host",

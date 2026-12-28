@@ -24,17 +24,19 @@ internal object BrowserUrl {
         val scheme = firstWord.substringBefore(':', "").lowercase()
         val hostLike = firstWord == address && (address.equals("localhost", true) || address.any { it in ".:[]" })
         val candidate = when {
-            address.startsWith("https://", true) || address.startsWith("http://", true) -> address
+            address.startsWith("https://", true) || address.startsWith("http://", true) ->
+                return parse(address.replace(" ", "%20"))
             "://" in address || scheme in forbiddenSchemes -> return null
             hostLike || '/' in firstWord -> "https://$address"
             else -> null
         }
         if (candidate != null) {
             parse(candidate)?.let { return it }
-            // Keep query parameters and fragments from malformed links out of searches.
-            if ('?' in address || '#' in address) return null
+            // Keep credentials, query parameters and fragments from malformed links out of searches.
+            if (address.any { it in "@?#" }) return null
         }
-        if ('@' in address) return null
+        // Search for terms like "@Composable", not addresses like "name@example.com".
+        if ((1 until address.length).any { address[it] == '@' && !address[it - 1].isWhitespace() }) return null
 
         return HttpUrl.Builder()
             .scheme("https")
