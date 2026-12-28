@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,10 @@ internal fun BrowserToolbar(
     val focusManager = LocalFocusManager.current
     var editing by remember(tab.id) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TopAppBarDefaults.TopAppBarExpandedHeight)
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (editing) {

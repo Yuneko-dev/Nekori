@@ -145,7 +145,12 @@ fun WebViewScreenContent(launch: BrowserLaunch, onNavigateUp: () -> Unit, onUrlC
             title = { Text(stringResource(TDMR.strings.browser_close_tabs, browser.tabs.size)) },
             text = { Text(stringResource(TDMR.strings.browser_close_tabs_message)) },
             confirmButton = {
-                TextButton(onClick = onNavigateUp) { Text(stringResource(MR.strings.action_close)) }
+                TextButton(
+                    onClick = {
+                        confirmClose = false
+                        onNavigateUp()
+                    },
+                ) { Text(stringResource(MR.strings.action_close)) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClose = false }) { Text(stringResource(MR.strings.action_cancel)) }
