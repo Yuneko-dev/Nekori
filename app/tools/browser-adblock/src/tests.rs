@@ -49,11 +49,8 @@ fn exceptions_and_resource_types_preserve_cdn_content() {
 }
 
 #[test]
-fn compiled_list_snapshots_block_known_ads_without_blocking_chapters() {
-    let engine = engine(&[
-        include_str!("../../../src/main/assets/browser-adblock/easylist.txt"),
-        include_str!("../../../src/main/assets/browser-adblock/abpvn.txt"),
-    ]);
+fn combined_lists_block_known_ads_without_blocking_chapters() {
+    let engine = engine(&["||doubleclick.net^", "/quangcao/*"]);
     assert!(should_block(
         &engine,
         "https://googleads.g.doubleclick.net/pagead/ads",

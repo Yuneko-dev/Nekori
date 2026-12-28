@@ -19,7 +19,7 @@ the [Android and WebView requirements](./README.md#download).
 Install [rustup](https://rustup.rs/) for the Browser's offline Brave adblock JNI engine.
 Gradle builds every ABI in `reactNativeArchitectures` using the pinned Rust toolchain,
 locked crates and the Android NDK. See the [native build guide](./app/tools/browser-adblock/README.md)
-for setup, tests, filter snapshots and license notices.
+for setup, tests and license notices. Browser downloads filter lists when ad blocking is first needed.
 
 Install [Node.js 24](./js-runtime/.nvmrc) with npm and [pnpm 10.33.0](./js-runtime/package.json).
 Gradle checks the installed NekoriAPI revision before loading React Native and checks NekoriReader

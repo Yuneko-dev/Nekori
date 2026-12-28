@@ -259,13 +259,11 @@ val buildBrowserAdBlock = tasks.register<BuildBrowserAdBlock>("buildBrowserAdBlo
                 "Cargo.lock",
                 "rust-toolchain.toml",
                 "*.mjs",
-                "lists.lock.json",
                 "src/**",
                 "license-notices/**",
             )
         },
     )
-    sources.from(fileTree(layout.projectDirectory.dir("src/main/assets/browser-adblock")))
     abis.set(supportedAbis.joinToString(","))
     ndkVersion.set(mihonx.versions.android.ndk)
     offline.set(gradle.startParameter.isOffline)

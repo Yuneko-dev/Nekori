@@ -71,8 +71,12 @@ This list describes the current source tree, including unreleased work. See the
   switching screens automatically. The plugin can still read and control its page while you view it.
   Leaving Browser hides the page, while closing its plugin tab cancels that task.
 * Optional Strict mode blocks website popups and offers **Open** or **Deny** for captured links.
-  Ad blocking uses bundled EasyList and ABPVN filters. These controls apply only to user tabs and
-  their child windows, with no separate cookie profile or saved browsing session.
+  Ad blocking downloads EasyList and ABPVN when first needed, then uses private cached copies and
+  checks them on first use after app startup. It refreshes EasyList after four days and ABPVN
+  after one day in the background.
+  Either list works on its own. If both are unavailable, Browser warns you and continues without
+  filtering. Turning off ad blocking prevents new downloads. These controls apply
+  only to user tabs and their child windows, with no separate cookie profile or saved browsing session.
 * Set the simultaneous plugin WebView limit in **Advanced → Network**, from 1 to 8, with a default
   of 4. Hidden plugin reads also count. Lowering the limit affects new pages.
 

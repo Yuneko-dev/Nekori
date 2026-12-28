@@ -26,8 +26,10 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.service.SourceManager
@@ -42,6 +44,7 @@ class WebViewViewModel(
     private val context: Context,
     private val network: NetworkHelper,
     private val preferences: NetworkPreferences,
+    @AppCoroutineScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -125,21 +128,27 @@ class WebViewViewModel(
 
     internal fun changeAdBlock(enabled: Boolean) {
         preferences.browserAdBlock.set(enabled)
+        setFiltering(enabled)
+        if (enabled) viewModelScope.launch { prepareFilters() }
+    }
+
+    private fun setFiltering(enabled: Boolean) {
         adBlock = enabled
         tabs.forEach { tab -> tab.windows.forEach { it.filter = enabled } }
-        if (enabled) viewModelScope.launch { prepareFilters() }
     }
 
     private suspend fun prepareFilters() {
         try {
-            BrowserAdBlock.prepare(context)
+            BrowserAdBlock.prepare(context, network.client, appScope)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (e !is Exception && e !is LinkageError) throw e
             logcat(LogPriority.ERROR, e) { "Browser filters unavailable" }
-            context.toast(TDMR.strings.browser_filter_error)
-            adBlock = false
+            if (adBlock) {
+                setFiltering(false)
+                context.toast(TDMR.strings.browser_filter_error)
+            }
         }
     }
 

@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,13 +21,6 @@ const targets = {
 const host = { win32: 'windows-x86_64', linux: 'linux-x86_64', darwin: 'darwin-x86_64' }[process.platform];
 if (!host) throw new Error(`Unsupported NDK host ${process.platform}`);
 const toolchain = path.join(values.ndk, 'toolchains/llvm/prebuilt', host, 'bin');
-const lock = JSON.parse(readFileSync(path.join(root, 'lists.lock.json'), 'utf8'));
-for (const list of lock.lists) {
-  const bytes = readFileSync(path.join(root, '../../src/main/assets/browser-adblock', list.file));
-  if (createHash('sha256').update(bytes).digest('hex') !== list.sha256) {
-    throw new Error(`Filter snapshot hash mismatch: ${list.file}`);
-  }
-}
 const selectedAbis = values.abis.split(',');
 for (const abi of selectedAbis) {
   if (!targets[abi]) throw new Error(`Unsupported Browser ABI: ${abi}`);

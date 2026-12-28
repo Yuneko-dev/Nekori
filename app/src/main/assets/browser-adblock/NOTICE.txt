@@ -2,19 +2,21 @@ Browser network filter lists
 
 EasyList — Copyright The EasyList authors (https://easylist.to/).
 Source: https://easylist.to/easylist/easylist.txt
-Version 202612280613; upstream commit 672c69061ed2084b720cf27f44f2c14bdef07a3f.
-Unmodified snapshot. Licensed under GPL version 3 or later (chosen from the
+Downloaded at runtime when needed; refresh interval: four days.
+Licensed under GPL version 3 or later (chosen from the
 upstream GPL-3.0-or-later / CC-BY-SA-3.0-or-later dual license).
 License policy: https://easylist.to/pages/licence.html
 
 ABPVN — Copyright ABPVN (https://abpvn.com/).
 Source: https://github.com/abpvn/abpvn
-Commit f8d094acccae0de1e0feae3dbd95002d5d52dca6; unmodified filter/abpvn.txt.
+Download: https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt
+Downloaded at runtime when needed; refresh interval: one day.
 Licensed under GPL version 3. See ABPVN-LICENSE.txt for the GPLv3 text,
 which also accompanies EasyList's GPLv3 option.
 
-These are separate data files, provided in preferred editable source form
-alongside their notices. They are read at runtime, never compiled into app code.
+Filter lists are not bundled. Downloads are stored as separate editable data
+in the app's private no-backup directory, never compiled into app code.
+License texts and these source notices accompany the app.
 The app's Apache-2.0 license does not replace these lists' licenses.
 
 Brave adblock-rust 0.14.0 is MPL-2.0, unmodified.

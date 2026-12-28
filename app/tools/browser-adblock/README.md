@@ -26,23 +26,31 @@ directory and runs `cargo test --locked`. For standalone tests on Windows withou
 MSVC, run `cargo +<version>-x86_64-pc-windows-gnu test --locked` here after
 the Gradle build, using the version in `rust-toolchain.toml`.
 
-`lists.lock.json` records source revisions and SHA-256 for the unmodified EasyList
-and ABPVN snapshots in `app/src/main/assets/browser-adblock/`. The build verifies
-the bytes. Update the list, hash, revision and notices together. The `.gitattributes`
-file disables checkout newline conversion so hashes survive Windows checkouts.
-EasyList is used under its GPLv3-or-later option; ABPVN is GPLv3. They remain
-separate editable data with their full license, copyright and source notices.
+Browser downloads filter data at runtime. EasyList comes from
+`https://easylist.to/easylist/easylist.txt` with a four-day refresh interval.
+ABPVN comes from `https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt`
+with a one-day interval. Only enabled ad blocking starts downloads.
+Last good lists live in the app's private no-backup directory.
+Downloads have a 12-second timeout and an 8 MiB limit per list. Basic list validation
+and atomic replacement preserve the previous copy on failure. A single available
+list is sufficient. EasyList uses its GPLv3-or-later option and ABPVN uses GPLv3.
+Their license, copyright and source notices remain in
+`app/src/main/assets/browser-adblock/`.
 The MPL-2.0 Rust engine is unmodified; Cargo.lock pins its published source/checksum.
 `RUST-NOTICES.txt` includes full notices for all locked registry dependencies,
 including build/host-only packages, generated from their exact registry sources.
 
-`BrowserAdBlock.prepare(context)` loads the library and parses both lists on
-Dispatchers.Default under a coroutine mutex, once per process. The Browser must
-await it before the first load or handing over a popup WebView. The native engine
-has `single-thread` disabled and a mutex for Chromium request callbacks. It stays
+`BrowserAdBlock.prepare(context, client, appScope)` loads the library and installs
+available filters, parsing on Dispatchers.Default under a coroutine mutex. With
+no cached lists, the first enabled navigation waits for the initial download.
+Browser checks list age when first preparing the engine in each app process.
+Cached lists work immediately. An in-flight refresh can finish
+after Browser closes because the engine is shared. Successful downloads rebuild the
+engine. It has `single-thread` disabled and a mutex for Chromium request callbacks. It stays
 alive across window closure, so pending callbacks never use freed native state.
-Initialization failure propagates to the Browser, which can report it and allow
-normal loading. Request callbacks never initialize or parse lists.
+Initialization failure or no usable filters is reported by Browser, which allows
+normal loading without filtering. Refresh failures retain the last good data.
+Request callbacks never download or parse lists.
 
 `intercept(request, documentUrl)` only considers HTTP(S) subresources with a known
 HTTP(S) document in the calling window. Main frames and unsupported schemes pass
@@ -56,10 +64,11 @@ Sec-Fetch-Dest is preferred; Accept/X-Requested-With/suffixes are approximate
 fallbacks. Extensionless fetch/XHR can remain `other`; nested frames are checked
 against their window's top-level document. WebView only reports an initial URL for
 redirects. Service workers, WebSockets and traffic outside this callback are not
-covered. There is no ServiceWorkerClient, request proxy, cosmetics, scriptlet,
-live list update or plugin-network hook. Popup Strict is an independent policy.
+covered. Filtering applies only to user Browser tabs and their child windows.
+There is no ServiceWorkerClient, request proxy, cosmetics, scriptlet or
+plugin-network hook. Popup Strict is an independent policy.
 
 Tests cover exceptions, same-CDN chapter assets, resource/third-party scope,
-actual bundled lists, concurrent checks and Kotlin eligibility/type mapping.
+concurrent checks, Kotlin eligibility/type mapping and filter-cache updates.
 Device startup/filter latency, RAM, multiwindow/login behavior and false positives
 require Browser integration tests; host compilation alone does not verify them.

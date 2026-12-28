@@ -10,12 +10,12 @@ use jni::{
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 
 // No single-thread feature: Engine must be Send. A single lock also bounds concurrent
 // regex work from Chromium's request threads. The engine lives for the app process.
-static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
 fn engine(lists: &[&str]) -> Engine {
     let mut filters = FilterSet::new(false);
@@ -45,9 +45,6 @@ pub extern "system" fn Java_eu_kanade_presentation_webview_BrowserAdBlock_native
     abpvn: JString,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        if ENGINE.get().is_some() {
-            return true;
-        }
         let easylist: String = match env.get_string(&easylist) {
             Ok(s) => s.into(),
             Err(_) => return false,
@@ -56,8 +53,11 @@ pub extern "system" fn Java_eu_kanade_presentation_webview_BrowserAdBlock_native
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let _ = ENGINE.set(Mutex::new(engine(&[&easylist, &abpvn])));
-        true
+        let updated = engine(&[&easylist, &abpvn]);
+        ENGINE
+            .lock()
+            .map(|mut current| *current = Some(updated))
+            .is_ok()
     }))
     .unwrap_or(false) as jboolean
 }
@@ -72,9 +72,6 @@ pub extern "system" fn Java_eu_kanade_presentation_webview_BrowserAdBlock_native
     method: JString,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(engine) = ENGINE.get() else {
-            return false;
-        };
         let url: String = match env.get_string(&url) {
             Ok(s) => s.into(),
             Err(_) => return false,
@@ -91,10 +88,11 @@ pub extern "system" fn Java_eu_kanade_presentation_webview_BrowserAdBlock_native
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        engine
-            .lock()
-            .map(|engine| should_block(&engine, &url, &source, &kind, &method))
-            .unwrap_or(false)
+        ENGINE.lock().is_ok_and(|current| {
+            current
+                .as_ref()
+                .is_some_and(|engine| should_block(engine, &url, &source, &kind, &method))
+        })
     }))
     .unwrap_or(false) as jboolean
 }
