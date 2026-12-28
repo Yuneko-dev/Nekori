@@ -8,6 +8,7 @@ on:
       - 'app/tools/generate-shipped-js-licenses.mjs'
       - 'app/build.gradle.kts'
       - 'app/src/test/js/**'
+      - 'app/src/main/java/eu/kanade/presentation/webview/PopupBlockerScript.kt'
       - '.github/workflows/reader-checks.yml'
       - 'js-runtime/.nvmrc'
       - '.editorconfig'
@@ -49,6 +50,10 @@ jobs:
       # Chromium acceptance tests remain opt-in via npm run browser.
       - name: Check packaged reader assets and dependency metadata
         run: npm run check
+
+      - name: Test the WebView popup blocker
+        working-directory: .
+        run: node --test app/src/test/js/popup-blocker.test.mjs
 
       - name: Check pinned DevTools distribution preparation
         working-directory: .
