@@ -18,6 +18,7 @@
     <string name="label_manga_sources">Manga Sources</string>
     <string name="label_novel_sources">Novel Sources</string>
     <string name="source_check_title">Check sources</string>
+    <string name="source_check_summary">For plugin maintainers and power users: find out which novel sources still work</string>
     <string name="source_check_start">Start</string>
     <string name="source_check_stop">Stop</string>
     <string name="source_check_explanation">Checks the %1$d sources shown in Sources: the first page of novels of each, then the chapter list of the first novel. Nothing is added to your library.</string>
