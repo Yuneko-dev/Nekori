@@ -741,6 +741,7 @@ class JsPluginManager(
             customCss.orEmpty(),
             customJs.orEmpty(),
             artifactId,
+            isLNReader = inspected.isLNReader,
         )
         val metadata = json.encodeToString(cacheFor(installedMetadata, inspected))
         val files = pluginFiles(code, metadata, customJs, customCss)
@@ -880,7 +881,11 @@ class JsPluginManager(
                     .onFailure { logcat(LogPriority.WARN) { "Could not cache verified plugin icon" } }
             }
             publication.withLock {
-                val verified = installed.copy(artifactId = attached.first, executionVerified = true)
+                val verified = installed.copy(
+                    artifactId = attached.first,
+                    executionVerified = true,
+                    isLNReader = attached.second.isLNReader,
+                )
                 source.confirmExecution(attached.first)
                 _installedPlugins.update { plugins -> plugins.map { if (it === installed) verified else it } }
             }
@@ -1388,6 +1393,7 @@ class JsPluginManager(
                                             js.orEmpty(),
                                             artifact,
                                             executionVerified = attachment != null,
+                                            isLNReader = canonicalCache.metadata.isLNReader,
                                         )
                                     }
                                 }

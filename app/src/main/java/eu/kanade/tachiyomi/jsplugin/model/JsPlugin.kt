@@ -120,4 +120,6 @@ data class InstalledJsPlugin(
     val artifactId: String? = null,
     /** Canonical-cache registration may complete offline without executable activation evidence. */
     val executionVerified: Boolean = true,
+    /** Runtime provenance; absent in caches written before the runtime reported it. */
+    val isLNReader: Boolean? = null,
 )

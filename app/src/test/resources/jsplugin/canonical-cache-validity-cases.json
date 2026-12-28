@@ -25,6 +25,11 @@
   },
   "cases": [
     { "name": "valid complete envelope", "valid": true, "patches": [] },
+    { "name": "valid LNReader flag", "valid": true, "patches": [{ "path": ["metadata", "isLNReader"], "value": true }] },
+    { "name": "valid non-LNReader flag", "valid": true, "patches": [{ "path": ["metadata", "isLNReader"], "value": false }] },
+    { "name": "invalid string LNReader flag", "valid": false, "patches": [{ "path": ["metadata", "isLNReader"], "value": "true" }] },
+    { "name": "invalid null LNReader flag", "valid": false, "patches": [{ "path": ["metadata", "isLNReader"], "value": null }] },
+    { "name": "invalid numeric LNReader flag", "valid": false, "patches": [{ "path": ["metadata", "isLNReader"], "value": 1 }] },
     { "name": "valid explicit empty host permissions", "valid": true, "patches": [{ "path": ["metadata", "hostPermissions"], "value": [] }] },
     { "name": "valid declared host permissions", "valid": true, "patches": [{ "path": ["metadata", "hostPermissions"], "value": ["https://example.org:8443/*", "*://*.example.net/*"] }] },
     { "name": "invalid null host permissions", "valid": false, "patches": [{ "path": ["metadata", "hostPermissions"], "value": null }] },

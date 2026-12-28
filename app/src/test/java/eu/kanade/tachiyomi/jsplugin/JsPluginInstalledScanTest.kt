@@ -533,6 +533,7 @@ class JsPluginInstalledScanTest {
         assertTrue(manager.isInitialized.value)
         val installed = manager.installedPlugins.value.single()
         assertEquals(canonical.metadata.toPlugin().sourceId(), installed.plugin.sourceId())
+        assertEquals(null, installed.isLNReader)
         assertEquals("app.tsundoku.jsplugin.scan.source", installed.plugin.pkgName())
         assertEquals("historical non HTTP URL", installed.plugin.baseUrl)
         assertEquals(REPOSITORY, installed.repositoryUrl)
@@ -553,6 +554,7 @@ class JsPluginInstalledScanTest {
             contentWarning = 3,
             imageRequestInit = JsRuntimeImageRequestInit("POST", mapOf("Referer" to " exact //#value "), "image=1"),
             assets = JsRuntimeAssets("new/icon.png", customCSS = "new/style.css"),
+            isLNReader = true,
         )
         val css = "exact source CSS"
         val cssName = legacyAssetName("css", css)
@@ -564,6 +566,7 @@ class JsPluginInstalledScanTest {
 
         val installed = online.installedPlugins.value.single()
         assertEquals("2.0", installed.installedVersion)
+        assertEquals(true, installed.isLNReader)
         assertEquals(stale.toPlugin().sourceId(), installed.plugin.sourceId())
         assertFalse(JsPluginManager.isNewerVersion("1.9", installed.installedVersion))
         assertTrue(JsPluginManager.isNewerVersion("2.1", installed.installedVersion))
@@ -580,6 +583,7 @@ class JsPluginInstalledScanTest {
         val reopened = offline.installedPlugins.value.single()
         assertEquals(installed.plugin, reopened.plugin)
         assertEquals(installed.code, reopened.code)
+        assertEquals(true, reopened.isLNReader)
         assertFalse(reopened.executionVerified)
         assertEquals(persisted, JsPluginManager.decodeCanonicalMetadataCache(sidecar.readText()))
         coVerify(exactly = 2) { runtime.call("plugin.load", any()) }
@@ -688,6 +692,7 @@ class JsPluginInstalledScanTest {
         assertFalse(checkNotNull(manager.getInstalledPlugin(source.runtimeKey)).executionVerified)
 
         runtimeAvailable = true
+        loadedMetadata = loadedMetadata.copy(isLNReader = true)
         coEvery { runtime.call("host.sessionBegin", any(), any()) } returns """{"sessionId":"active"}"""
         val token = source.beginSession()
         val stamp = source.contextStamp(token)
@@ -697,6 +702,7 @@ class JsPluginInstalledScanTest {
         assertEquals(stamp, source.contextStamp(token))
         val verified = checkNotNull(manager.getInstalledPlugin(source.runtimeKey))
         assertTrue(verified.executionVerified)
+        assertEquals(true, verified.isLNReader)
         assertNotNull(verified.artifactId)
         assertEquals(acceptedReceipts[source.runtimeKey], verified.artifactId)
         coVerify(exactly = 0) { runtime.call("host.activationCommit", any()) }
@@ -912,13 +918,14 @@ class JsPluginInstalledScanTest {
 
     @Test
     fun `fresh iconless install without assets needs only plugin code`() = runTest {
-        loadedMetadata = metadata(version = "1.0").copy(assets = null)
+        loadedMetadata = metadata(version = "1.0").copy(assets = null, isLNReader = false)
         val manager = createInstallManager("1.0", JsPluginAssets())
         val listing = manager.availableCatalog.value.plugins.single()
         serveCandidate()
 
         assertTrue(checkNotNull(manager.prepareJsPluginInstall(listing.toExtension(null, "")))())
         val installed = manager.installedPlugins.value.single()
+        assertEquals(false, installed.isLNReader)
         assertEquals("", manager.getIconUrl(installed.plugin))
         assertEquals("", installed.customJS)
         assertEquals("", installed.customCSS)

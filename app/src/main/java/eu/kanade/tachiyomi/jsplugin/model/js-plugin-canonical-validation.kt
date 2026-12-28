@@ -59,7 +59,7 @@ internal fun decodeCanonicalPluginMetadataCache(body: String): JsPluginMetadataC
 private fun validateRuntimeMetadata(metadata: JsonObject) {
     metadata.onlyKeys(
         "apiVersion", "id", "name", "version", "lang", "baseUrl", "defaultContentType",
-        "contentWarning", "imageRequestInit", "assets", "hostPermissions",
+        "contentWarning", "imageRequestInit", "assets", "hostPermissions", "isLNReader",
     )
     require(metadata["apiVersion"].canonicalInt() == 3) { "Unsupported plugin API version" }
     val id = metadata["id"].canonicalText()
@@ -69,6 +69,9 @@ private fun validateRuntimeMetadata(metadata: JsonObject) {
         "Missing plugin identity"
     }
     metadata["lang"]?.canonicalText()
+    metadata["isLNReader"]?.let { value ->
+        require(value == JsonPrimitive(true) || value == JsonPrimitive(false)) { "Expected a canonical boolean" }
+    }
     metadata["hostPermissions"]?.let { value ->
         require(value is JsonArray) { "Expected canonical host permissions" }
         value.forEach { require(it.canonicalText().isNotEmpty()) { "Empty host permission" } }
