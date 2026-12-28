@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -29,11 +29,22 @@ for (const list of lock.lists) {
     throw new Error(`Filter snapshot hash mismatch: ${list.file}`);
   }
 }
-const env = { ...process.env, CARGO_TARGET_DIR: path.resolve(values.target) };
 const selectedAbis = values.abis.split(',');
 for (const abi of selectedAbis) {
   if (!targets[abi]) throw new Error(`Unsupported Browser ABI: ${abi}`);
 }
+// Cargo's --offline does not cover rustup. Keep toolchain selection local to this build,
+// including the cargo metadata call that generates license notices.
+if (values.offline) process.env.RUSTUP_AUTO_INSTALL = '0';
+const windowsGnu = process.platform === 'win32' && !process.env.RUSTUP_TOOLCHAIN;
+if (windowsGnu) {
+  // Rust build scripts run on the host. The GNU host includes its own linker.
+  const pin = readFileSync(path.join(root, 'rust-toolchain.toml'), 'utf8');
+  const channel = pin.match(/^channel\s*=\s*"([^"]+)"/m)?.[1];
+  if (!channel) throw new Error('Missing channel in rust-toolchain.toml');
+  process.env.RUSTUP_TOOLCHAIN = `${channel}-x86_64-pc-windows-gnu`;
+}
+const env = { ...process.env, CARGO_TARGET_DIR: path.resolve(values.target) };
 // A narrower reactNativeArchitectures override must not retain a previous build's SOs.
 for (const abi of Object.keys(targets).filter(abi => !selectedAbis.includes(abi))) {
   rmSync(path.join(values.jni, abi, 'libnekori_adblock.so'), { force: true });
@@ -45,10 +56,14 @@ const fetch = spawnSync('cargo', ['fetch', '--locked', ...(values.offline ? ['--
 });
 if (fetch.error) throw fetch.error;
 if (fetch.status !== 0) throw new Error(`Cargo fetch failed: ${fetch.status}`);
+// The cargo proxy has now provisioned the host. RUSTUP_TOOLCHAIN bypasses the TOML targets.
+if (windowsGnu && process.env.RUSTUP_AUTO_INSTALL !== '0') {
+  execFileSync('rustup', ['target', 'add', ...selectedAbis.map(abi => targets[abi][0])], {
+    cwd: root, stdio: 'inherit',
+  });
+}
 for (const abi of selectedAbis) {
-  const target = targets[abi];
-  if (!target) throw new Error(`Unsupported Browser ABI: ${abi}`);
-  const [triple, clangTriple] = target;
+  const [triple, clangTriple] = targets[abi];
   const key = triple.toUpperCase().replaceAll('-', '_');
   // Invoke clang.exe directly: no .cmd launcher, shell quoting or cargo-ndk dependency.
   env[`CARGO_TARGET_${key}_LINKER`] = path.join(toolchain, process.platform === 'win32' ? 'clang.exe' : 'clang');

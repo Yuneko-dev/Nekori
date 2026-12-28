@@ -6,4 +6,4 @@ runs:
     - name: Install pinned Rust toolchain
       shell: bash
       working-directory: app/tools/browser-adblock
-      run: rustup show active-toolchain
+      run: rustup toolchain install --no-self-update

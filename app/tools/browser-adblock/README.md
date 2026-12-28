@@ -6,31 +6,25 @@ x86_64), using the app's NDK pin and Android API 26. ELF loads use 16 KiB alignm
 JNI libraries and registry license texts are generated under `app/build/` and added
 through AGP's generated-source APIs. No prebuilt binary is committed.
 
-Install rustup and keep Rust and Node on PATH. From this directory, run
-`rustup show active-toolchain` to install the version and targets in `rust-toolchain.toml`.
-Windows MSVC hosts need Visual C++ Build Tools for Rust build scripts, even when
-the NDK links the Android libraries.
-
-On x64 Windows without `link.exe`, run these commands once **in this directory**.
-The override applies to this crate across terminal sessions and leaves the machine
-default unchanged. Update it when the Rust pin changes, or remove it here with
-`rustup override unset` to use MSVC again.
-
-```powershell
-rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --profile minimal --target armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
-rustup override set 1.101.0-x86_64-pc-windows-gnu
-```
+Install rustup and keep its Cargo proxy and Node on PATH. Run the first Gradle
+build online with rustup auto-install enabled. On x64 Windows, Gradle's build
+script selects the GNU host for the version in `rust-toolchain.toml` and adds
+the requested Android targets. No Visual C++ linker or directory override is
+needed. The selection applies only to this build. If you set `RUSTUP_TOOLCHAIN`
+yourself, install that toolchain, its host linker and Android targets yourself.
 
 From the repository root:
 
 ```sh
-(cd app/tools/browser-adblock && cargo test --locked)
 ./gradlew :app:buildBrowserAdBlock
 ./gradlew :app:testDebugUnitTest --tests '*BrowserAdBlockTest'
 ```
 
-Use Gradle `--offline` after crates, toolchain and targets have been cached. Builds
-never download filter lists. CI uses the same Rust pin and runs actual engine tests.
+Use Gradle `--offline` after crates, toolchain and targets have been cached.
+Builds never download filter lists. CI installs the pinned toolchain from this
+directory and runs `cargo test --locked`. For standalone tests on Windows without
+MSVC, run `cargo +<version>-x86_64-pc-windows-gnu test --locked` here after
+the Gradle build, using the version in `rust-toolchain.toml`.
 
 `lists.lock.json` records source revisions and SHA-256 for the unmodified EasyList
 and ABPVN snapshots in `app/src/main/assets/browser-adblock/`. The build verifies
