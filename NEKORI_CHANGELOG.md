@@ -98,6 +98,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Preserve readable exception names in release error messages and use common class-name formatting for JavaScript failures.
 - Keep missing app-owned reader URLs from falling through to network requests or browser navigation.
 - Recognize EPUB3 table-of-contents navigation with multiple type tokens and prefer sections containing a chapter list.
+- Report an AI provider that does not answer in time as a timeout instead of a network error.
 - Recognize image Accept headers regardless of letter case when applying existing plugin image request settings.
 - Display and enter reader typography and margin values in their actual units instead of scaled integers.
 - Reveal loaded chapters in the vertical viewport when using scrolling mode, while retaining paged and vertical-reading navigation.
