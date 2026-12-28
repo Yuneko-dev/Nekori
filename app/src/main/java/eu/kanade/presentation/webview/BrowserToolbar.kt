@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,13 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -56,65 +53,53 @@ internal fun BrowserToolbar(
     onClose: () -> Unit,
     onNavigate: (String) -> Unit,
 ) {
-    if (userTab != null && userTab.window == null && userTab.pendingUrl == null) {
-        TopAppBar(
-            title = { AppBarTitle(stringResource(TDMR.strings.browser_title)) },
-            navigationIcon = {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, stringResource(TDMR.strings.browser_close))
-                }
-            },
-        )
-        return
-    }
-
+    val home = userTab != null && userTab.window == null && userTab.pendingUrl == null
     val popup = userTab != null && userTab.windows.size > 1
     val focusManager = LocalFocusManager.current
-    var editing by remember(tab.id) { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = TopAppBarDefaults.TopAppBarExpandedHeight)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (editing) {
-            IconButton(onClick = { focusManager.clearFocus() }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(MR.strings.action_cancel))
-            }
-        } else {
-            IconButton(onClick = onClose) {
-                val label = if (popup) MR.strings.action_webview_close_tab else TDMR.strings.browser_close
-                Icon(Icons.Outlined.Close, stringResource(label))
-            }
-        }
-        when {
-            userTab == null -> {
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Text(
-                        tab.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        tab.url ?: stringResource(tab.pluginStatus()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    var editing by remember(tab.id, home) { mutableStateOf(false) }
+    TopAppBar(
+        navigationIcon = {
+            if (editing) {
+                IconButton(onClick = { focusManager.clearFocus() }) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(MR.strings.action_cancel))
+                }
+            } else {
+                IconButton(onClick = onClose) {
+                    val label = if (popup) MR.strings.action_webview_close_tab else TDMR.strings.browser_close
+                    Icon(Icons.Outlined.Close, stringResource(label))
                 }
             }
-            else -> BrowserAddressField(
-                tab,
-                userTab,
-                onNavigate,
-                Modifier.weight(1f).padding(end = 8.dp).onFocusChanged { editing = it.isFocused },
-                compact = true,
-            )
-        }
-    }
+        },
+        title = {
+            when {
+                userTab == null -> {
+                    Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+                        Text(
+                            tab.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            tab.url ?: stringResource(tab.pluginStatus()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                home -> AppBarTitle(stringResource(TDMR.strings.browser_title))
+                else -> BrowserAddressField(
+                    tab,
+                    userTab,
+                    onNavigate,
+                    Modifier.fillMaxWidth().padding(end = 8.dp).onFocusChanged { editing = it.isFocused },
+                    compact = true,
+                )
+            }
+        },
+    )
 }
 
 @Composable
