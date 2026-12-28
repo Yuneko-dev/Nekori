@@ -93,7 +93,7 @@ class PluginBrowseInitializationTest {
     private val preferences = SourcePreferences(store)
     private val source = mockk<JsSource>(relaxed = true)
 
-    private fun model(): BrowseSourceViewModel {
+    private fun model(listingQuery: String? = null): BrowseSourceViewModel {
         val sessions = mockk<PluginWorkflowSessions>()
         val lease = mockk<PluginWorkflowSessions.Lease>(relaxed = true)
         every { source.id } returns 42L
@@ -102,7 +102,7 @@ class PluginBrowseInitializationTest {
         every { lease.sessionId } returns "workflow"
         coEvery { sessions.acquire(source, null) } returns lease
         return BrowseSourceViewModel(
-            sourceId = 42, listingQuery = null,
+            sourceId = 42, listingQuery = listingQuery,
             sourceManager = mockk<SourceManager> { every { getOrStub(42) } returns source },
             sourcePreferences = preferences, libraryPreferences = LibraryPreferences(store),
             coverCache = mockk(), getRemoteManga = mockk(), getDuplicateLibraryManga = mockk(),
@@ -117,6 +117,98 @@ class PluginBrowseInitializationTest {
             mangaRepository = mockk(),
             networkToLocalManga = mockk(),
         )
+    }
+
+    @Test
+    fun `incoming keyword uses canonical toolbar state and typing waits for explicit search`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        coEvery { source.readHomepage("workflow") } returns
+            PluginHomepage(persistentListOf(PluginHomepageEntry.Popular))
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+        val model = model(listingQuery = "migration title")
+        try {
+            val loaded = awaitIo { model.state.first { it.pluginInputsReady } }
+            val initialRequest = SubmittedPluginListing.Search("migration title")
+            assertEquals(initialRequest, loaded.pluginBrowse!!.request)
+            assertEquals("migration title", loaded.displayedToolbarQuery)
+            assertNull(loaded.toolbarQuery, "JS toolbar text belongs to canonical plugin state")
+            model.setToolbarQuery("edited title")
+            val edited = model.state.value
+            assertEquals("edited title", edited.displayedToolbarQuery)
+            assertEquals("migration title", edited.pluginBrowse!!.committedQuery)
+            assertEquals(initialRequest, edited.pluginBrowse!!.request)
+            model.search(edited.displayedToolbarQuery)
+            assertEquals(SubmittedPluginListing.Search("edited title"), model.state.value.pluginBrowse!!.request)
+            assertEquals("edited title", model.state.value.displayedToolbarQuery)
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `incoming keyword remains committed while filter drafts exclude unsubmitted toolbar text`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        coEvery { source.readHomepage("workflow") } returns PluginHomepage(persistentListOf())
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+        val model = model(listingQuery = "migration title")
+        try {
+            awaitIo { model.state.first { it.pluginInputsReady } }
+            model.setToolbarQuery("unsent title")
+            model.openFilterDialog()
+            model.updatePluginDraft("raw/#", PluginInputValue.StringValue("selected"))
+            val draft = model.state.value
+            assertEquals("unsent title", draft.displayedToolbarQuery)
+            assertEquals("migration title", draft.pendingQuery)
+            assertEquals(SubmittedPluginListing.Search("migration title"), draft.pluginBrowse!!.request)
+            assertEquals(PluginInputValue.StringValue("selected"), draft.pluginBrowse!!.draftValues["raw/#"])
+
+            model.applyFilters()
+            val applied = model.state.value
+            assertNull(applied.dialog)
+            assertEquals(
+                SubmittedPluginListing.Search(
+                    "migration title",
+                    inputs.values.put("raw/#", PluginInputValue.StringValue("selected")),
+                ),
+                applied.pluginBrowse!!.request,
+            )
+            assertEquals("migration title", applied.displayedToolbarQuery)
+            assertTrue(applied.filters.isEmpty() && applied.pendingFilters.isEmpty())
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `retry after initial homepage failure restores incoming keyword and canonical toolbar`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val homepage = PluginHomepage(persistentListOf(PluginHomepageEntry.Popular))
+        var attempts = 0
+        coEvery { source.readHomepage("workflow") } coAnswers {
+            if (++attempts == 1) throw TimeoutException("transient homepage failure")
+            homepage
+        }
+        coEvery { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") } returns inputs
+        val model = model(listingQuery = "migration title")
+        try {
+            val failed = awaitIo { model.state.first { it.pluginLoadError } }
+            assertFalse(failed.pluginLoading)
+            assertNull(failed.pluginBrowse)
+            assertEquals("migration title", failed.listing.query)
+
+            model.reloadPluginInputs(retryFilters = true)
+            val recovered = awaitIo { model.state.first { it.pluginInputsReady } }
+            assertFalse(recovered.pluginLoadError || recovered.pluginFilterError)
+            assertEquals(SubmittedPluginListing.Search("migration title"), recovered.pluginBrowse!!.request)
+            assertEquals("migration title", recovered.displayedToolbarQuery)
+            coVerify(exactly = 2) { source.readHomepage("workflow") }
+            coVerify(exactly = 1) { source.readInputs(PluginInputSchemaKind.FILTER, "workflow") }
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

@@ -34,7 +34,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Let V3 plugins optionally declare request limits for `ctx.fetch` through the shared API. Apply the first matching URL rule per loaded plugin; dynamic rules use initial effective settings and the resolved base URL, with an app restart required to apply changes. Legacy plugins and unmatched requests remain unpaced.
 - Reset a source’s settings to their defaults without changing shared domain forwarding rules. Show which plugin settings require an app restart. Use consistent text, tag and number dialogs with inline feedback. Display whole numbers without trailing decimals and explain numeric limits in settings and search filters.
 - Add chapter-number range filtering and parallel chapter scanning to entry chapter search, while retaining RE2/J regex safety and full match expansion.
-- Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips.
+- Save optional search text with browse filter presets, preserving filters and query ownership through source initialization in both dialogs and quick chips. Manual source migration supports editable search text, plugin filters and presets, retrying failed source setup, and keeping source session settings when opening entry details.
 - Search within long browse filter groups while keeping selected options visible.
 - Allow selecting duplicate entries and updating their categories directly from the possible-duplicates dialog.
 - Add an optional classic TTS notification with paragraph progress, leaving media controls available to music players.
