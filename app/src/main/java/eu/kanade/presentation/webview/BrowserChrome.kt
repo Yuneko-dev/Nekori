@@ -33,7 +33,7 @@ internal class BrowserChrome(private val window: BrowserWindow) : WebChromeClien
     }
 
     override fun onCloseWindow(view: WebView) {
-        if (window.tab.windows.firstOrNull() !== window) window.tab.closeWindow(window)
+        if (window.tab.windows.firstOrNull() !== window) window.tab.closeWindow(window, closeChildren = false)
     }
 
     override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {

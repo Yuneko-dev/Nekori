@@ -27,6 +27,7 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
@@ -63,6 +64,7 @@ class WebViewViewModel(
         private set
     internal var adBlock by mutableStateOf(preferences.browserAdBlock.get())
         private set
+    private var filterPreparation: Job? = null
 
     init {
         val request = launch.requestToken?.let { token ->
@@ -111,13 +113,9 @@ class WebViewViewModel(
     }
 
     internal fun navigate(tab: BrowserTab, url: String, title: String? = null) {
-        tab.pendingUrl = url
-        viewModelScope.launch {
-            if (adBlock) prepareFilters()
-            if (tab !in tabs || tab.pendingUrl != url) return@launch
-            tab.pendingUrl = null
-            tab.navigate(url, title)
-        }
+        if (tab !in tabs) return
+        tab.requestNavigation(url, title)
+        if (!adBlock || filterPreparation?.isCompleted == true) tab.navigatePending() else prepareFilters()
     }
 
     internal fun changeStrict(enabled: Boolean) {
@@ -129,7 +127,7 @@ class WebViewViewModel(
     internal fun changeAdBlock(enabled: Boolean) {
         preferences.browserAdBlock.set(enabled)
         setFiltering(enabled)
-        if (enabled) viewModelScope.launch { prepareFilters() }
+        if (enabled) prepareFilters() else tabs.forEach(BrowserTab::navigatePending)
     }
 
     private fun setFiltering(enabled: Boolean) {
@@ -137,18 +135,22 @@ class WebViewViewModel(
         tabs.forEach { tab -> tab.windows.forEach { it.filter = enabled } }
     }
 
-    private suspend fun prepareFilters() {
-        try {
-            BrowserAdBlock.prepare(context, network.client, appScope)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            if (e !is Exception && e !is LinkageError) throw e
-            logcat(LogPriority.ERROR, e) { "Browser filters unavailable" }
-            if (adBlock) {
-                setFiltering(false)
-                context.toast(TDMR.strings.browser_filter_error)
+    private fun prepareFilters() {
+        if (filterPreparation?.isActive == true) return
+        filterPreparation = viewModelScope.launch {
+            try {
+                BrowserAdBlock.prepare(context, network.client, appScope)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e !is Exception && e !is LinkageError) throw e
+                logcat(LogPriority.ERROR, e) { "Browser filters unavailable" }
+                if (adBlock) {
+                    setFiltering(false)
+                    context.toast(TDMR.strings.browser_filter_error)
+                }
             }
+            tabs.forEach(BrowserTab::navigatePending)
         }
     }
 

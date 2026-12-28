@@ -19,15 +19,24 @@ internal class BrowserTab(
     val id = UUID.randomUUID().toString()
     val windows = mutableStateListOf<BrowserWindow>()
     val window get() = windows.lastOrNull()
-    var pendingUrl by mutableStateOf<String?>(null)
+    private class Navigation(val target: BrowserWindow?, val url: String, val title: String?)
+    private var pending by mutableStateOf<Navigation?>(null)
+    val pendingUrl get() = pending?.url
     var desktop by mutableStateOf(false)
         private set
     var storageOrigin: String? = null
     var saveStorage: ((String) -> Unit)? = null
 
-    fun navigate(url: String, title: String?) {
-        val target = window ?: BrowserWindow(this, storageOrigin, title).also { windows.add(it) }
-        target.load(url)
+    fun requestNavigation(url: String, title: String?) {
+        pending = Navigation(window, url, title)
+    }
+
+    fun navigatePending() {
+        val request = pending ?: return
+        pending = null
+        if (request.target !== window) return
+        val target = request.target ?: BrowserWindow(this, storageOrigin, request.title).also { windows.add(it) }
+        target.load(request.url)
     }
 
     fun changeDesktop(enabled: Boolean) {
@@ -50,14 +59,16 @@ internal class BrowserTab(
         child.load(url)
     }
 
-    fun closeWindow(target: BrowserWindow) {
+    fun closeWindow(target: BrowserWindow, closeChildren: Boolean = true) {
         val index = windows.indexOf(target)
         if (index == -1) return
-        while (windows.size > index) windows.removeAt(windows.lastIndex).close()
+        val last = if (closeChildren) windows.lastIndex else index
+        for (i in last downTo index) windows.removeAt(i).close()
         window?.applyDesktop()
     }
 
     fun close() {
+        pending = null
         windows.firstOrNull()?.let(::closeWindow)
     }
 }

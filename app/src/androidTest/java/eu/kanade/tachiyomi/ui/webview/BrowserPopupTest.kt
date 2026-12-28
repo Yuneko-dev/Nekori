@@ -37,6 +37,27 @@ class BrowserPopupTest {
     }
 
     @Test
+    fun closingBackgroundPopupKeepsForegroundDocument() {
+        BrowserTestPages().use { pages ->
+            BrowserTestUi(pages.url("/parent")).use { browser ->
+                val parent = browser.page("/parent")
+                browser.tap(parent, "popup")
+                val middle = browser.page("/child")
+                browser.evaluate(middle, "document.getElementById('popup').onclick=()=>window.open('/top')")
+                browser.tap(middle, "popup")
+                val top = browser.page("/top")
+                browser.evaluate(top, "document.getElementById('draft').value='unsaved'; window.opener.close()")
+                browser.ui.awaitJs(top, "window.opener === null || window.opener.closed")
+                assertSame(top, browser.page("/top"))
+                assertEquals("unsaved", browser.string(top, "document.getElementById('draft').value"))
+                browser.evaluate(top, "window.close()")
+                assertSame(parent, browser.page("/parent"))
+                assertEquals(1, pages.requests("/top").size)
+            }
+        }
+    }
+
+    @Test
     fun strictRequiresDecisionAndOpensOnlyTheDisplayedDestinationOnce() {
         BrowserTestPages().use { pages ->
             BrowserTestUi(pages.url("/parent"), strict = true).use { browser ->
