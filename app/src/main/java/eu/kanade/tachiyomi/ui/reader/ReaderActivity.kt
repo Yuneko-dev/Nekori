@@ -89,6 +89,7 @@ import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.reader.settings.novelScrollbarMode
 import eu.kanade.presentation.theme.CoverBasedTheme
+import eu.kanade.presentation.webview.PluginWebViewNotice
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -742,6 +743,7 @@ class ReaderActivity : BaseActivity() {
                         onOpenChapterDrawer = openChapterDrawer,
                         ttsOverlayBottomPadding = ttsOverlayBottomPadding,
                     )
+                    PluginWebViewNotice(Modifier.align(Alignment.BottomCenter))
 
                     if (isNovelMode && !readerChromeVisible && novelStatusBarEnabled) {
                         val chapter = state.novelVisibleChapter ?: state.currentChapter?.chapter

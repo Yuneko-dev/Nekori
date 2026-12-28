@@ -12,6 +12,7 @@ import org.json.JSONObject
 internal class PluginWebViewBackend(
     private val context: Context,
     private val defaultUserAgent: () -> String,
+    private val maxPages: () -> Int,
     private val closed: (String, String, String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -31,16 +32,24 @@ internal class PluginWebViewBackend(
             "WEBVIEW_UNSUPPORTED: Web messaging is required"
         }
         require(id.isNotBlank() && !pages.containsKey(id)) { "Invalid or duplicate WebView id" }
-        check(pages.size < 4) { "WEBVIEW_LIMIT: Too many plugin WebViews" }
-        pages[id] = PluginWebViewPage(
+        check(pages.size < maxPages().coerceAtLeast(1)) { "WEBVIEW_LIMIT: Too many plugin WebViews" }
+        val page = PluginWebViewPage(
             context,
             options.getString("bootstrap"),
             options.optString("userAgent").ifBlank(defaultUserAgent),
             if (options.isNull("navigationOrigin")) null else options.getString("navigationOrigin"),
+            PluginWebViewSession(id, options.getString("pluginId"), options.getString("pluginName")),
         ) { code, message ->
-            pages.remove(id)?.close()
-            closed(id, code, message)
+            pages.remove(id)?.let {
+                try {
+                    closed(id, code, message)
+                } finally {
+                    it.close()
+                }
+            }
         }
+        pages[id] = page
+        if (options.getBoolean("interactive")) PluginWebViewSessions.register(page.ui)
     }
 
     suspend fun command(id: String, command: JSONObject): String? =

@@ -1,436 +1,182 @@
 package eu.kanade.presentation.webview
 
-import android.content.pm.ApplicationInfo
-import android.graphics.Bitmap
-import android.os.Message
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import cafe.adriel.voyager.core.stack.mutableStateStackOf
-import com.kevinnzou.web.AccompanistWebChromeClient
-import com.kevinnzou.web.AccompanistWebViewClient
-import com.kevinnzou.web.LoadingState
-import com.kevinnzou.web.WebContent
-import com.kevinnzou.web.WebView
-import com.kevinnzou.web.WebViewNavigator
-import com.kevinnzou.web.WebViewState
-import eu.kanade.presentation.components.AppBar
-import eu.kanade.presentation.components.AppBarActions
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.tachiyomi.BuildConfig
-import eu.kanade.tachiyomi.util.system.getHtml
-import eu.kanade.tachiyomi.util.system.setDefaultSettings
-import eu.kanade.tachiyomi.util.system.setUserAgent
+import eu.kanade.tachiyomi.jsruntime.PluginWebViewSessions
+import eu.kanade.tachiyomi.ui.webview.BrowserLaunch
+import eu.kanade.tachiyomi.ui.webview.WebViewViewModel
+import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.launch
-import logcat.LogPriority
-import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
-import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
-import mihon.icons.materialsymbols.rounded.Close
-import mihon.icons.materialsymbols.rounded.TabClose
-import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 
-class WebViewWindow(webContent: WebContent, val navigator: WebViewNavigator) {
-    var state by mutableStateOf(WebViewState(webContent))
-
-    /**
-     * URL this window is showing. Per window, like the page title it sits next to in the app bar:
-     * closing a popup has to put the parent's URL back, which one shared value cannot do.
-     */
-    var currentUrl by mutableStateOf((webContent as? WebContent.Url)?.url)
-    var popupMessage: Message? = null
-        private set
-    var webView: WebView? = null
-
-    constructor(popupMessage: Message, navigator: WebViewNavigator) : this(WebContent.NavigatorOnly, navigator) {
-        this.popupMessage = popupMessage
-    }
-}
-
 @Composable
-fun WebViewScreenContent(
-    onNavigateUp: () -> Unit,
-    initialTitle: String?,
-    url: String,
-    defaultUserAgentProvider: () -> String,
-    onShare: (String) -> Unit,
-    onOpenInBrowser: (String) -> Unit,
-    onClearCookies: (String) -> Unit,
-    headers: Map<String, String> = emptyMap(),
-    onUrlChange: (String) -> Unit = {},
-    saveWebStorage: Boolean = false,
-    onWebStorageSnapshot: (String) -> Unit = {},
-) {
-    val coroutineScope = rememberCoroutineScope()
-
-    val windowStack = remember {
-        mutableStateStackOf(
-            WebViewWindow(
-                WebContent.Url(url = url, additionalHttpHeaders = headers),
-                WebViewNavigator(coroutineScope),
-            ),
-        )
-    }
-
-    val currentWindow = windowStack.lastItemOrNull!!
-    val navigator = currentWindow.navigator
-
-    val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-
-    val currentUrl = currentWindow.currentUrl ?: url
-    var showCloudflareHelp by remember { mutableStateOf(false) }
-    var isActive by remember { mutableStateOf(true) }
-    val currentSaveWebStorage by rememberUpdatedState(saveWebStorage)
-    val currentOnWebStorageSnapshot by rememberUpdatedState(onWebStorageSnapshot)
-
-    fun captureWebStorage(webView: WebView?) {
-        if (!currentSaveWebStorage || webView == null) return
-        webView.evaluateJavascript(WEB_STORAGE_SNAPSHOT_SCRIPT) { result ->
-            if (!result.isNullOrBlank() && result != "null") {
-                currentOnWebStorageSnapshot(result)
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { isActive = false }
-    }
-
-    val headersHost = remember { url.toUri().host }
-
-    // Reports whatever URL is on screen, closing a popup included. Calling this from the client
-    // callbacks instead would leave the assist URL behind on a window switch, since no callback
-    // fires for one.
-    LaunchedEffect(currentUrl) { onUrlChange(currentUrl) }
-
-    val webClient = remember {
-        object : AccompanistWebViewClient() {
-            // One client serves every window, so attribute the event to the window that owns the
-            // reporting WebView rather than to whichever window happens to be on top.
-            private fun windowFor(view: WebView) = windowStack.items.find { it.webView == view }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                url?.let { windowFor(view)?.currentUrl = it }
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                super.onPageFinished(view, url)
-                captureWebStorage(view)
-                scope.launch {
-                    val html = view.getHtml()
-                    showCloudflareHelp = "window._cf_chl_opt" in html || "Ray ID is" in html
-                }
-            }
-
-            override fun doUpdateVisitedHistory(
-                view: WebView,
-                url: String?,
-                isReload: Boolean,
-            ) {
-                super.doUpdateVisitedHistory(view, url, isReload)
-                url?.let { windowFor(view)?.currentUrl = it }
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?,
-            ): Boolean {
-                val url = request?.url?.toString() ?: return false
-
-                // Ignore intents urls
-                if (url.startsWith("intent://")) return true
-
-                // Only send source headers to the source itself
-                if (request.url.host != headersHost) return false
-
-                // Only open valid web urls
-                if (url.startsWith("http") || url.startsWith("https")) {
-                    if (url != view?.url) {
-                        view?.loadUrl(url, headers)
-                        return true
-                    }
-                }
-
-                return false
-            }
-
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                // Not handling it kills the app along with the page
-                logcat(LogPriority.ERROR) {
-                    "WebView renderer gone: crashed=${detail.didCrash()}, " +
-                        "priority=${detail.rendererPriorityAtExit()}, url=${windowFor(view)?.currentUrl ?: url}"
-                }
-                view.context.toast(MR.strings.information_webview_crashed, Toast.LENGTH_LONG)
-                onNavigateUp()
-                return true
-            }
-        }
-    }
-
-    val webChromeClient = remember {
-        object : AccompanistWebChromeClient() {
-            override fun onCreateWindow(
-                view: WebView,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message,
-            ): Boolean {
-                // if it wasn't initiated by a user gesture, we should ignore it like a normal browser would
-                if (isUserGesture) {
-                    windowStack.push(WebViewWindow(resultMsg, WebViewNavigator(coroutineScope)))
-                    return true
-                }
-                return false
-            }
-
-            override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-                if (!isActive) {
-                    result.confirm()
-                    return true
-                }
-                return super.onJsAlert(view, url, message, result)
-            }
-
-            override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-                if (!isActive) {
-                    result.cancel()
-                    return true
-                }
-                return super.onJsConfirm(view, url, message, result)
-            }
-
-            override fun onJsPrompt(
-                view: WebView,
-                url: String?,
-                message: String?,
-                defaultValue: String?,
-                result: JsPromptResult,
-            ): Boolean {
-                if (!isActive) {
-                    result.cancel()
-                    return true
-                }
-                return super.onJsPrompt(view, url, message, defaultValue, result)
-            }
-        }
-    }
-
-    fun initializePopup(webView: WebView, message: Message): WebView {
-        val transport = message.obj as WebView.WebViewTransport
-        transport.webView = webView
-        message.sendToTarget()
-        return webView
-    }
-
-    val popState: () -> Unit = {
-        captureWebStorage(currentWindow.webView)
-        if (windowStack.size == 1) {
+fun WebViewScreenContent(launch: BrowserLaunch, onNavigateUp: () -> Unit, onUrlChange: (String?) -> Unit) {
+    val context = LocalContext.current
+    if (!remember { WebViewUtil.supportsWebView(context) }) {
+        LaunchedEffect(Unit) {
+            context.toast(MR.strings.information_webview_required, Toast.LENGTH_LONG)
             onNavigateUp()
-        } else {
-            windowStack.pop()
         }
+        return
+    }
+    val browser = assistedMetroViewModel<WebViewViewModel, WebViewViewModel.Factory> { create(launch) }
+    val sessions by PluginWebViewSessions.sessions.collectAsStateWithLifecycle()
+    val plugin = sessions.find { it.id == browser.selected }
+    val tab = browser.current
+    if (tab == null && plugin == null) {
+        LaunchedEffect(browser.selected) { browser.selectRemaining() }
+        return
     }
 
-    BackHandler(windowStack.size > 1, popState)
+    val window = tab?.window
+    val popup = tab != null && tab.windows.size > 1
+    val url = window?.url ?: tab?.pendingUrl
+    val newTab = stringResource(TDMR.strings.browser_new_tab)
+    fun BrowserTab.item() = BrowserTabItem(
+        id,
+        this.window?.title ?: newTab,
+        this.window?.url ?: pendingUrl,
+        favicon = this.window?.favicon,
+    )
+    val pluginItems = sessions.map {
+        BrowserTabItem(it.id, it.pluginName, it.url, it.showRequestToken != null, it.visible)
+    }
+    val item = tab?.item() ?: pluginItems.first { it.id == plugin?.id }
+    var showTabs by remember { mutableStateOf(false) }
+    var confirmClose by remember { mutableStateOf(false) }
+    LaunchedEffect(url) { onUrlChange(url) }
+    LaunchedEffect(Unit) { if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true) }
 
+    fun close() {
+        when {
+            popup && window != null -> tab?.closeWindow(window)
+            browser.tabs.size > 1 -> confirmClose = true
+            else -> onNavigateUp()
+        }
+    }
+    fun back() {
+        if (window?.view?.canGoBack() == true) window.view.goBack() else close()
+    }
+
+    val tabsButton: @Composable () -> Unit = {
+        BrowserTabsButton(browser.tabs.size + sessions.size, pluginItems.count { it.requested }) { showTabs = true }
+    }
+    val navigate: (String) -> Unit = { if (tab != null) browser.navigate(tab, it) }
     Scaffold(
+        modifier = Modifier.imePadding(),
         topBar = {
-            Box {
-                Column {
-                    AppBar(
-                        title = currentWindow.state.pageTitle ?: initialTitle,
-                        subtitle = currentUrl,
-                        navigateUp = popState,
-                        navigationIcon = MaterialSymbols.Rounded.Close,
-                        actions = {
-                            AppBarActions(
-                                listOf(
-                                    AppBar.Action(
-                                        title = stringResource(MR.strings.action_webview_back),
-                                        icon = MaterialSymbols.AutoMirroredRounded.ArrowBack,
-                                        onClick = {
-                                            if (navigator.canGoBack) {
-                                                navigator.navigateBack()
-                                            }
-                                        },
-                                        enabled = navigator.canGoBack,
-                                    ),
-                                    AppBar.Action(
-                                        title = stringResource(MR.strings.action_webview_forward),
-                                        icon = MaterialSymbols.AutoMirroredRounded.ArrowForward,
-                                        onClick = {
-                                            if (navigator.canGoForward) {
-                                                navigator.navigateForward()
-                                            }
-                                        },
-                                        enabled = navigator.canGoForward,
-                                    ),
-                                    AppBar.OverflowAction(
-                                        title = stringResource(MR.strings.action_webview_refresh),
-                                        onClick = { navigator.reload() },
-                                    ),
-                                    AppBar.OverflowAction(
-                                        title = stringResource(MR.strings.action_share),
-                                        onClick = { onShare(currentUrl) },
-                                    ),
-                                    AppBar.OverflowAction(
-                                        title = stringResource(MR.strings.action_open_in_browser),
-                                        onClick = { onOpenInBrowser(currentUrl) },
-                                    ),
-                                    AppBar.OverflowAction(
-                                        title = stringResource(MR.strings.pref_clear_cookies),
-                                        onClick = { onClearCookies(currentUrl) },
-                                    ),
-                                ).toMutableList().apply {
-                                    if (windowStack.size > 1) {
-                                        add(
-                                            0,
-                                            AppBar.Action(
-                                                title = stringResource(MR.strings.action_webview_close_tab),
-                                                icon = MaterialSymbols.Rounded.TabClose,
-                                                onClick = popState,
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
+            Column(Modifier.statusBarsPadding()) {
+                BrowserToolbar(item, tab, ::close, navigate)
+                if (window?.cloudflare == true) {
+                    val uriHandler = LocalUriHandler.current
+                    WarningBanner(
+                        textRes = MR.strings.information_cloudflare_help,
+                        modifier = Modifier.clickable {
+                            uriHandler.openUri("https://nekori.yuneko.dev/docs/guides/troubleshooting/#cloudflare")
                         },
                     )
-
-                    if (showCloudflareHelp) {
-                        Surface(
-                            modifier = Modifier.padding(8.dp),
-                        ) {
-                            WarningBanner(
-                                textRes = MR.strings.information_cloudflare_help,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable {
-                                        uriHandler.openUri(
-                                            "https://nekori.yuneko.dev/docs/guides/troubleshooting/#cloudflare",
-                                        )
-                                    },
-                            )
-                        }
-                    }
                 }
-                when (val loadingState = currentWindow.state.loadingState) {
-                    is LoadingState.Initializing -> LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter),
-                    )
-                    is LoadingState.Loading -> LinearProgressIndicator(
-                        progress = { loadingState.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter),
-                    )
-                    else -> {}
+                if (plugin?.loading == true || tab?.pendingUrl != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (window != null && window.progress < 100) {
+                    LinearProgressIndicator(progress = { window.progress / 100f }, modifier = Modifier.fillMaxWidth())
                 }
             }
         },
-    ) { contentPadding ->
-        // We need to key the WebView composable to the window object since simply updating the WebView composable will
-        // not cause it to re-invoke the WebView factory and render the new current window's WebView. This lets us
-        // completely reset the WebView composable when the current window switches.
-        key(currentWindow) {
-            WebView(
-                state = currentWindow.state,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding),
-                navigator = navigator,
-                onCreated = { webView ->
-                    webView.setDefaultSettings()
-
-                    // Debug mode (chrome://inspect/#devices)
-                    if (BuildConfig.DEBUG &&
-                        0 != webView.context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE
-                    ) {
-                        WebView.setWebContentsDebuggingEnabled(true)
-                    }
-
-                    webView.setUserAgent(defaultUserAgentProvider())
-                },
-                onDispose = { webView ->
-                    captureWebStorage(webView)
-                    val window = windowStack.items.find { it.webView == webView }
-                    if (window == null) {
-                        // If we couldn't find any window on the stack that owns this WebView, it means that we can
-                        // safely dispose of it because the window containing it has been closed.
-                        webView.destroy()
-                    } else {
-                        // The composable is being disposed but the WebView object is not.
-                        // When the WebView element is recomposed, we will want the WebView to resume from its state
-                        // before it was unmounted, we won't want it to reset back to its original target.
-                        window.state.content = WebContent.NavigatorOnly
-                    }
-                },
-                client = webClient,
-                chromeClient = webChromeClient,
-                factory = { context ->
-                    currentWindow.webView
-                        ?: WebView(context).also { webView ->
-                            currentWindow.webView = webView
-                            currentWindow.popupMessage?.let {
-                                initializePopup(webView, it)
-                            }
-                        }
-                },
-            )
+        bottomBar = { if (!WindowInsets.isImeVisible) BrowserNavigationBar(browser, ::back, tabsButton) },
+        snackbarHost = { PluginWebViewNotice { browser.select(it.id, it.showRequestToken) } },
+    ) { padding ->
+        if (popup || window?.canGoBack == true || browser.tabs.size > 1) BackHandler(onBack = ::back)
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            when {
+                plugin != null -> key(plugin.id) { PluginWebViewContent(plugin, browser) }
+                window != null -> key(window) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { FrameLayout(it).also(window::attach) },
+                        onRelease = window::detach,
+                    )
+                }
+                tab != null && url == null -> BrowserStartPage(item, tab, navigate)
+            }
         }
     }
-}
 
-private const val WEB_STORAGE_SNAPSHOT_SCRIPT = """
-    (() => {
-      const copy = storage => {
-        const result = {};
-        for (let index = 0; index < storage.length; index += 1) {
-          const key = storage.key(index);
-          result[key] = storage.getItem(key);
-        }
-        return result;
-      };
-      return {
-        localStorage: copy(window.localStorage),
-        sessionStorage: copy(window.sessionStorage),
-      };
-    })()
-"""
+    if (confirmClose) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Text(stringResource(TDMR.strings.browser_close_tabs, browser.tabs.size)) },
+            text = { Text(stringResource(TDMR.strings.browser_close_tabs_message)) },
+            confirmButton = {
+                TextButton(onClick = onNavigateUp) { Text(stringResource(MR.strings.action_close)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClose = false }) { Text(stringResource(MR.strings.action_cancel)) }
+            },
+        )
+    }
+    window?.link?.let { BrowserLinkMenu(window, it) }
+    if (showTabs) {
+        BrowserTabsSheet(
+            userTabs = browser.tabs.map { it.item() },
+            pluginTabs = pluginItems,
+            selectedId = browser.selected,
+            onSelect = { id -> browser.select(id, sessions.find { it.id == id }?.showRequestToken) },
+            onClose = browser::close,
+            onNewTab = { browser.newTab() },
+            onDismiss = { showTabs = false },
+        )
+    }
+    window?.proposal?.let { proposal ->
+        AlertDialog(
+            onDismissRequest = window.blocker::invalidate,
+            title = { Text(stringResource(TDMR.strings.browser_popup_blocked)) },
+            text = { Text(proposal.url, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(onClick = { proposal.consume()?.let(window.tab::openApproved) }) {
+                    Text(stringResource(TDMR.strings.action_open_external_link))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = window.blocker::invalidate) { Text(stringResource(TDMR.strings.browser_deny)) }
+            },
+        )
+    }
+}

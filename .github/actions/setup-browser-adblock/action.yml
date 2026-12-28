@@ -1,0 +1,9 @@
+name: Set up browser adblock Rust
+description: Install the toolchain and Android targets pinned with the JNI engine
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Rust toolchain
+      shell: bash
+      working-directory: app/tools/browser-adblock
+      run: rustup show active-toolchain

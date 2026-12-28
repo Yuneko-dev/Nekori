@@ -713,6 +713,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.domain_forwarding_summary),
                     onClick = { navigator.push(DomainForwardingScreen) },
                 ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = networkPreferences.pluginWebViewLimit,
+                    entries = (1..8).associateWith { it.toString() },
+                    title = stringResource(TDMR.strings.browser_plugin_limit),
+                ),
                 // TODO(hostPermissions): make this writable only when the optional checks are ready.
                 // No persisted value yet: restores/imports must not enable this unfinished feature.
                 Preference.PreferenceItem.TextPreference(

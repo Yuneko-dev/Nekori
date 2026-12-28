@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.discord.DiscordSecureStore
 import eu.kanade.tachiyomi.discord.SensitiveContentPolicy
 import eu.kanade.tachiyomi.jsruntime.JsRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.NetworkPreferences
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,10 +78,12 @@ object AppBindings {
     fun providesJsRuntime(
         context: Context,
         networkHelper: NetworkHelper,
+        networkPreferences: NetworkPreferences,
     ): JsRuntime = JsRuntime(
         context = context,
         networkClient = networkHelper.jsPluginClient,
         userAgentProvider = networkHelper::defaultUserAgentProvider,
+        webViewLimit = networkPreferences.pluginWebViewLimit::get,
     )
 
     @Provides

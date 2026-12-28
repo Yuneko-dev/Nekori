@@ -23,10 +23,11 @@ import java.security.SecureRandom
 internal class NativeHostApiModule(
     reactContext: ReactApplicationContext,
     private val userAgentProvider: () -> String,
+    webViewLimit: () -> Int,
 ) : ReactContextBaseJavaModule(reactContext), TurboModule {
 
     private val pluginStorage = PluginStorage(reactContext)
-    private val webViews = PluginWebViewBackend(reactContext, userAgentProvider) { id, code, message ->
+    private val webViews = PluginWebViewBackend(reactContext, userAgentProvider, webViewLimit) { id, code, message ->
         mEventEmitterCallback?.invoke(
             "onWebViewClosed",
             Arguments.createMap().apply {

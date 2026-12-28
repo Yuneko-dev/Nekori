@@ -1,21 +1,14 @@
 package eu.kanade.tachiyomi.ui.webview
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.webview.WebViewScreenContent
 
 class WebViewScreen(
-    private val url: String,
+    private val url: String? = null,
     private val initialTitle: String? = null,
     private val sourceId: Long? = null,
 ) : Screen(), AssistContentScreen {
@@ -27,28 +20,10 @@ class WebViewScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val context = LocalContext.current
-        val viewModel = assistedMetroViewModel<WebViewViewModel, WebViewViewModel.Factory> {
-            create(sourceId)
-        }
-        var saveWebStorage by remember { mutableStateOf(false) }
-
-        LaunchedEffect(viewModel) {
-            saveWebStorage = viewModel.usesPluginWebStorage()
-        }
-
         WebViewScreenContent(
+            launch = BrowserLaunch(url, initialTitle, sourceId),
             onNavigateUp = { navigator.pop() },
-            initialTitle = initialTitle,
-            url = url,
-            headers = viewModel.headers,
-            defaultUserAgentProvider = viewModel::defaultUserAgentProvider,
             onUrlChange = { assistUrl = it },
-            onShare = { viewModel.shareWebpage(context, it) },
-            onOpenInBrowser = { viewModel.openInBrowser(context, it) },
-            onClearCookies = viewModel::clearCookies,
-            saveWebStorage = saveWebStorage,
-            onWebStorageSnapshot = viewModel::savePluginWebStorage,
         )
     }
 }

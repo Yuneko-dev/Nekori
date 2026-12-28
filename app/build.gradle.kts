@@ -153,6 +153,55 @@ abstract class PrepareDevToolsAssets @Inject constructor(
     }
 }
 
+abstract class BuildBrowserAdBlock @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:org.gradle.api.tasks.Input
+    abstract val abis: org.gradle.api.provider.Property<String>
+
+    @get:org.gradle.api.tasks.Input
+    abstract val ndkVersion: org.gradle.api.provider.Property<String>
+
+    @get:org.gradle.api.tasks.Input
+    abstract val offline: org.gradle.api.provider.Property<Boolean>
+
+    @get:Internal
+    abstract val ndkDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val workingDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val jniDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val assetsDirectory: DirectoryProperty
+
+    @get:LocalState
+    abstract val cargoTargetDirectory: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val root = workingDirectory.get().asFile
+        execOperations.exec {
+            workingDir(root)
+            commandLine(
+                "node", root.resolve("build.mjs").absolutePath,
+                "--ndk", ndkDirectory.get().asFile.absolutePath,
+                "--abis", abis.get(),
+                "--jni", jniDirectory.get().asFile.absolutePath,
+                "--assets", assetsDirectory.get().asFile.absolutePath,
+                "--target", cargoTargetDirectory.get().asFile.absolutePath,
+            )
+            if (offline.get()) args("--offline")
+        }
+    }
+}
+
 plugins {
     alias(mihonx.plugins.android.application)
     alias(mihonx.plugins.compose)
@@ -200,6 +249,32 @@ if (Config.includeTelemetry) {
 }
 
 val supportedAbis = providers.gradleProperty("reactNativeArchitectures").get().split(",")
+
+val buildBrowserAdBlock = tasks.register<BuildBrowserAdBlock>("buildBrowserAdBlock") {
+    val nativeDirectory = layout.projectDirectory.dir("tools/browser-adblock")
+    sources.from(
+        fileTree(nativeDirectory) {
+            include(
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                "*.mjs",
+                "lists.lock.json",
+                "src/**",
+                "license-notices/**",
+            )
+        },
+    )
+    sources.from(fileTree(layout.projectDirectory.dir("src/main/assets/browser-adblock")))
+    abis.set(supportedAbis.joinToString(","))
+    ndkVersion.set(mihonx.versions.android.ndk)
+    offline.set(gradle.startParameter.isOffline)
+    ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+    workingDirectory.set(nativeDirectory)
+    jniDirectory.set(layout.buildDirectory.dir("generated/browser-adblock/jniLibs"))
+    assetsDirectory.set(layout.buildDirectory.dir("generated/browser-adblock/assets"))
+    cargoTargetDirectory.set(layout.buildDirectory.dir("browser-adblock/target"))
+}
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val localPropertiesFile = rootProject.file("local.properties")
@@ -533,7 +608,6 @@ dependencies {
     implementation(libs.bundles.voyager)
     implementation(libs.composeMaterialMotion)
     implementation(libs.swipe)
-    implementation(libs.composeWebview)
     implementation(libs.composeGrid)
     implementation(libs.reorderable)
     implementation(libs.bundles.markdown)
@@ -677,6 +751,8 @@ androidComponents {
 
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(prepareDevToolsAssets) { it.outputDir }
+        variant.sources.assets?.addGeneratedSourceDirectory(buildBrowserAdBlock) { it.assetsDirectory }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildBrowserAdBlock) { it.jniDirectory }
         // Override RN's global pickFirsts so they cannot re-include x86 in universal APKs.
         variant.packaging.jniLibs.pickFirsts.set(
             supportedAbis.flatMap { abi ->

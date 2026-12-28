@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",
-    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#844732a38b3c96e1d5f4e7040590cffe3a782aed&path:/packages/api",
+    "@nekori/api": "git+https://github.com/Yuneko-dev/NekoriAPI.git#440a5efac1447cd20b46ee17909132a4544fcc08&path:/packages/api",
     "react": "19.3.1",
     "react-native": "0.89.1",
     "react-native-nitro-buffer": "0.4.1",

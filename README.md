@@ -60,6 +60,22 @@ This list describes the current source tree, including unreleased work. See the
 * Plugin updates, repository details, content type labels and optional chapter thumbnails where provided.
 * Plugins can use the app's user agent and cookies, standard `fetch` and a dedicated Android WebView.
 
+**Browser**
+
+* Open **Internal browser** from **More** or **Open in WebView**. Enter an HTTP(S) address or
+  submit a search to Google. Tap the site address to edit the full URL. Search text stays on the
+  device until you submit it. Long-press a link to open it in a new or background tab, copy it or
+  share it. Desktop mode applies to one tab and its pop-ups. Closing Browser discards its user
+  tabs and asks for confirmation when two or more would close.
+* Plugin pages appear in a separate tab group. A plugin's interaction request offers **Open** without
+  switching screens automatically. The plugin can still read and control its page while you view it.
+  Leaving Browser hides the page, while closing its plugin tab cancels that task.
+* Optional Strict mode blocks website popups and offers **Open** or **Deny** for captured links.
+  Ad blocking uses bundled EasyList and ABPVN filters. These controls apply only to user tabs and
+  their child windows, with no separate cookie profile or saved browsing session.
+* Set the simultaneous plugin WebView limit in **Advanced → Network**, from 1 to 8, with a default
+  of 4. Hidden plugin reads also count. Lowering the limit affects new pages.
+
 **Reader**
 
 * Scroll continuously or turn pages. Browse chapter lists by volume or source page, and open the chapter drawer while reading.

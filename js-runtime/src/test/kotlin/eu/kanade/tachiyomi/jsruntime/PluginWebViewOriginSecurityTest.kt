@@ -37,7 +37,7 @@ import org.robolectric.annotation.Implements
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], shadows = [ShadowWebViewFeature::class, ShadowWebViewCompat::class])
 class PluginWebViewOriginSecurityTest {
-    private val backend = PluginWebViewBackend(RuntimeEnvironment.getApplication(), { "TestUA" }) { _, _, _ -> }
+    private val backend = PluginWebViewBackend(RuntimeEnvironment.getApplication(), { "TestUA" }, { 4 }) { _, _, _ -> }
     private val view get() = checkNotNull(ShadowWebViewCompat.view)
     private val client get() = Shadows.shadowOf(view).webViewClient
 
@@ -58,6 +58,8 @@ class PluginWebViewOriginSecurityTest {
         val data = "data:text/html,%3Cp%3Ehello%3C/p%3E"
         assertNull(client.shouldInterceptRequest(view, request(data)))
         client.onPageStarted(view, data, null)
+        assertNull(PluginWebViewSessions.sessions.value.single().url)
+        assertEquals("Source", PluginWebViewSessions.sessions.value.single().pluginName)
         assertFalse(client.shouldOverrideUrlLoading(view, request("https://other.test/")))
         completeDocument("https://base.test")
         assertEquals("""{"status":0}""", pending.await())
@@ -107,7 +109,11 @@ class PluginWebViewOriginSecurityTest {
     }
 
     private fun withPage(origin: String? = null, test: suspend CoroutineScope.() -> Unit) = runBlocking {
-        backend.open("page", JSONObject().put("bootstrap", "boot()").put("navigationOrigin", origin))
+        backend.open(
+            "page",
+            JSONObject().put("bootstrap", "boot()").put("navigationOrigin", origin)
+                .put("pluginId", "source").put("pluginName", "Source").put("interactive", origin == null),
+        )
         backend.command("page", JSONObject().put("kind", "addInitScript").put("script", "init()"))
         withTimeout(5_000, test)
     }

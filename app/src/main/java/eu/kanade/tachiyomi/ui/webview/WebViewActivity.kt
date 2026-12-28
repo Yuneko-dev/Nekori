@@ -5,36 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
-import dev.zacsweers.metro.Inject
 import eu.kanade.presentation.webview.WebViewScreenContent
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.jsplugin.source.JsSource
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
-import eu.kanade.tachiyomi.util.system.WebViewUtil
-import eu.kanade.tachiyomi.util.system.openInBrowser
-import eu.kanade.tachiyomi.util.system.toShareIntent
-import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
-import mihon.app.di.appGraph
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.source.service.SourceManager
-import tachiyomi.i18n.MR
 
 class WebViewActivity : BaseActivity() {
-
-    @Inject private lateinit var sourceManager: SourceManager
-
-    @Inject private lateinit var network: NetworkHelper
-
     private var assistUrl: String? = null
 
     init {
@@ -42,7 +19,6 @@ class WebViewActivity : BaseActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        appGraph.inject(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
                 OVERRIDE_TRANSITION_OPEN,
@@ -55,39 +31,14 @@ class WebViewActivity : BaseActivity() {
         }
         super.onCreate(savedInstanceState)
 
-        if (!WebViewUtil.supportsWebView(this)) {
-            toast(MR.strings.information_webview_required, Toast.LENGTH_LONG)
-            finish()
-            return
-        }
-
-        val url = intent.extras?.getString(URL_KEY) ?: return
-        assistUrl = url
-
-        val source = sourceManager.get(intent.extras!!.getLong(SOURCE_KEY))
-        val headers = emptyMap<String, String>().withDefaultUserAgent(network.defaultUserAgentProvider())
-
+        val launch = BrowserLaunch(
+            url = intent.getStringExtra(URL_KEY),
+            title = intent.getStringExtra(TITLE_KEY),
+            sourceId = intent.extras?.takeIf { it.containsKey(SOURCE_KEY) }?.getLong(SOURCE_KEY),
+            requestToken = intent.extras?.takeIf { it.containsKey(REQUEST_KEY) }?.getLong(REQUEST_KEY),
+        )
         setComposeContent {
-            var saveWebStorage by remember { mutableStateOf(false) }
-            LaunchedEffect(source) {
-                saveWebStorage = (source as? JsSource)?.usesWebStorage() == true
-            }
-
-            WebViewScreenContent(
-                onNavigateUp = { finish() },
-                initialTitle = intent.extras?.getString(TITLE_KEY),
-                url = url,
-                headers = headers,
-                defaultUserAgentProvider = network::defaultUserAgentProvider,
-                onUrlChange = { assistUrl = it },
-                onShare = this::shareWebpage,
-                onOpenInBrowser = this::openInBrowser,
-                onClearCookies = this::clearCookies,
-                saveWebStorage = saveWebStorage,
-                onWebStorageSnapshot = { snapshot ->
-                    (source as? JsSource)?.saveWebStorageSnapshot(snapshot)
-                },
-            )
+            WebViewScreenContent(launch, onNavigateUp = { finish() }, onUrlChange = { assistUrl = it })
         }
     }
 
@@ -110,35 +61,22 @@ class WebViewActivity : BaseActivity() {
         }
     }
 
-    private fun shareWebpage(url: String) {
-        try {
-            startActivity(url.toUri().toShareIntent(this, type = "text/plain"))
-        } catch (e: Exception) {
-            toast(e.message)
-        }
-    }
-
-    private fun openInBrowser(url: String) {
-        openInBrowser(url, forceDefaultBrowser = true)
-    }
-
-    private fun clearCookies(url: String) {
-        val cleared = network.cookieJar.remove(url.toHttpUrl())
-        logcat { "Cleared $cleared cookies for: $url" }
-    }
-
     companion object {
         private const val URL_KEY = "url_key"
         private const val SOURCE_KEY = "source_key"
         private const val TITLE_KEY = "title_key"
+        private const val REQUEST_KEY = "plugin_request"
 
         fun newIntent(context: Context, url: String, sourceId: Long? = null, title: String? = null): Intent {
             return Intent(context, WebViewActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(URL_KEY, url)
-                putExtra(SOURCE_KEY, sourceId)
+                sourceId?.let { putExtra(SOURCE_KEY, it) }
                 putExtra(TITLE_KEY, title)
             }
         }
+
+        fun pluginIntent(context: Context, token: Long): Intent =
+            Intent(context, WebViewActivity::class.java).putExtra(REQUEST_KEY, token)
     }
 }

@@ -13,11 +13,12 @@ import com.preeternal.reactnativecookiemanager.CookieManagerModule
 /** Registers only the native modules used by the headless plugin runtime. */
 internal class JsRuntimePackage(
     private val userAgentProvider: () -> String,
+    private val webViewLimit: () -> Int,
 ) : BaseReactPackage() {
 
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
         when (name) {
-            NativeHostApiModule.NAME -> NativeHostApiModule(reactContext, userAgentProvider)
+            NativeHostApiModule.NAME -> NativeHostApiModule(reactContext, userAgentProvider, webViewLimit)
             CookieManagerModule.NAME -> CookieManagerModule(reactContext)
             // RN 0.89.1 synthesizes "Nekori/<version>" when defaultUserAgent is null, bypassing
             // OkHttp's UserAgentInterceptor and breaking Cloudflare cf_clearance bound to the

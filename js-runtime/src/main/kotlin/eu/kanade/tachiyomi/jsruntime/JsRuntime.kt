@@ -32,6 +32,7 @@ class JsRuntime(
     context: Context,
     networkClient: OkHttpClient,
     userAgentProvider: () -> String,
+    webViewLimit: () -> Int = { 4 },
 ) {
 
     init {
@@ -40,7 +41,7 @@ class JsRuntime(
 
     private val host = ReactHostHolder(
         context,
-        listOf(JsRuntimePackage(userAgentProvider)),
+        listOf(JsRuntimePackage(userAgentProvider, webViewLimit)),
     )
 
     val state: JsRuntimeState

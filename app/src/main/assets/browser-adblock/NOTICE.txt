@@ -1,0 +1,25 @@
+Browser network filter lists
+
+EasyList — Copyright The EasyList authors (https://easylist.to/).
+Source: https://easylist.to/easylist/easylist.txt
+Version 202612280613; upstream commit 672c69061ed2084b720cf27f44f2c14bdef07a3f.
+Unmodified snapshot. Licensed under GPL version 3 or later (chosen from the
+upstream GPL-3.0-or-later / CC-BY-SA-3.0-or-later dual license).
+License policy: https://easylist.to/pages/licence.html
+
+ABPVN — Copyright ABPVN (https://abpvn.com/).
+Source: https://github.com/abpvn/abpvn
+Commit f8d094acccae0de1e0feae3dbd95002d5d52dca6; unmodified filter/abpvn.txt.
+Licensed under GPL version 3. See ABPVN-LICENSE.txt for the GPLv3 text,
+which also accompanies EasyList's GPLv3 option.
+
+These are separate data files, provided in preferred editable source form
+alongside their notices. They are read at runtime, never compiled into app code.
+The app's Apache-2.0 license does not replace these lists' licenses.
+
+Brave adblock-rust 0.14.0 is MPL-2.0, unmodified.
+Source: https://github.com/brave/adblock-rust/tree/v0.14.0
+Exact crate source: https://crates.io/api/v1/crates/adblock/0.14.0/download
+Cargo.lock records the exact crate checksum. RUST-NOTICES.txt (generated at
+build time) includes the engine and its dependencies' full license texts.
+The JNI wrapper is Apache-2.0, part of Nekori's source distribution.

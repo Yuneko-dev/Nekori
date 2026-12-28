@@ -65,7 +65,7 @@ internal object DevToolsLiteUi {
         })()
     """.trimIndent()
 
-    fun tap(webView: WebView, element: String) {
+    fun tap(webView: WebView, element: String, longPress: Boolean = false) {
         val result =
             evaluate(
                 webView,
@@ -83,7 +83,7 @@ internal object DevToolsLiteUi {
         instrumentation.runOnMainSync { webView.getLocationOnScreen(location) }
         val x = location[0] + (point.getDouble("x") * webView.width).toFloat()
         val y = location[1] + (point.getDouble("y") * webView.height).toFloat()
-        touch(x, y)
+        touch(x, y, longPress = longPress)
     }
 
     fun awaitJs(webView: WebView, expression: String) {
@@ -180,7 +180,7 @@ internal object DevToolsLiteUi {
         touch(x, y, delta)
     }
 
-    private fun touch(x: Float, y: Float, delta: Float = 0f) {
+    private fun touch(x: Float, y: Float, delta: Float = 0f, longPress: Boolean = false) {
         val time = SystemClock.uptimeMillis()
         fun send(action: Int, dy: Float) {
             MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y + dy, 0).also {
@@ -189,6 +189,7 @@ internal object DevToolsLiteUi {
             }
         }
         send(MotionEvent.ACTION_DOWN, 0f)
+        if (longPress) SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 200L)
         if (delta != 0f) {
             repeat(12) { step ->
                 SystemClock.sleep(16)

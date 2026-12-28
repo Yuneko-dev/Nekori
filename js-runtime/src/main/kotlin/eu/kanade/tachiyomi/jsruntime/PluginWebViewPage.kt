@@ -28,12 +28,13 @@ internal class PluginWebViewPage(
     bootstrap: String,
     userAgent: String,
     navigationOrigin: String? = null,
+    session: PluginWebViewSession,
     private val failed: (String, String) -> Unit,
 ) {
     private val origin = navigationOrigin?.toHttpUrl()?.also { require('*' !in it.host) }
     private val originRules = setOf(navigationOrigin ?: "*")
     private val view = WebView(MutableContextWrapper(context.applicationContext))
-    private val ui = PluginWebViewUi(view, failed)
+    val ui = PluginWebViewUi(view, session, failed)
     private val scripts = mutableListOf<ScriptHandler>()
     private val evaluations = mutableMapOf<String, Pair<String, CompletableDeferred<String?>>>()
     private var document: String? = null
@@ -44,6 +45,7 @@ internal class PluginWebViewPage(
     private var waitUntil = "domcontentloaded"
     private var dead = false
     private var httpStatus = 0
+    private var htmlBaseUrl: String? = null
 
     init {
         view.settings.apply {
@@ -101,8 +103,14 @@ internal class PluginWebViewPage(
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 retireDocument()
+                val target = url.toHttpUrlOrNull()
+                if (target != null && target != htmlBaseUrl?.toHttpUrlOrNull()) htmlBaseUrl = null
+                ui.navigation(url.takeIf { htmlBaseUrl == null && target != null }, true)
                 // Some redirects are only visible here, after the initial request.
                 if (origin != null && blockNavigation(url)) view.stopLoading()
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                ui.navigation(ui.state.url, false)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (origin != null && request.isForMainFrame) return blockNavigation(request.url.toString())
@@ -115,6 +123,7 @@ internal class PluginWebViewPage(
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
+                    ui.navigation(ui.state.url, false)
                     load?.completeExceptionally(
                         IllegalStateException("WEBVIEW_NETWORK: Page failed to load"),
                     )
@@ -144,6 +153,8 @@ internal class PluginWebViewPage(
                 val pending = CompletableDeferred<String?>().also { load = it }
                 try {
                     if (input.getString("kind") == "load") {
+                        htmlBaseUrl = null
+                        ui.navigation(input.getString("url"), true)
                         val headers = input.getJSONObject("headers")
                         view.loadUrl(
                             input.getString("url"),
@@ -152,6 +163,8 @@ internal class PluginWebViewPage(
                             },
                         )
                     } else {
+                        htmlBaseUrl = input.getString("baseURL")
+                        ui.navigation(null, true)
                         view.loadDataWithBaseURL(
                             input.getString("baseURL"),
                             input.getString("html"),
