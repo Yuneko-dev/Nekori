@@ -19,6 +19,17 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-29
+
+> [!TIP]
+> **TL;DR:**
+> - NekoriAPI V3 with backward-compatible plugin support and improved plugin management.
+> - Built-in browser with ad blocking, popup blocking, and plugin WebView tabs.
+> - Multiple AI API keys with rotation and failover.
+> - Improved novel reader, TTS, translation, EPUB support, and chapter preloading.
+> - Enhanced library management, search, filters, migration, and backup/restore.
+> - Improved performance, stability, and numerous bug fixes.
+
 ### Added
 - Add multiple API keys per AI provider. Rotate on every request or switch only when a key is rejected or reaches a limit.
 - Choose when to preload the next reader chapter, respecting source restrictions on prefetching.
@@ -149,6 +160,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Fix AniList, MangaBaka, Shikimori, MangaUpdates, Hikka, and MyAnimeList tracker token refresh, rate limits, UTC date handling, API updates, and `id:` search queries.
 - Fix queued-download cleanup on chapter sync, excluded-category download retention when marking chapters read, duplicate read-chapter deletion, and excluded-scanlator chapter loading in the reader.
 - Confirm before removing entries when unfavoriting, compute missing chapter counts lazily, synchronize library update counts, and prune stale download indicators in Updates.
+
+### Other
+- Synced with upstream Tsundoku through commit `0f4f1fa3` (Tsundoku v0.4.0).
 
 ## [v0.1.3] - 2026-10-23
 
