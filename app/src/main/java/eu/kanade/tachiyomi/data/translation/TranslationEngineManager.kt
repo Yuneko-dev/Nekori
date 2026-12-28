@@ -108,6 +108,7 @@ class TranslationEngineManager(
         val (engine, config) = resolved
         return AiRetryPolicy.execute(
             retries = resolved.requestRetries,
+            keyCount = config?.apiKeys?.size ?: 0,
             failureCode = { (it as? TranslationResult.Error)?.errorCode },
         ) {
             engine.translate(

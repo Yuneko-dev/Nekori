@@ -2,12 +2,15 @@ package eu.kanade.tachiyomi.data.translation
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.AIProviderType
+import tachiyomi.domain.translation.model.ApiKeyRotation
 import tachiyomi.domain.translation.model.UserGuidelines
 import tachiyomi.domain.translation.service.TranslationPreferences
 
@@ -109,6 +112,36 @@ class AiSettingsStoreTest {
         shouldThrow<IllegalArgumentException> {
             store.saveProvider(provider("bad").copy(endpoint = "not a url"))
         }
+    }
+
+    @Test
+    fun `multiple keys are trimmed deduplicated and stored only in the private preference`() {
+        store.saveProvider(provider("one"), "  first-secret \r\n\n second-secret\nfirst-secret\n ")
+
+        store.apiKey("one") shouldBe "first-secret\nsecond-secret"
+        preferences.aiProviderApiKey("one").get() shouldBe "first-secret\nsecond-secret"
+        Preference.isPrivate(preferences.aiProviderApiKey("one").key()) shouldBe true
+        preferences.aiProvidersJson().get().contains("secret") shouldBe false
+        store.resolveConfig("one", null).apiKeys shouldContainExactly listOf("first-secret", "second-secret")
+
+        store.saveProvider(provider("one").copy(alias = "Renamed"), apiKey = null)
+        store.apiKey("one") shouldBe "first-secret\nsecond-secret"
+        store.deleteProvider("one")
+        store.apiKey("one") shouldBe ""
+    }
+
+    @Test
+    fun `resolved config snapshots keys and rotation before later edits or deletion`() {
+        store.saveProvider(provider("one").copy(keyRotation = ApiKeyRotation.FAILOVER), "first\nsecond")
+        val snapshot = store.resolveConfig("one", null)
+
+        store.saveProvider(provider("one"), "replacement")
+        store.resolveConfig("one", null).apiKeys shouldContainExactly listOf("replacement")
+        store.resolveConfig("one", null).provider?.keyRotation shouldBe ApiKeyRotation.ROUND_ROBIN
+        store.deleteProvider("one")
+
+        snapshot.apiKeys shouldContainExactly listOf("first", "second")
+        snapshot.provider?.keyRotation shouldBe ApiKeyRotation.FAILOVER
     }
 
     private val names = UserGuidelines("custom", "Names", "Keep names")

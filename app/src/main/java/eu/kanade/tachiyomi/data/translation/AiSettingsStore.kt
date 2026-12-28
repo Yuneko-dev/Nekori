@@ -15,6 +15,7 @@ import tachiyomi.domain.translation.model.NovelGuidelinesAssignments
 import tachiyomi.domain.translation.model.NovelGuidelinesChoice
 import tachiyomi.domain.translation.model.UserGuidelines
 import tachiyomi.domain.translation.model.normalized
+import tachiyomi.domain.translation.model.parseApiKeys
 import tachiyomi.domain.translation.model.resolve
 import tachiyomi.domain.translation.model.validateCustomHeaders
 import tachiyomi.domain.translation.service.TranslationPreferences
@@ -45,7 +46,7 @@ class AiSettingsStore(
         val index = providers.indexOfFirst { it.id == value.id }
         if (index >= 0) providers[index] = value else providers += value
         preferences.aiProvidersJson().set(json.encodeToString(providers))
-        apiKey?.let { preferences.aiProviderApiKey(value.id).set(it) }
+        apiKey?.let { preferences.aiProviderApiKey(value.id).set(parseApiKeys(it).joinToString("\n")) }
     }
 
     fun deleteProvider(id: String) {

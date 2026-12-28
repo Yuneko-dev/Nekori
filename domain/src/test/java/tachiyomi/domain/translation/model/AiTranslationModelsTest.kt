@@ -20,9 +20,19 @@ class AiTranslationModelsTest {
             model = "model",
             apiMode = AIApiMode.CHAT_COMPLETIONS,
             customHeaders = listOf(AIHeader("X-Test", "yes")),
+            keyRotation = ApiKeyRotation.FAILOVER,
         )
 
         json.decodeFromString<AIProvider>(json.encodeToString(provider)) shouldBe provider
+    }
+
+    @Test
+    fun `provider json predating rotation defaults to round robin`() {
+        val legacy = """
+            {"id":"old","alias":"Old","type":"OPENAI","endpoint":"https://api.openai.com/v1","model":"m"}
+        """.trimIndent()
+
+        json.decodeFromString<AIProvider>(legacy).keyRotation shouldBe ApiKeyRotation.ROUND_ROBIN
     }
 
     @Test

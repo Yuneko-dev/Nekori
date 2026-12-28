@@ -34,7 +34,7 @@ class TranslationSecretsBackupTest {
     fun `ordinary backup excludes current and legacy credentials without altering saved data`() {
         legacyKeys.forEach { store.getString(it).set("dummy") }
         prefs.aiProvidersJson().set(providerJson)
-        prefs.aiProviderApiKey("deleted-provider").set("dummy")
+        prefs.aiProviderApiKey("deleted-provider").set("first-secret\nsecond-secret")
         prefs.libreTranslateApiKey().set("dummy")
         prefs.deepLApiKey().set("dummy")
         prefs.googleApiKey().set("dummy")
@@ -47,7 +47,7 @@ class TranslationSecretsBackupTest {
         assertTrue(backup.keys.none { Preference.isPrivate(it) })
         assertEquals(StringPreferenceValue("vi"), backup[prefs.targetLanguage().key()]?.value)
         assertEquals(providerJson, prefs.aiProvidersJson().get())
-        assertEquals("dummy", prefs.aiProviderApiKey("deleted-provider").get())
+        assertEquals("first-secret\nsecond-secret", prefs.aiProviderApiKey("deleted-provider").get())
     }
 
     @Test
@@ -62,6 +62,26 @@ class TranslationSecretsBackupTest {
         assertEquals(StringPreferenceValue("dummy"), backup[prefs.aiProviderApiKey("one").key()]?.value)
         legacyKeys.forEach { assertEquals(StringPreferenceValue("dummy-$it"), backup[it]?.value) }
         assertTrue(backup.keys.none { Preference.isAppState(it) })
+    }
+
+    @Test
+    fun `sensitive backup restores the complete key list and rotation without changing other providers`() = runTest {
+        val definitions = """
+            [{"id":"one","alias":"One","type":"OPENAI","endpoint":"https://api.openai.com/v1",
+              "model":"m","keyRotation":"FAILOVER"}]
+        """.trimIndent()
+        prefs.aiProvidersJson().set(definitions)
+        prefs.aiProviderApiKey("one").set("first-secret\nsecond-secret")
+        val backup = creator.createApp(true)
+        val restoredStore = InMemoryPreferenceStore()
+        val restored = TranslationPreferences(restoredStore)
+        restored.aiProviderApiKey("unrelated").set("keep")
+
+        PreferenceRestorer(mockk(), mockk(), restoredStore).restorePreferences(backup, restoredStore)
+
+        assertEquals(definitions, restored.aiProvidersJson().get())
+        assertEquals("first-secret\nsecond-secret", restored.aiProviderApiKey("one").get())
+        assertEquals("keep", restored.aiProviderApiKey("unrelated").get())
     }
 
     @Test

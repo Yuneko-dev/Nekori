@@ -53,6 +53,7 @@ class NetworkHelper(
             val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.HEADERS
                 redactHeader("Authorization")
+                redactHeader("x-goog-api-key")
                 redactHeader("Auth")
                 redactHeader("Cookie")
                 redactHeader("Set-Cookie")

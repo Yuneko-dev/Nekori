@@ -20,6 +20,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ## [Unreleased]
 
 ### Added
+- Add multiple API keys per AI provider. Rotate on every request or switch only when a key is rejected or reaches a limit.
 - Choose when to preload the next reader chapter, respecting source restrictions on prefetching.
 - Set a TTS sleep timer by listening time or number of chapters.
 - Optionally pause TTS when another app takes audio focus or headphones are unplugged.

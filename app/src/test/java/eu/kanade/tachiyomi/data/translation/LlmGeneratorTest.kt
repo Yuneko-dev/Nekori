@@ -5,6 +5,8 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -16,16 +18,21 @@ import okio.Buffer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tachiyomi.domain.translation.model.AIApiMode
+import tachiyomi.domain.translation.model.AIHeader
 import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.AIProviderType
 import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.AiExecutionConfig
+import tachiyomi.domain.translation.model.ApiKeyRotation
 import tachiyomi.domain.translation.model.LlmGenerationRequest
 import tachiyomi.domain.translation.model.LlmResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 
 class LlmGeneratorTest {
 
@@ -190,7 +197,7 @@ class LlmGeneratorTest {
         )
         val provider = provider(AIProviderType.GEMINI).copy(endpoint = "https://custom-gemini.example.com/proxy")
 
-        val models = generator.loadModels(provider, "gemini-key")
+        val models = generator.loadModels(provider, "gemini-key\nsecond-key")
 
         models shouldContainExactly listOf("gemini-2.5-flash", "gemini-2.5-pro", "minimal-proxy-model")
         requests.size shouldBe 2
@@ -361,6 +368,162 @@ class LlmGeneratorTest {
         }
 
         generator.generate(config, request) shouldBe LlmResult.Success("translated")
+    }
+
+    @Test
+    fun `round robin shares turns across operations but isolates providers and edited keys`() = runTest {
+        val sent = mutableListOf<String?>()
+        val generator = respondingGenerator("""{"output_text":"ok","data":[]}""") {
+            sent += it.header("Authorization")
+        }
+        val provider = provider(AIProviderType.OPENAI)
+        val keys = " alpha \r\n\nbeta\nalpha"
+        val config = AiExecutionConfig(provider, keys)
+        generator.generate(config, request)
+        generator.testConnection(provider.copy(id = "other"), keys)
+        generator.loadModels(provider, keys)
+        generator.testConnection(provider, keys)
+        generator.generate(config.copy(apiKey = "new\nkeys"), request)
+
+        sent shouldContainExactly listOf("Bearer alpha", "Bearer alpha", "Bearer beta", "Bearer alpha", "Bearer new")
+    }
+
+    @Test
+    fun `failover stays on success and server errors and switches on key failures`() = runTest {
+        val sent = mutableListOf<String?>()
+        val statuses = ArrayDeque(listOf(200, 503, 400, 401, 200, 429, 403, 402, 200))
+        val generator = scriptedGenerator {
+            sent += it.header("x-goog-api-key")
+            statuses.removeFirst() to """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""
+        }
+        val provider = provider(AIProviderType.GEMINI).copy(keyRotation = ApiKeyRotation.FAILOVER)
+        val config = AiExecutionConfig(provider, "first\nsecond\nthird")
+        repeat(statuses.size) { generator.generate(config, request) }
+
+        sent shouldContainExactly listOf(
+            "first", "first", "first", "first", "second", "second", "third", "first", "second",
+        )
+    }
+
+    @Test
+    fun `parallel failures for the same credential advance only once`() = runTest {
+        val sent = ConcurrentLinkedQueue<String>()
+        val barrier = CyclicBarrier(2)
+        val generator = scriptedGenerator {
+            val auth = requireNotNull(it.header("Authorization"))
+            sent.add(auth)
+            if (auth == "Bearer first" && sent.size <= 2) barrier.await(5, TimeUnit.SECONDS)
+            429 to "busy"
+        }
+        val provider = provider(AIProviderType.OPENAI).copy(keyRotation = ApiKeyRotation.FAILOVER)
+        val config = AiExecutionConfig(provider, "first\nsecond\nthird")
+        List(2) { async { generator.generate(config, request) } }.awaitAll().forEach {
+            (it as LlmResult.Failure).code shouldBe AiErrorCode.RATE_LIMITED
+        }
+        generator.generate(config, request)
+
+        sent.toList() shouldContainExactly listOf("Bearer first", "Bearer first", "Bearer second")
+    }
+
+    @Test
+    fun `key rejection uses only available alternatives within retry budget and redacts echoed keys`() = runTest {
+        val sent = mutableListOf<String?>()
+        val generator = scriptedGenerator {
+            sent += it.header("Authorization")
+            401 to "invalid ${it.header("Authorization")}"
+        }
+        suspend fun run(keys: String, retries: Int): LlmResult {
+            val config = AiExecutionConfig(provider(AIProviderType.OPENAI), keys)
+            return AiRetryPolicy.execute(
+                retries = retries,
+                keyCount = config.apiKeys.size,
+                failureCode = { (it as? LlmResult.Failure)?.code },
+                sleeper = {},
+            ) { generator.generate(config, request) }
+        }
+
+        run("one\ntwo", 5) shouldBe LlmResult.Failure(
+            "HTTP 401: invalid Bearer [redacted]",
+            AiErrorCode.API_KEY_INVALID,
+        )
+        run("only", 5)
+        run("zero\nunused", 0)
+        sent shouldContainExactly listOf("Bearer one", "Bearer two", "Bearer only", "Bearer zero")
+    }
+
+    @Test
+    fun `custom auth wins over the key list and keyless local models stay keyless`() = runTest {
+        val sent = mutableListOf<String?>()
+        val generator = respondingGenerator("""{"output_text":"ok"}""") { sent += it.header("Authorization") }
+        val local = provider(AIProviderType.CUSTOM_OPENAI)
+        val custom = local.copy(customHeaders = listOf(AIHeader("authorization", "Custom value")))
+        val config = AiExecutionConfig(custom, "one\ntwo")
+        config.apiKeys.size shouldBe 0
+        generator.generate(config, request)
+        generator.generate(AiExecutionConfig(local), request)
+        sent shouldContainExactly listOf("Custom value", null)
+    }
+
+    @Test
+    fun `invalid gemini key never appears in a header validation error`() = runTest {
+        val generator = respondingGenerator("""{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""") {
+            it.header("x-goog-api-key") shouldBe "other"
+        }
+        val provider = provider(AIProviderType.GEMINI).copy(keyRotation = ApiKeyRotation.FAILOVER)
+        val config = AiExecutionConfig(provider, "sensitive\u0000key\nother")
+        generator.generate(config, request) shouldBe LlmResult.Failure(
+            "Invalid API key format",
+            AiErrorCode.API_KEY_INVALID,
+        )
+        generator.generate(config, request) shouldBe LlmResult.Success("ok")
+    }
+
+    @Test
+    fun `retry skips a rejected key even when another operation took the next turn`() = runTest {
+        val sent = mutableListOf<String?>()
+        val generator = scriptedGenerator {
+            val auth = it.header("Authorization")
+            sent += auth
+            if (auth == "Bearer bad") 401 to "invalid" else 200 to """{"output_text":"ok"}"""
+        }
+        val config = AiExecutionConfig(provider(AIProviderType.OPENAI), "bad\ngood")
+        val result = AiRetryPolicy.execute(
+            retries = 1,
+            keyCount = config.apiKeys.size,
+            failureCode = { (it as? LlmResult.Failure)?.code },
+            sleeper = { generator.generate(config, request) },
+        ) { generator.generate(config, request) }
+
+        result shouldBe LlmResult.Success("ok")
+        sent shouldContainExactly listOf("Bearer bad", "Bearer good", "Bearer good")
+    }
+
+    @Test
+    fun `only structured gemini key rejection triggers failover on HTTP 400`() = runTest {
+        val responses = ArrayDeque(
+            listOf(
+                400 to """{"error":{"message":"API_KEY_INVALID"}}""",
+                400 to """{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}""",
+                200 to """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""",
+            ),
+        )
+        val sent = mutableListOf<String?>()
+        val generator = scriptedGenerator {
+            sent += it.header("x-goog-api-key")
+            responses.removeFirst()
+        }
+        val provider = provider(AIProviderType.GEMINI).copy(keyRotation = ApiKeyRotation.FAILOVER)
+        val config = AiExecutionConfig(provider, "bad\ngood")
+        (generator.generate(config, request) as LlmResult.Failure).code shouldBe AiErrorCode.REQUEST_INVALID
+        val result = AiRetryPolicy.execute(
+            retries = 1,
+            keyCount = config.apiKeys.size,
+            failureCode = { (it as? LlmResult.Failure)?.code },
+            sleeper = {},
+        ) { generator.generate(config, request) }
+
+        result shouldBe LlmResult.Success("ok")
+        sent shouldContainExactly listOf("bad", "bad", "good")
     }
 
     private fun respondingGenerator(body: String, inspect: (Request) -> Unit = {}): LlmGenerator =

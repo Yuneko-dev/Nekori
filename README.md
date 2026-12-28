@@ -98,6 +98,10 @@ This list describes the current source tree, including unreleased work. See the
 **Translation and AI**
 
 * Multiple AI providers, per-provider models, custom headers and per-novel guidelines for translation and summaries.
+* Paste multiple API keys for each AI provider, one per line. Nekori skips blank lines and duplicates.
+  Round robin is the default, or choose to switch keys only after key rejection, rate limits or quota errors.
+  Key rotation preserves the shared request-per-minute limit and existing retry budget for translation and summaries.
+  For OpenAI-compatible providers, a custom `Authorization` header takes precedence over these keys.
 * A separate engine per purpose — chapter text, entry metadata and browse titles can each use a different one.
 * Split chapters by word or paragraph count. Translate chunks in parallel, or use the previous translation
   for context and process chunks in order. AI requests share a rate limit.

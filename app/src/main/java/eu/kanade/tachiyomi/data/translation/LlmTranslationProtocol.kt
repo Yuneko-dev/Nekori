@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.data.translation
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +23,8 @@ import tachiyomi.domain.translation.model.LlmOutputFormat
 import tachiyomi.domain.translation.model.ReasoningEffort
 import tachiyomi.domain.translation.model.TranslationContext
 import tachiyomi.domain.translation.model.TranslationResult
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /** Labels a paragraph in non-structured mode; the index survives a merge or drop, a plain separator does not. */
 private fun paragraphMarker(index: Int) = "⟦$index⟧"
@@ -410,20 +412,31 @@ object LlmRequestFactory {
 object AiRetryPolicy {
     private val backoff = longArrayOf(1_000, 2_000, 3_000, 5_000, 8_000)
 
+    // One retry loop owns these indices. Parallel chunks share a config but never their failures.
+    internal class KeyAttempts : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<KeyAttempts>
+
+        val rejected = mutableSetOf<Int>()
+    }
+
     suspend fun <T> execute(
         retries: Int,
         failureCode: (T) -> AiErrorCode?,
+        keyCount: Int = 0,
         sleeper: suspend (Long) -> Unit = { delay(it) },
         block: suspend () -> T,
     ): T {
         val retryCount = retries.coerceIn(0, 5)
+        val keys = if (keyCount > 1) KeyAttempts() else null
         repeat(retryCount + 1) { attempt ->
-            val result = try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
+            val result = if (keys == null) block() else withContext(keys) { block() }
+            val code = failureCode(result) ?: return result
+            if (attempt >= retryCount) return result
+            if (code == AiErrorCode.API_KEY_INVALID || code == AiErrorCode.QUOTA_EXCEEDED) {
+                if (keys == null || keys.rejected.size >= keyCount) return result
+            } else if (!code.retryable) {
+                return result
             }
-            if (failureCode(result)?.retryable != true || attempt >= retryCount) return result
             sleeper(backoff[attempt])
         }
         error("unreachable")

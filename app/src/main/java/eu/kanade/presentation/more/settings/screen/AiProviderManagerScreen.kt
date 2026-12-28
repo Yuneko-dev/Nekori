@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircleOutline
@@ -45,6 +46,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -62,7 +65,9 @@ import tachiyomi.domain.translation.model.AIApiMode
 import tachiyomi.domain.translation.model.AIHeader
 import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.AIProviderType
+import tachiyomi.domain.translation.model.ApiKeyRotation
 import tachiyomi.domain.translation.model.ReasoningEffort
+import tachiyomi.domain.translation.model.parseApiKeys
 import tachiyomi.domain.translation.model.validateCustomHeaders
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
@@ -119,6 +124,9 @@ data class AiProviderEditorScreen(private val providerId: String? = null) : Scre
         var endpoint by remember { mutableStateOf(original?.endpoint ?: type.defaultEndpoint) }
         var model by remember { mutableStateOf(original?.model.orEmpty()) }
         var apiKey by remember { mutableStateOf(original?.let { store.apiKey(it.id) }.orEmpty()) }
+        var keyRotation by remember { mutableStateOf(original?.keyRotation ?: ApiKeyRotation.ROUND_ROBIN) }
+        val keyLines = remember(apiKey) { apiKey.lines() }
+        val keyCount = remember(apiKey) { parseApiKeys(apiKey).size }
         var apiMode by remember { mutableStateOf(original?.apiMode ?: AIApiMode.CHAT_COMPLETIONS) }
         var reasoning by remember { mutableStateOf(original?.reasoning ?: false) }
         var effort by remember { mutableStateOf(original?.reasoningEffort ?: ReasoningEffort.LOW) }
@@ -144,6 +152,7 @@ data class AiProviderEditorScreen(private val providerId: String? = null) : Scre
             reasoning = reasoning,
             reasoningEffort = effort,
             customHeaders = headers,
+            keyRotation = keyRotation,
         )
 
         fun runAction(action: ProviderAction, block: suspend () -> Unit) {
@@ -239,15 +248,52 @@ data class AiProviderEditorScreen(private val providerId: String? = null) : Scre
                         },
                     )
                 }
-                item {
+                itemsIndexed(keyLines) { index, line ->
                     OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text(stringResource(TDMR.strings.pref_ai_provider_api_key)) },
+                        value = line,
+                        onValueChange = { value ->
+                            apiKey = keyLines.toMutableList().apply { set(index, value) }.joinToString("\n")
+                        },
+                        label = { Text(stringResource(TDMR.strings.pref_ai_provider_api_key) + " ${index + 1}") },
                         visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        maxLines = 1,
                         modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = if (keyLines.size > 1) {
+                            {
+                                IconButton(onClick = {
+                                    apiKey = keyLines.toMutableList().apply { removeAt(index) }.joinToString("\n")
+                                }) {
+                                    Icon(Icons.Outlined.Delete, stringResource(MR.strings.action_delete))
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     )
+                }
+                item {
+                    Text(stringResource(TDMR.strings.pref_ai_keys_hint), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { apiKey += "\n" }) {
+                        Icon(Icons.Outlined.Add, null)
+                        Text(stringResource(TDMR.strings.pref_ai_add_key), Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (keyCount > 1 && !provider().overridesAuthorization) {
+                    item {
+                        val roundRobin = stringResource(TDMR.strings.pref_ai_key_round_robin)
+                        val failover = stringResource(TDMR.strings.pref_ai_key_failover)
+                        SettingsDropdownField(
+                            label = stringResource(TDMR.strings.pref_ai_key_rotation),
+                            value = keyRotation,
+                            values = ApiKeyRotation.entries,
+                            valueLabel = { if (it == ApiKeyRotation.ROUND_ROBIN) roundRobin else failover },
+                            onSelected = { keyRotation = it },
+                        )
+                    }
                 }
                 item {
                     OutlinedTextField(

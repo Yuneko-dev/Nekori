@@ -76,6 +76,7 @@ class ChapterSummaryService(
         )
         return AiRetryPolicy.execute(
             retries = preferences.requestRetryCount().get(),
+            keyCount = config.apiKeys.size,
             failureCode = { (it as? LlmResult.Failure)?.code },
         ) { generator.generate(config, request) }
     }

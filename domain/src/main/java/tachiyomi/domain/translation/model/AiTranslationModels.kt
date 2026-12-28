@@ -57,7 +57,7 @@ data class TranslationContext(
 )
 
 /**
- * Everything needed to run one LLM call: which provider, its key, and the user's optional
+ * Everything needed to run one LLM call: which provider, its keys, and the user's optional
  * guidelines. Shared by translation profiles and AI task profiles - both resolve to the same three
  * values, so they resolve through the same type.
  *
@@ -69,6 +69,9 @@ data class AiExecutionConfig(
     val apiKey: String = "",
     val guidelines: String? = null,
 ) {
+    // Custom authorization takes precedence over the generated Bearer header.
+    val apiKeys = if (provider?.overridesAuthorization == true) emptyList() else parseApiKeys(apiKey)
+
     /** Whether a request can be built at all: a provider to call, a model to call it with, and a key if it needs one. */
     val isComplete: Boolean
         get() = provider != null && provider.endpoint.isNotBlank() && provider.model.isNotBlank() &&
@@ -122,6 +125,13 @@ enum class AIApiFamily {
 }
 
 @Serializable
+enum class ApiKeyRotation { ROUND_ROBIN, FAILOVER }
+
+/** The existing private preference stores one key per line, including a legacy single key. */
+fun parseApiKeys(raw: String): List<String> =
+    raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+
+@Serializable
 enum class AIApiMode {
     RESPONSES,
     CHAT_COMPLETIONS,
@@ -154,8 +164,13 @@ data class AIProvider(
     val reasoning: Boolean = false,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.LOW,
     val customHeaders: List<AIHeader> = emptyList(),
+    val keyRotation: ApiKeyRotation = ApiKeyRotation.ROUND_ROBIN,
 ) {
     val requiresApiKey: Boolean get() = type != AIProviderType.CUSTOM_OPENAI
+
+    val overridesAuthorization: Boolean
+        get() = type.apiFamily == AIApiFamily.OPENAI_COMPATIBLE &&
+            customHeaders.any { it.name.trim().equals("Authorization", ignoreCase = true) }
 }
 
 /**

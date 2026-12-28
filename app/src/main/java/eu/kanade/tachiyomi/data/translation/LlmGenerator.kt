@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +30,7 @@ import tachiyomi.domain.translation.model.AIProvider
 import tachiyomi.domain.translation.model.AIProviderType
 import tachiyomi.domain.translation.model.AiErrorCode
 import tachiyomi.domain.translation.model.AiExecutionConfig
+import tachiyomi.domain.translation.model.ApiKeyRotation
 import tachiyomi.domain.translation.model.LlmGenerationRequest
 import tachiyomi.domain.translation.model.LlmResult
 import tachiyomi.domain.translation.model.mergeHeaders
@@ -51,6 +53,48 @@ class LlmGenerator(
 ) {
     /** Requests-per-minute pacing, applied before a call is issued rather than inside it. */
     private val pacer = RequestPacer()
+
+    // Only positions live beyond a request. Never keep credentials in the singleton.
+    private val cursors = mutableMapOf<String, KeyCursor>()
+
+    private class KeyCursor(val pool: Int, val index: Int)
+
+    private suspend fun <T> call(config: AiExecutionConfig, block: suspend (String) -> T): T {
+        // Select after the wait so a queued request observes failover and cancellation costs no turn.
+        pacer.acquire(preferences.aiRpmLimit().get())
+        val keys = config.apiKeys
+        if (keys.size < 2) return block(keys.firstOrNull().orEmpty())
+
+        val provider = requireNotNull(config.provider)
+        val roundRobin = provider.keyRotation == ApiKeyRotation.ROUND_ROBIN
+        val pool = 31 * keys.hashCode() + provider.keyRotation.ordinal
+        val rejected = currentCoroutineContext()[AiRetryPolicy.KeyAttempts]?.rejected
+        val cursor = synchronized(cursors) {
+            var current = cursors[provider.id]?.takeIf { it.pool == pool && it.index < keys.size }
+                ?: KeyCursor(pool, 0)
+            // Another request may have taken the next turn during backoff.
+            while (rejected != null && rejected.size < keys.size && current.index in rejected) {
+                current = KeyCursor(pool, (current.index + 1) % keys.size)
+            }
+            cursors[provider.id] = if (roundRobin) KeyCursor(pool, (current.index + 1) % keys.size) else current
+            current
+        }
+        try {
+            return block(keys[cursor.index])
+        } catch (e: LlmHttpException) {
+            if (e.errorCode !in KEY_FAILURES) throw e
+            rejected?.add(cursor.index)
+            if (!roundRobin) {
+                // Parallel failures for the same key must only move the cursor once.
+                synchronized(cursors) {
+                    if (cursors[provider.id] === cursor) {
+                        cursors[provider.id] = KeyCursor(pool, (cursor.index + 1) % keys.size)
+                    }
+                }
+            }
+            throw e
+        }
+    }
 
     private var cachedClient: Pair<Long, OkHttpClient>? = null
 
@@ -92,7 +136,7 @@ class LlmGenerator(
             }
             val provider = requireNotNull(config.provider)
             try {
-                LlmResult.Success(execute(provider, config.apiKey, request))
+                LlmResult.Success(call(config) { execute(provider, it, request) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LlmHttpException) {
@@ -112,15 +156,22 @@ class LlmGenerator(
         }
 
     suspend fun loadModels(provider: AIProvider, apiKey: String): List<String> = withContext(Dispatchers.IO) {
-        if (provider.type.apiFamily == AIApiFamily.GEMINI) {
-            return@withContext loadGeminiModels(provider, apiKey)
+        call(AiExecutionConfig(provider, apiKey)) { key ->
+            if (provider.type.apiFamily == AIApiFamily.GEMINI) {
+                loadGeminiModels(provider, key)
+            } else {
+                loadOpenAiModels(provider, key)
+            }
         }
+    }
+
+    private suspend fun loadOpenAiModels(provider: AIProvider, apiKey: String): List<String> {
         val request = requestBuilder(provider, apiKey)
             .url(resolveProviderUrl(provider, "/models"))
             .get()
             .build()
-        val models = parseProviderModels(json, call(request))
-        if (provider.type == AIProviderType.OPENAI) {
+        val models = parseProviderModels(json, send(request))
+        return if (provider.type == AIProviderType.OPENAI) {
             models.filterNot { id -> NON_CHAT_MODEL_MARKERS.any { id.contains(it, ignoreCase = true) } }
         } else {
             models
@@ -134,6 +185,8 @@ class LlmGenerator(
         var pageToken: String? = null
         var pageCount = 0
         do {
+            // The first page was paced by call(). A page token stays with that same credential.
+            if (pageCount > 0) pacer.acquire(preferences.aiRpmLimit().get())
             val url = baseUrl.newBuilder()
                 .addQueryParameter("pageSize", GEMINI_MODELS_PAGE_SIZE.toString())
                 .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
@@ -142,7 +195,7 @@ class LlmGenerator(
                 .url(url)
                 .get()
                 .build()
-            val root = json.parseToJsonElement(call(request)).jsonObject
+            val root = json.parseToJsonElement(send(request)).jsonObject
             models += parseProviderModels(root)
             pageCount++
             val nextToken = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -173,20 +226,38 @@ class LlmGenerator(
             .url(resolveProviderUrl(provider, wire.path))
             .post(wire.body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        return extractContent(provider, json.parseToJsonElement(call(httpRequest)))
+        return extractContent(provider, json.parseToJsonElement(send(httpRequest)))
     }
 
-    private suspend fun call(request: Request): String {
-        pacer.acquire(preferences.aiRpmLimit().get())
+    private suspend fun send(request: Request): String {
         val response = client().newCall(request).await()
         val body = response.use { it.body.string() }
         if (!response.isSuccessful) {
-            throw LlmHttpException("HTTP ${response.code}: $body", AiErrorCode.fromHttpStatus(response.code))
+            val key = request.header("x-goog-api-key") ?: request.header("Authorization")?.removePrefix("Bearer ")
+            val detail = if (key.isNullOrBlank()) body else body.replace(key, "[redacted]")
+            val code = when {
+                response.code == 402 -> AiErrorCode.QUOTA_EXCEEDED
+                response.code == 400 && request.header("x-goog-api-key") != null && invalidGeminiKey(body) ->
+                    AiErrorCode.API_KEY_INVALID
+                else -> AiErrorCode.fromHttpStatus(response.code)
+            }
+            throw LlmHttpException("HTTP ${response.code}: $detail", code)
         }
         return body
     }
 
+    // Gemini also uses HTTP 400 for ordinary request errors. Only a key-specific reason rotates.
+    private fun invalidGeminiKey(body: String): Boolean {
+        val error = runCatching { json.parseToJsonElement(body).jsonObject["error"] }.getOrNull() as? JsonObject
+        val details = error?.get("details") as? JsonArray ?: return false
+        return details.any { (it as? JsonObject)?.get("reason") == JsonPrimitive("API_KEY_INVALID") }
+    }
+
     private fun requestBuilder(provider: AIProvider, apiKey: String): Request.Builder {
+        // OkHttp can include an invalid header value in its exception message.
+        if (apiKey.any { it !in ' '..'~' && it != '\t' }) {
+            throw LlmHttpException("Invalid API key format", AiErrorCode.API_KEY_INVALID)
+        }
         val authHeaders = buildMap {
             put("Content-Type", "application/json")
             when {
@@ -230,6 +301,7 @@ class LlmGenerator(
     private class LlmHttpException(message: String, val errorCode: AiErrorCode) : IOException(message)
 
     private companion object {
+        val KEY_FAILURES = setOf(AiErrorCode.API_KEY_INVALID, AiErrorCode.RATE_LIMITED, AiErrorCode.QUOTA_EXCEEDED)
         const val GEMINI_MODELS_PAGE_SIZE = 1000
         const val MAX_GEMINI_MODEL_PAGES = 20
         val NON_CHAT_MODEL_MARKERS = listOf(

@@ -517,6 +517,11 @@
     <string name="pref_ai_provider_endpoint_fixed">This provider uses a fixed endpoint. Select Custom (OpenAI compatible) to use a different server.</string>
     <string name="pref_ai_provider_model">Model</string>
     <string name="pref_ai_provider_api_key">API key</string>
+    <string name="pref_ai_keys_hint">Paste one key per line. Blank lines and duplicate keys are ignored.</string>
+    <string name="pref_ai_add_key">Add API key</string>
+    <string name="pref_ai_key_rotation">API key rotation</string>
+    <string name="pref_ai_key_round_robin">Rotate on every request</string>
+    <string name="pref_ai_key_failover">Switch on rejection or quota limit</string>
     <string name="pref_ai_provider_api_key_required">API key is required for this provider</string>
     <string name="pref_ai_provider_api_mode">API mode</string>
     <string name="pref_ai_provider_reasoning">Reasoning</string>
