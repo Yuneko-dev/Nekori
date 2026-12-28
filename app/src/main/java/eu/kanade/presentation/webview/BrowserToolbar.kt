@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,7 +181,12 @@ internal fun BrowserAddressField(
                         )
                     }
                 } else {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = colors.primary)
+                    Icon(
+                        Icons.Outlined.Search,
+                        null,
+                        Modifier.minimumInteractiveComponentSize().size(20.dp),
+                        tint = colors.primary,
+                    )
                 }
             },
             placeholder = {
