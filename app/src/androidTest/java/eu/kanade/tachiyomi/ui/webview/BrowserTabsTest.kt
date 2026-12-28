@@ -18,6 +18,33 @@ import tachiyomi.i18n.novel.TDMR
 @SdkSuppress(minSdkVersion = 29)
 class BrowserTabsTest {
     @Test
+    fun rejectedInputStaysEditableWithoutResizingTheAddressField() {
+        BrowserTestPages().use { pages ->
+            BrowserTestUi(pages.url("/one")).use { browser ->
+                val page = browser.page("/one")
+                val label = browser.label(TDMR.strings.browser_address)
+                fun field() = browser.ui.semantics().single { browser.ui.matches(it, label) }
+
+                browser.click(TDMR.strings.browser_address)
+                browser.ui.await("Editing address") { field().config.getOrNull(SemanticsProperties.Focused) == true }
+                var height = 0f
+                browser.instrumentation.runOnMainSync { height = field().boundsInWindow.height }
+                val input = "https://user:pass@example.com"
+                browser.navigate(input)
+                browser.instrumentation.waitForIdleSync()
+                browser.instrumentation.runOnMainSync {
+                    val address = field()
+                    assertEquals(height, address.boundsInWindow.height)
+                    assertEquals(input, address.config[SemanticsProperties.EditableText].text)
+                    assertFalse(address.config.contains(SemanticsProperties.Error))
+                }
+                browser.click(MR.strings.action_cancel)
+                assertSame(page, browser.page("/one"))
+            }
+        }
+    }
+
+    @Test
     fun editingSelectsTheEntireLongUrlAndCancelLeavesThePageIntact() {
         BrowserTestPages().use { pages ->
             val path = "/book/" + "a".repeat(512)

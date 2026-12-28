@@ -1608,7 +1608,6 @@
     <string name="browser_open_background_tab">Open in background tab</string>
     <string name="browser_clear_address">Clear address</string>
     <string name="browser_address">Search Google or enter URL</string>
-    <string name="browser_address_invalid">Check the address or enter a search term.</string>
     <string name="browser_tabs">Tabs (%1$d)</string>
     <string name="browser_request_count">%1$d plugin pages asking to open</string>
     <string name="browser_desktop_site">Desktop site</string>

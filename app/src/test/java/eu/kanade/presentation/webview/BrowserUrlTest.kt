@@ -40,7 +40,18 @@ class BrowserUrlTest {
             "kotlin + java & C# = 100%?",
             "site:novelupdates.com nekori",
             "example.com review",
+            "example.com là gì?",
             "U.S. novels",
+            "what is C# / .NET",
+            "how do ? and / work",
+            "site:docln.sbs",
+            "truyện/tiểu thuyết hay",
+            "https://",
+            "https:///example.com",
+            "https://bad host",
+            "example.com/has space",
+            "example.com:invalid",
+            "[::1",
         ).forEach { query ->
             val url = BrowserUrl.fromAddress(query)!!.toHttpUrl()
             assertEquals("https://www.google.com/search", url.newBuilder().query(null).build().toString())
@@ -51,12 +62,14 @@ class BrowserUrlTest {
     }
 
     @Test
-    fun `malformed addresses credentials and unsupported schemes never become searches`() {
+    fun `empty input credentials private link parameters and unsupported schemes never become searches`() {
         listOf(
             "", "   ", "javascript:alert(1)", "file:///etc/passwd", "intent://test", "about:blank",
             "https://user@example.com", "user:pass@example.com", "user@example.com", "hello user:pass@example.com",
-            "https://", "https:///example.com", "https://bad host", "https ://example.com", "javascript: alert(1)",
-            "example.com/has space", "example.com:invalid", "[::1", "example.com\\path", "novels\nprivate",
+            "https://bad host/?token=private", "example.com/has space#private", "ftp://example.com",
+            "example.com:invalid?token=private", "example.com:invalid#private",
+            "tel:+15551234567", "SMS:+15551234567", "mailto:private", "ftp:example.com/private", "ssh:private-host",
+            "https ://example.com", "javascript: alert(1)", "example.com\\path", "novels\nprivate",
         ).forEach { assertNull(BrowserUrl.fromAddress(it), it) }
     }
 

@@ -20,15 +20,21 @@ internal object BrowserUrl {
         val address = value.trim()
         if (address.isEmpty() || value.any { it.isISOControl() || it == '\\' }) return null
 
-        // Keep malformed address attempts out of search, including unsupported URI schemes.
         val firstWord = address.takeWhile { !it.isWhitespace() }
-        val isAddress = "://" in address || '/' in firstWord ||
-            (firstWord == address && (address.equals("localhost", ignoreCase = true) || address.any { it in ".:[]@" }))
-        if (isAddress) {
-            val candidate = if ("://" in address) address else "https://$address"
-            return parse(candidate)
+        val scheme = firstWord.substringBefore(':', "").lowercase()
+        val hostLike = firstWord == address && (address.equals("localhost", true) || address.any { it in ".:[]" })
+        val candidate = when {
+            address.startsWith("https://", true) || address.startsWith("http://", true) -> address
+            "://" in address || scheme in forbiddenSchemes -> return null
+            hostLike || '/' in firstWord -> "https://$address"
+            else -> null
         }
-        if ('@' in address || firstWord.substringBefore(':', "").lowercase() in forbiddenSchemes) return null
+        if (candidate != null) {
+            parse(candidate)?.let { return it }
+            // Keep query parameters and fragments from malformed links out of searches.
+            if ('?' in address || '#' in address) return null
+        }
+        if ('@' in address) return null
 
         return HttpUrl.Builder()
             .scheme("https")
@@ -39,7 +45,10 @@ internal object BrowserUrl {
             .toString()
     }
 
-    private val forbiddenSchemes = setOf("http", "https", "file", "content", "intent", "javascript", "data", "about")
+    private val forbiddenSchemes = setOf(
+        "http", "https", "file", "content", "intent", "javascript", "data", "about",
+        "tel", "sms", "smsto", "mailto", "ftp", "ssh",
+    )
 
     fun origin(value: String): String? {
         val uri = URI(parse(value) ?: return null)

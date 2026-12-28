@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -40,7 +38,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -126,33 +123,19 @@ internal fun BrowserAddressField(
     val label = stringResource(TDMR.strings.browser_address)
     val draft = remember(tab.id) { TextFieldState() }
     var editing by remember(tab.id) { mutableStateOf(false) }
-    var invalid by remember(tab.id, draft.text) { mutableStateOf(false) }
     val url = tab.url.orEmpty()
     val display = remember(url) {
         BrowserUrl.origin(url)?.removePrefix("https://") ?: url
     }
     val window = userTab.window
-    fun submit() {
-        val destination = BrowserUrl.fromAddress(draft.text.toString())
-        if (destination == null) {
-            invalid = true
-        } else {
-            focusManager.clearFocus()
-            onNavigate(destination)
-        }
-    }
     if (editing) BackHandler { focusManager.clearFocus() }
     val interactions = remember { MutableInteractionSource() }
     val colors = MaterialTheme.colorScheme
-    val errorMessage = if (invalid) stringResource(TDMR.strings.browser_address_invalid) else null
     BasicTextField(
         state = draft,
         modifier = modifier
             .heightIn(min = if (compact) 48.dp else 56.dp)
-            .semantics {
-                contentDescription = label
-                if (errorMessage != null) error(errorMessage)
-            }
+            .semantics { contentDescription = label }
             .onFocusChanged {
                 if (it.isFocused && !editing) {
                     draft.edit {
@@ -161,7 +144,6 @@ internal fun BrowserAddressField(
                     }
                 } else if (!it.isFocused) {
                     draft.clearText()
-                    invalid = false
                 }
                 editing = it.isFocused
             },
@@ -170,7 +152,12 @@ internal fun BrowserAddressField(
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
-        onKeyboardAction = { submit() },
+        onKeyboardAction = {
+            BrowserUrl.fromAddress(draft.text.toString())?.let { destination ->
+                focusManager.clearFocus()
+                onNavigate(destination)
+            }
+        },
         decorator = TextFieldDefaults.decorator(
             state = draft,
             enabled = true,
@@ -178,39 +165,12 @@ internal fun BrowserAddressField(
             interactionSource = interactions,
             outputTransformation = null,
             contentPadding = TextFieldDefaults.contentPaddingWithoutLabel(top = 6.dp, bottom = 6.dp),
-            isError = invalid,
-            supportingText = errorMessage?.let { { Text(it) } },
             container = {
-                val color = when {
-                    invalid -> colors.errorContainer
-                    editing -> colors.surfaceContainerHighest
-                    else -> colors.surfaceContainerHigh
-                }
+                val color = if (editing) colors.surfaceContainerHighest else colors.surfaceContainerHigh
                 Box(Modifier.padding(vertical = if (compact) 4.dp else 0.dp).background(color, CircleShape))
             },
-            leadingIcon = {
-                val icon = when {
-                    editing || window == null -> Icons.Outlined.Search
-                    userTab.desktop -> Icons.Outlined.DesktopWindows
-                    else -> Icons.Outlined.Language
-                }
-                Icon(icon, null, Modifier.size(20.dp), tint = colors.primary)
-            },
-            trailingIcon = if (editing && draft.text.isNotBlank()) {
-                {
-                    IconButton(onClick = {
-                        draft.clearText()
-                        invalid = false
-                    }) {
-                        Icon(
-                            Icons.Outlined.Close,
-                            stringResource(TDMR.strings.browser_clear_address),
-                            Modifier.size(20.dp),
-                        )
-                    }
-                }
-            } else if (window != null && !editing) {
-                {
+            trailingIcon = {
+                if (!editing && window != null) {
                     val loading = window.progress < 100
                     val action = if (loading) MR.strings.action_cancel else MR.strings.action_webview_refresh
                     IconButton(onClick = { if (loading) window.view.stopLoading() else window.view.reload() }) {
@@ -220,9 +180,17 @@ internal fun BrowserAddressField(
                             Modifier.size(20.dp),
                         )
                     }
+                } else if (draft.text.isNotEmpty()) {
+                    IconButton(onClick = { draft.clearText() }) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            stringResource(TDMR.strings.browser_clear_address),
+                            Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = colors.primary)
                 }
-            } else {
-                null
             },
             placeholder = {
                 val showingHost = !editing && display.isNotEmpty()

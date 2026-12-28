@@ -1604,7 +1604,6 @@
     <string name="browser_open_background_tab">Mở trong tab nền</string>
     <string name="browser_clear_address">Xóa địa chỉ</string>
     <string name="browser_address">Tìm trên Google hoặc nhập URL</string>
-    <string name="browser_address_invalid">Kiểm tra lại địa chỉ hoặc nhập từ khóa.</string>
     <string name="browser_tabs">Tab (%1$d)</string>
     <string name="browser_request_count">%1$d trang tiện ích đang yêu cầu mở</string>
     <string name="browser_desktop_site">Trang web cho máy tính</string>
