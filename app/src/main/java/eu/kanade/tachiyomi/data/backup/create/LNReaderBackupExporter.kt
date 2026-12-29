@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.util.chapter.ContentTypeCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,6 +33,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 import java.io.File
 import java.io.FileOutputStream
@@ -64,7 +66,7 @@ class LNReaderBackupExporter(
     data class Result(
         val novelCount: Int,
         val downloadedChapterCount: Int,
-        /** Novels LNReader has no kind of source for, such as those of Android extensions. */
+        /** Entries LNReader has no kind of source for, such as those of Android extensions, or that are not novels. */
         val skippedNovels: List<String>,
         /** Plugins the exported novels need, but which only run in Nekori. */
         val missingPlugins: List<String>,
@@ -103,7 +105,13 @@ class LNReaderBackupExporter(
         val skipped = mutableListOf<String>()
         val installedPlugins = jsPluginManager.installedPlugins.value
         val novels = findNovels(options, installedPlugins, skipped)
-        if (novels.isEmpty()) throw IOException(context.stringResource(MR.strings.information_empty_library))
+        if (novels.isEmpty()) {
+            val reason = when {
+                skipped.isEmpty() -> MR.strings.information_empty_library
+                else -> TDMR.strings.lnreader_export_none
+            }
+            throw IOException(context.stringResource(reason))
+        }
 
         val withFiles = novels.filter { options.downloadedChapters || it.isLocal }
         val total = novels.size + withFiles.size
@@ -124,7 +132,7 @@ class LNReaderBackupExporter(
             ),
         )
 
-        val (sharedPlugins, nekoriPlugins) = installedPlugins.partition { LNReaderBackupFormat.runsInLnReader(it.code) }
+        val (sharedPlugins, nekoriPlugins) = installedPlugins.partition(LNReaderBackupFormat::runsInLnReader)
         if (options.plugins) {
             zip.writeJson("Plugins.json", sharedPlugins.map(LNReaderBackupFormat::plugin))
             zip.writeArchive("plugins.zip") { writePlugins(it, sharedPlugins) }
@@ -153,6 +161,9 @@ class LNReaderBackupExporter(
                 errors += "${novel.title}: ${e.message}"
             }
             onProgress(++done, total)
+        }
+        if (exportedIds.isEmpty()) {
+            throw IOException("${context.stringResource(TDMR.strings.lnreader_export_none)}\n${errors.last()}")
         }
 
         val categories = if (options.categories) {
@@ -196,10 +207,25 @@ class LNReaderBackupExporter(
                 when {
                     pluginId == null -> skipped += "${manga.title} (${sourceManager.getOrStub(manga.source).name})"
                     pluginId == LNReaderBackupFormat.LOCAL_PLUGIN_ID && !options.localNovels -> Unit
+                    !isNovelWork(manga) -> skipped += manga.title
                     else -> novels += ExportNovel(manga.id, manga.title, pluginId)
                 }
             }
         }
+    }
+
+    /** LNReader has no videos or images. The library query leaves out the memo, which has the type of a single work. */
+    private suspend fun isNovelWork(entry: Manga): Boolean {
+        val memo = try {
+            mangaRepository.getMangaById(entry.id).memo
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "LNReaderExport: no content type for ${entry.title}" }
+            return true // It fails again when it is written, and is reported there.
+        }
+        val type = ContentTypeCapabilities.resolveWorkContentType(sourceManager.getOrStub(entry.source), memo)
+        return ContentTypeCapabilities.isNovelWork(type)
     }
 
     private suspend fun writeNovel(

@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.model.ChapterContent
 import eu.kanade.tachiyomi.source.model.SManga
 import io.mockk.coEvery
@@ -53,6 +54,7 @@ import tachiyomi.domain.novel.model.NovelStructureSnapshot
 import tachiyomi.domain.novel.repository.NovelStructureRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
+import tachiyomi.source.model.SourceMetadata
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -78,7 +80,9 @@ class LNReaderBackupExporterTest {
     private val categories = mutableListOf(Category(0, "", 0, 0))
     private val categoryPairs = mutableListOf<Pair<Long, Long>>()
     private val downloads = mutableMapOf<Long, ChapterContentReader.ExportContent?>()
-    private val localSource = mockk<LocalNovelSource>()
+    private val contentTypes = mutableMapOf<Long, String>()
+    private val unreadable = mutableSetOf<Long>()
+    private val localSource = mockk<LocalNovelSource> { every { id } returns LocalNovelSource.ID }
     private val coverCache = mockk<CoverCache> { every { getCustomCoverFile(any()) } returns File("/none") }
 
     @Test
@@ -127,7 +131,7 @@ class LNReaderBackupExporterTest {
     }
 
     @Test
-    fun `Nekori imports an exported library with the same order, volumes, pages and categories`() {
+    fun `Nekori imports an exported library with the same order, pages and categories`() {
         novels += novel(1, shared.plugin)
         novels += novel(2, shared.plugin)
         chapters[1] = listOf(chapter(13, 1, order = 0), chapter(12, 1, order = 1), chapter(11, 1, order = 2))
@@ -161,11 +165,6 @@ class LNReaderBackupExporterTest {
         val imported = import(backup)
         val volumes = imported.getValue("/1")
         assertEquals(listOf("/1/11", "/1/12", "/1/13"), volumes.chapters.sortedByDescending { it.sourceOrder }.urls())
-        assertEquals(NovelLayout.VOLUME, volumes.novelStructure!!.novelLayout())
-        assertEquals(
-            listOf("Volume 1" to listOf("/1/11", "/1/12"), "Volume 2" to listOf("/1/13")),
-            volumes.novelStructure!!.sections.map { it.name to it.chapterUrls },
-        )
         assertEquals(2, volumes.categories.size)
         val paged = imported.getValue("/2")
         assertEquals(3L, paged.novelStructure!!.totalPages)
@@ -199,6 +198,81 @@ class LNReaderBackupExporterTest {
             novel.getValue("chapters").jsonArray.map { it.jsonObject }
                 .map { "page ${it.text("page")}, ${it.text("position")}: ${it.text("path")}" },
         )
+    }
+
+    @Test
+    fun `the chapters of all volumes are one page in reading order`() {
+        novels += novel(4, shared.plugin)
+        // Names that are no numbers, one that is, and a chapter outside of all volumes.
+        chapters[4] =
+            listOf(41L, 42, 43, 44, 45).mapIndexed { index, id -> chapter(id, 4, order = 4L - index) }.shuffled()
+        structures[4] = NovelStructureSnapshot(
+            NovelLayout.VOLUME,
+            0,
+            listOf(section("Prologue", null, 41), section("2", null, 44, 43), section("", null, 45)),
+        )
+
+        val novel = export().novel(4)
+
+        assertEquals("0", novel.text("totalPages"))
+        assertEquals(
+            listOf("1, 0: /4/41", "1, 1: /4/42", "1, 2: /4/43", "1, 3: /4/44", "1, 4: /4/45"),
+            novel.getValue("chapters").jsonArray.map { it.jsonObject }
+                .map { "${it.text("page")}, ${it.text("position")}: ${it.text("path")}" },
+        )
+    }
+
+    @Test
+    fun `only novels are exported, whatever their plugin offers`() {
+        fun type(
+            name: String?,
+        ) = SourceMetadata.mergeWork(JsonObject(emptyMap()), SourceMetadata.Work(contentType = name))
+        contentTypes += mapOf(shared.plugin.sourceId() to "mixed", nekoriOnly.plugin.sourceId() to "video")
+        novels += novel(1, shared.plugin).copy(memo = type("novel"))
+        novels += novel(2, shared.plugin).copy(memo = type("image"))
+        novels += novel(3, shared.plugin) // Mixed, and nothing says what it is
+        novels += novel(4, nekoriOnly.plugin)
+        novels += novel(5, uninstalled).copy(memo = type("video"))
+        novels += novel(6, uninstalled)
+
+        val backup = export()
+
+        assertEquals(
+            setOf("NovelAndChapters/1.json", "NovelAndChapters/6.json"),
+            backup.files.keys.filterTo(HashSet()) { it.startsWith("NovelAndChapters/") },
+        )
+        assertEquals(listOf("Novel 2", "Novel 3", "Novel 4", "Novel 5"), backup.result.skippedNovels)
+    }
+
+    @Test
+    fun `an export without a single novel fails, and one with some succeeds`() {
+        novels += novel(1, shared.plugin)
+        novels += novel(2, shared.plugin)
+        unreadable += listOf(1L, 2L)
+        assertThrows(IOException::class.java) { export() }
+
+        unreadable -= 2L
+        val backup = export()
+        assertEquals(1, backup.result.novelCount)
+        assertEquals(listOf("Novel 1: broken row"), backup.result.errors)
+
+        contentTypes += shared.plugin.sourceId() to "image"
+        unreadable.clear()
+        assertThrows(IOException::class.java) { export() }
+    }
+
+    @Test
+    fun `the runtime decides which plugins run in LNReader, and the imports only if it has not said so`() {
+        novels += novel(1, shared.plugin)
+        val plugins = listOf(
+            shared.copy(isLNReader = false),
+            nekoriOnly.copy(isLNReader = true),
+            plugin("old", "Old", """require("@libs/fetch")"""),
+            plugin("oldNekori", "Old Nekori", """require("@nekori/api/plugin")"""),
+        )
+        val backup = export(plugins = plugins)
+        assertEquals(listOf("nekori", "old"), backup.json("Plugins.json").jsonArray.map { it.jsonObject.text("id") })
+        assertEquals(listOf("Shared"), backup.result.missingPlugins)
     }
 
     @Test
@@ -307,13 +381,31 @@ class LNReaderBackupExporterTest {
     private fun exporter(plugins: List<InstalledJsPlugin>): LNReaderBackupExporter {
         val context = mockk<Context>(relaxed = true)
         val mangaRepository = mockk<MangaRepository> {
-            coEvery { getFavoritesEntryPaged(any(), any()) } answers { novels.filter { it.id > firstArg<Long>() } }
-            coEvery { getMangaById(any()) } answers { novels.first { it.id == firstArg<Long>() } }
+            // Like the real query, which does not read the memo.
+            coEvery { getFavoritesEntryPaged(any(), any()) } answers {
+                novels.filter { it.id > firstArg<Long>() }.map { it.copy(memo = JsonObject(emptyMap())) }
+            }
+            coEvery { getMangaById(any()) } answers {
+                val id = firstArg<Long>()
+                if (id in unreadable) error("broken row")
+                novels.first { it.id == id }
+            }
         }
         val sources = mockk<SourceManager> {
             every { getOrStub(any()) } answers {
-                val id = firstArg<Long>()
-                if (id == LocalNovelSource.ID) localSource else mockk { every { name } returns "Source $id" }
+                val sourceId = firstArg<Long>()
+                val type = contentTypes[sourceId]
+                when {
+                    sourceId == LocalNovelSource.ID -> localSource
+                    type != null -> mockk<JsSource> {
+                        every { id } returns sourceId
+                        every { defaultContentType } returns type
+                    }
+                    else -> mockk {
+                        every { id } returns sourceId
+                        every { name } returns "Source $sourceId"
+                    }
+                }
             }
         }
         val pluginManager = mockk<JsPluginManager> {

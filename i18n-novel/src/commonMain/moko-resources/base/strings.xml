@@ -851,9 +851,10 @@
     <string name="lnreader_export_action">Export</string>
     <string name="lnreader_export_started">Export started. Progress is shown in notifications.</string>
     <string name="lnreader_export_progress">Exporting to LNReader</string>
+    <string name="lnreader_export_none">None of the novels could be exported</string>
     <string name="lnreader_export_show_notes">Show notes</string>
     <string name="lnreader_export_note_plugins">These plugins only run in Nekori. Install them from a repository in LNReader, if it has them:</string>
-    <string name="lnreader_export_note_skipped">Not exported, because LNReader has no such source:</string>
+    <string name="lnreader_export_note_skipped">Not exported, because LNReader has no such source or content type:</string>
     <string name="lnreader_export_note_errors">Could not be read:</string>
     <!-- Reading statistics -->
     <string name="pref_novel_read_tracking_group">Reading statistics</string>

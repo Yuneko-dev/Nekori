@@ -816,9 +816,10 @@
     <string name="lnreader_export_action">Xuất</string>
     <string name="lnreader_export_started">Đã bắt đầu xuất. Tiến trình được hiển thị trong thông báo.</string>
     <string name="lnreader_export_progress">Đang xuất sang LNReader</string>
+    <string name="lnreader_export_none">Không xuất được tiểu thuyết nào</string>
     <string name="lnreader_export_show_notes">Xem ghi chú</string>
     <string name="lnreader_export_note_plugins">Các plugin này chỉ chạy trong Nekori. Hãy cài chúng từ kho plugin trong LNReader nếu có:</string>
-    <string name="lnreader_export_note_skipped">Không được xuất vì LNReader không có nguồn tương ứng:</string>
+    <string name="lnreader_export_note_skipped">Không được xuất vì LNReader không có nguồn hoặc loại nội dung tương ứng:</string>
     <string name="lnreader_export_note_errors">Không đọc được:</string>
     <!-- Thống kê đọc -->
     <string name="pref_novel_read_tracking_group">Thống kê đọc</string>

@@ -65,10 +65,10 @@ class LNReaderExportJob(private val context: Context, workerParams: WorkerParame
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "LNReader export failed" }
-            notifier.showBackupError(e.message)
+            notifier.showLNReaderExportError(e.message)
             Result.failure()
         } finally {
-            context.cancelNotification(Notifications.ID_BACKUP_PROGRESS)
+            context.cancelNotification(Notifications.ID_LNREADER_EXPORT_PROGRESS)
         }
     }
 
@@ -90,7 +90,7 @@ class LNReaderExportJob(private val context: Context, workerParams: WorkerParame
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         return ForegroundInfo(
-            Notifications.ID_BACKUP_PROGRESS,
+            Notifications.ID_LNREADER_EXPORT_PROGRESS,
             notifier.showLNReaderExportProgress(id, 0, 0).build(),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC

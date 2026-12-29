@@ -35,7 +35,14 @@ class BackupNotifier(
     private val backupRestoreStatus: BackupRestoreStatus,
 ) {
 
-    private val progressNotificationBuilder = context.notificationBuilder(
+    private val progressNotificationBuilder = createProgressBuilder()
+    private val completeNotificationBuilder = createCompleteBuilder()
+
+    // The export can run next to a backup, and a shared builder would mix their texts and actions.
+    private val exportProgressNotificationBuilder = createProgressBuilder()
+    private val exportCompleteNotificationBuilder = createCompleteBuilder()
+
+    private fun createProgressBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_PROGRESS,
     ) {
         setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
@@ -45,7 +52,7 @@ class BackupNotifier(
         setOnlyAlertOnce(true)
     }
 
-    private val completeNotificationBuilder = context.notificationBuilder(
+    private fun createCompleteBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_COMPLETE,
     ) {
         setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
@@ -99,7 +106,7 @@ class BackupNotifier(
     }
 
     fun showLNReaderExportProgress(workId: UUID, progress: Int, maxAmount: Int): NotificationCompat.Builder {
-        val builder = with(progressNotificationBuilder) {
+        val builder = with(exportProgressNotificationBuilder) {
             setContentTitle(context.stringResource(TDMR.strings.lnreader_export_progress))
             setProgress(maxAmount, progress, maxAmount == 0)
 
@@ -111,16 +118,16 @@ class BackupNotifier(
             )
         }
 
-        builder.show(Notifications.ID_BACKUP_PROGRESS)
+        builder.show(Notifications.ID_LNREADER_EXPORT_PROGRESS)
 
         return builder
     }
 
     /** @param notes a text file on what LNReader won't have after a restore, or null when there is nothing to tell. */
     fun showLNReaderExportComplete(file: UniFile, message: String, notes: File?) {
-        context.cancelNotification(Notifications.ID_BACKUP_PROGRESS)
+        context.cancelNotification(Notifications.ID_LNREADER_EXPORT_PROGRESS)
 
-        with(completeNotificationBuilder) {
+        with(exportCompleteNotificationBuilder) {
             setContentTitle(context.stringResource(MR.strings.backup_created))
             setContentText(message)
 
@@ -138,7 +145,19 @@ class BackupNotifier(
                 )
             }
 
-            show(Notifications.ID_BACKUP_COMPLETE)
+            show(Notifications.ID_LNREADER_EXPORT_COMPLETE)
+        }
+    }
+
+    fun showLNReaderExportError(error: String?) {
+        context.cancelNotification(Notifications.ID_LNREADER_EXPORT_PROGRESS)
+
+        with(exportCompleteNotificationBuilder) {
+            setContentTitle(context.stringResource(MR.strings.creating_backup_error))
+            setContentText(error)
+            clearActions()
+
+            show(Notifications.ID_LNREADER_EXPORT_COMPLETE)
         }
     }
 

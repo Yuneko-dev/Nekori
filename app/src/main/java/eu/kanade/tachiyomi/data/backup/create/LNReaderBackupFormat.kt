@@ -170,8 +170,9 @@ internal object LNReaderBackupFormat {
         zone: ZoneId,
     ): List<NovelChapter> {
         val historyByChapter = history.associateBy { it.chapterId }
+        // LNReader goes from page to page by number, so the chapters of a novel in volumes share a single page.
         val pageByChapter = structure
-            ?.takeIf { it.layout != NovelLayout.FLAT }
+            ?.takeIf { it.layout == NovelLayout.PAGED }
             ?.sections
             ?.flatMap { section -> section.chapterIds.map { it to section.name } }
             ?.toMap()
@@ -250,8 +251,9 @@ internal object LNReaderBackupFormat {
         )
     }
 
-    /** Plugins written for Nekori import its modules, which LNReader doesn't have. */
-    fun runsInLnReader(pluginCode: String): Boolean = !NEKORI_MODULE.containsMatchIn(pluginCode)
+    /** The runtime reports this since 0.2.0. A plugin cached before that needs Nekori if it imports its modules. */
+    fun runsInLnReader(installed: InstalledJsPlugin): Boolean =
+        installed.isLNReader ?: !NEKORI_MODULE.containsMatchIn(installed.code)
 
     /**
      * Puts the images of a chapter into its HTML. LNReader refers to saved images by a path with the novel and
