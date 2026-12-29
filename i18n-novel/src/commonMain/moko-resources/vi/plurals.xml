@@ -18,4 +18,7 @@
     <plurals name="mass_import_skip_source_after_errors">
         <item quantity="other">Sau %d lỗi</item>
     </plurals>
+    <plurals name="lnreader_export_complete">
+        <item quantity="other">Đã xuất %d truyện</item>
+    </plurals>
 </resources>

@@ -808,6 +808,19 @@
     <string name="lnreader_import_ai_keys">Khóa API AI</string>
     <string name="lnreader_import_action">Nhập</string>
     <string name="lnreader_import_started">Đã bắt đầu nhập. Tiến trình được hiển thị trong thông báo.</string>
+    <string name="lnreader_export_title">Xuất sang LNReader</string>
+    <string name="lnreader_export_summary">Tạo tệp sao lưu thư viện mà LNReader có thể khôi phục</string>
+    <string name="lnreader_export_info">Khôi phục tệp này trong LNReader tại Cài đặt → Sao lưu. Cần LNReader 2.1.1 trở lên. Không bao gồm cài đặt ứng dụng và liên kết tracker.\n\nPlugin chỉ dành cho Nekori không chạy được trong LNReader. Truyện của chúng vẫn được xuất và sẽ mở được khi LNReader có plugin cùng id.</string>
+    <string name="lnreader_export_covers">Bìa tùy chỉnh và bìa cục bộ</string>
+    <string name="lnreader_export_plugins">Plugin chạy được trong LNReader</string>
+    <string name="lnreader_export_action">Xuất</string>
+    <string name="lnreader_export_started">Đã bắt đầu xuất. Tiến trình được hiển thị trong thông báo.</string>
+    <string name="lnreader_export_progress">Đang xuất sang LNReader</string>
+    <string name="lnreader_export_none">Không xuất được tiểu thuyết nào</string>
+    <string name="lnreader_export_show_notes">Xem ghi chú</string>
+    <string name="lnreader_export_note_plugins">Các plugin này chỉ chạy trong Nekori. Hãy cài chúng từ kho plugin trong LNReader nếu có:</string>
+    <string name="lnreader_export_note_skipped">Không được xuất vì LNReader không có nguồn hoặc loại nội dung tương ứng:</string>
+    <string name="lnreader_export_note_errors">Không đọc được:</string>
     <!-- Thống kê đọc -->
     <string name="pref_novel_read_tracking_group">Thống kê đọc</string>
     <string name="pref_novel_read_tracking">Theo dõi phiên đọc</string>

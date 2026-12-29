@@ -126,7 +126,8 @@ This list describes the current source tree, including unreleased work. See the
 * Categories, light and dark themes, scheduled updates, bulk URL import and duplicate detection by title.
 * Configure update concurrency in **Library → Global update** and bulk import controls in **Advanced**.
 * Read-ahead downloads and EPUB export from local or downloaded chapters.
-* Novel-only backup and restore, plus a separate importer for LNReader backups from version 2.0.2 or newer.
+* Novel-only backup and restore, an importer for LNReader backups from version 2.0.2 or newer, and an export that
+  LNReader 2.1.1 or newer can restore.
 * Sync progress and selected settings via WebDAV or, in builds configured with an OAuth client ID, Google Drive.
   Keep backups and sync data private. AI provider definitions and translation API keys require **Include sensitive settings**,
   but WebDAV credentials can be included with ordinary app settings.

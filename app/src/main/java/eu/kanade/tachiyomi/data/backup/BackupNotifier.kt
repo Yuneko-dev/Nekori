@@ -17,11 +17,14 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
+import eu.kanade.tachiyomi.util.system.workManager
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.displayablePath
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import java.io.File
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
@@ -32,7 +35,14 @@ class BackupNotifier(
     private val backupRestoreStatus: BackupRestoreStatus,
 ) {
 
-    private val progressNotificationBuilder = context.notificationBuilder(
+    private val progressNotificationBuilder = createProgressBuilder()
+    private val completeNotificationBuilder = createCompleteBuilder()
+
+    // The export can run next to a backup, and a shared builder would mix their texts and actions.
+    private val exportProgressNotificationBuilder = createProgressBuilder()
+    private val exportCompleteNotificationBuilder = createCompleteBuilder()
+
+    private fun createProgressBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_PROGRESS,
     ) {
         setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
@@ -42,7 +52,7 @@ class BackupNotifier(
         setOnlyAlertOnce(true)
     }
 
-    private val completeNotificationBuilder = context.notificationBuilder(
+    private fun createCompleteBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_COMPLETE,
     ) {
         setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
@@ -92,6 +102,62 @@ class BackupNotifier(
             )
 
             show(Notifications.ID_BACKUP_COMPLETE)
+        }
+    }
+
+    fun showLNReaderExportProgress(workId: UUID, progress: Int, maxAmount: Int): NotificationCompat.Builder {
+        val builder = with(exportProgressNotificationBuilder) {
+            setContentTitle(context.stringResource(TDMR.strings.lnreader_export_progress))
+            setProgress(maxAmount, progress, maxAmount == 0)
+
+            clearActions()
+            addAction(
+                MaterialSymbolsR.drawable.rounded_close,
+                context.stringResource(MR.strings.action_cancel),
+                context.workManager.createCancelPendingIntent(workId),
+            )
+        }
+
+        builder.show(Notifications.ID_LNREADER_EXPORT_PROGRESS)
+
+        return builder
+    }
+
+    /** @param notes a text file on what LNReader won't have after a restore, or null when there is nothing to tell. */
+    fun showLNReaderExportComplete(file: UniFile, message: String, notes: File?) {
+        context.cancelNotification(Notifications.ID_LNREADER_EXPORT_PROGRESS)
+
+        with(exportCompleteNotificationBuilder) {
+            setContentTitle(context.stringResource(MR.strings.backup_created))
+            setContentText(message)
+
+            clearActions()
+            addAction(
+                MaterialSymbolsR.drawable.rounded_share,
+                context.stringResource(MR.strings.action_share),
+                NotificationReceiver.shareBackupPendingActivity(context, file.uri),
+            )
+            if (notes != null) {
+                addAction(
+                    MaterialSymbolsR.drawable.rounded_filled_folder,
+                    context.stringResource(TDMR.strings.lnreader_export_show_notes),
+                    NotificationReceiver.openErrorLogPendingActivity(context, notes.getUriCompat(context)),
+                )
+            }
+
+            show(Notifications.ID_LNREADER_EXPORT_COMPLETE)
+        }
+    }
+
+    fun showLNReaderExportError(error: String?) {
+        context.cancelNotification(Notifications.ID_LNREADER_EXPORT_PROGRESS)
+
+        with(exportCompleteNotificationBuilder) {
+            setContentTitle(context.stringResource(MR.strings.creating_backup_error))
+            setContentText(error)
+            clearActions()
+
+            show(Notifications.ID_LNREADER_EXPORT_COMPLETE)
         }
     }
 

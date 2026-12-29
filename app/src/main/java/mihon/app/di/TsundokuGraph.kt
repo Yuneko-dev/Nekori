@@ -33,6 +33,7 @@ import eu.kanade.tachiyomi.data.background.ReaderBackgroundManager
 import eu.kanade.tachiyomi.data.backup.BackupFileValidator
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
+import eu.kanade.tachiyomi.data.backup.create.LNReaderBackupExporter
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestorer
 import eu.kanade.tachiyomi.data.backup.restore.LNReaderBackupImporter
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
@@ -173,6 +174,7 @@ interface TsundokuGraph {
     val libraryUpdateNotifier: LibraryUpdateNotifier
     val libraryUpdateStatus: LibraryUpdateStatus
     val llmGenerator: LlmGenerator
+    val lnReaderBackupExporter: LNReaderBackupExporter
     val lnReaderBackupImporterFactory: LNReaderBackupImporter.Factory
     val localNovelCoverManager: LocalNovelCoverManager
     val localNovelSourceFileSystem: LocalNovelSourceFileSystem

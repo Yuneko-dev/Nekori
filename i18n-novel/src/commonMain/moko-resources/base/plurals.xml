@@ -27,4 +27,8 @@
         <item quantity="one">After %d error</item>
         <item quantity="other">After %d errors</item>
     </plurals>
+    <plurals name="lnreader_export_complete">
+        <item quantity="one">%d novel exported</item>
+        <item quantity="other">%d novels exported</item>
+    </plurals>
 </resources>
