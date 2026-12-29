@@ -19,6 +19,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- Novel Info now hides category names when you remove a novel from the library.
+
 ## [v0.2.0] - 2026-12-29
 
 > [!TIP]

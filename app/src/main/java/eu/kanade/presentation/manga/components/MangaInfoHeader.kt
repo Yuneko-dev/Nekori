@@ -157,13 +157,14 @@ fun MangaInfoBox(
 
         // Manga & source info
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            val visibleCategories = if (manga.favorite) categories else emptyList()
             if (!isTabletUi) {
                 MangaAndSourceTitlesSmall(
                     appBarPadding = appBarPadding,
                     manga = manga,
                     sourceName = sourceName,
                     isSourceMissing = isSourceMissing,
-                    categories = categories,
+                    categories = visibleCategories,
                     onCoverClick = onCoverClick,
                     doSearch = doSearch,
                 )
@@ -173,7 +174,7 @@ fun MangaInfoBox(
                     manga = manga,
                     sourceName = sourceName,
                     isSourceMissing = isSourceMissing,
-                    categories = categories,
+                    categories = visibleCategories,
                     onCoverClick = onCoverClick,
                     doSearch = doSearch,
                 )
