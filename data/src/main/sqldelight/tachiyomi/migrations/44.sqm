@@ -1,0 +1,21 @@
+-- Results of the AI library sorting
+
+CREATE TABLE library_ai_rank(
+    manga_id INTEGER NOT NULL,
+    wish TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    PRIMARY KEY(manga_id, wish),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX library_ai_rank_wish_index ON library_ai_rank(wish);
+
+CREATE TABLE library_ai_mood(
+    manga_id INTEGER NOT NULL,
+    mood TEXT NOT NULL,
+    PRIMARY KEY(manga_id, mood),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);

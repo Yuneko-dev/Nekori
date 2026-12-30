@@ -33,6 +33,12 @@ class LibraryPreferences(
 
     val randomSortSeed: Preference<Int> = preferenceStore.getInt("library_random_sort_seed", 0)
 
+    /** The wish whose ranking [LibrarySort.Type.AiRank] sorts by. */
+    val aiRankWish: Preference<String> = preferenceStore.getString("library_ai_rank_wish", "")
+
+    /** The moods the AI may choose from, separated by commas. Blank lets it find its own. */
+    val aiMoods: Preference<String> = preferenceStore.getString("library_ai_moods", DEFAULT_AI_MOODS)
+
     val portraitColumns: Preference<Int> = preferenceStore.getInt("pref_library_columns_portrait_key", 0)
 
     val landscapeColumns: Preference<Int> = preferenceStore.getInt("pref_library_columns_landscape_key", 0)
@@ -396,6 +402,9 @@ class LibraryPreferences(
 
         const val MARK_DUPLICATE_CHAPTER_READ_NEW = "new"
         const val MARK_DUPLICATE_CHAPTER_READ_EXISTING = "existing"
+
+        const val DEFAULT_AI_MOODS = "Cozy, Comedic, Dark, Epic, Romantic, Melancholic, Tense, Mysterious, " +
+            "Wholesome, Action-packed, Slow-burn, Thought-provoking"
 
         const val DEFAULT_CATEGORY_PREF_KEY = "default_category"
         private const val LIBRARY_UPDATE_CATEGORIES_PREF_KEY = "library_update_categories"

@@ -44,6 +44,12 @@ class TranslationPreferences(
 
     fun chapterSummaryGuidelinesId() = preferenceStore.getString("chapter_summary_ai_guidelines", "")
 
+    fun librarySortProviderId() = preferenceStore.getString("library_sort_ai_provider", "")
+
+    fun librarySortGuidelinesId() = preferenceStore.getString("library_sort_ai_guidelines", "")
+
+    fun librarySortStructuredOutput() = preferenceStore.getBoolean("library_sort_structured_output", true)
+
     fun aiProvidersJson() = preferenceStore.getString(PROVIDERS_KEY, "[]")
 
     fun aiProviderApiKey(providerId: String) = preferenceStore.getString(

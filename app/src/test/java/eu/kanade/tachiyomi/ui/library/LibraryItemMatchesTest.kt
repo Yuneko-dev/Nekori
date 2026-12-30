@@ -141,6 +141,15 @@ class LibraryItemMatchesTest {
     }
 
     @Test
+    fun `a mood is found like a tag`() {
+        val row = item(genre = listOf("Action")).copy(moods = listOf("Cozy"))
+        assertTrue(row.matches(spec("tag:cozy")))
+        assertTrue(row.matches(spec("tag:action")))
+        assertFalse(row.matches(spec("tag:dark")))
+        assertTrue(item(genre = null).copy(moods = listOf("Cozy")).matches(spec("cozy")))
+    }
+
+    @Test
     fun `url prefix matches url`() {
         assertTrue(item(url = "/manga/123").matches(spec("url:/manga/")))
     }

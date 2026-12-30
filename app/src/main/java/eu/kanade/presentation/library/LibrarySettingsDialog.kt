@@ -309,7 +309,8 @@ private fun ColumnScope.SortPage(
     val sortingMode = category.sort.type
     val sortDescending = !category.sort.isAscending
 
-    val options = remember(trackers.isEmpty()) {
+    val aiRankWish by viewModel.libraryPreferences.aiRankWish.collectAsState()
+    val options = remember(trackers.isEmpty(), aiRankWish.isBlank()) {
         val trackerMeanPair = if (trackers.isNotEmpty()) {
             MR.strings.action_sort_tracker_score to LibrarySort.Type.TrackerMean
         } else {
@@ -327,6 +328,7 @@ private fun ColumnScope.SortPage(
             MR.strings.action_sort_date_added to LibrarySort.Type.DateAdded,
             TDMR.strings.action_sort_source_name to LibrarySort.Type.SourceName,
             trackerMeanPair,
+            (TDMR.strings.action_sort_ai_rank to LibrarySort.Type.AiRank).takeIf { aiRankWish.isNotBlank() },
             MR.strings.action_sort_random to LibrarySort.Type.Random,
         )
     }

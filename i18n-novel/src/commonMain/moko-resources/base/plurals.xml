@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <plurals name="ai_sort_apply">
+        <item quantity="one">Apply to %d novel</item>
+        <item quantity="other">Apply to %d novels</item>
+    </plurals>
+    <plurals name="ai_sort_applied">
+        <item quantity="one">%d novel moved</item>
+        <item quantity="other">%d novels moved</item>
+    </plurals>
+    <plurals name="ai_sort_saved">
+        <item quantity="one">%d novel sorted</item>
+        <item quantity="other">%d novels sorted</item>
+    </plurals>
+    <plurals name="ai_sort_unanswered">
+        <item quantity="one">%d novel got no answer</item>
+        <item quantity="other">%d novels got no answer</item>
+    </plurals>
     <plurals name="chapter_search_matches">
         <item quantity="one">%d match</item>
         <item quantity="other">%d matches</item>

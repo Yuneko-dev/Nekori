@@ -13,10 +13,16 @@ data class LibraryItem(
     val unreadCount: Long = -1,
     val isLocal: Boolean = false,
     val sourceLanguage: String = "",
+    /** Moods found by the AI library sorting. They work like tags, but the source can't overwrite them. */
+    val moods: List<String> = emptyList(),
     private val sourceManager: SourceManager? = null,
     private val sourcePreferences: SourcePreferences? = null,
 ) {
     val id: Long = libraryManga.id
+
+    /** The genres of the source and the [moods]. */
+    val tags: List<String>
+        get() = libraryManga.manga.genre.orEmpty().let { if (moods.isEmpty()) it else it + moods }
 
     // Groups the flat badge fields into the Badges shape the grid UI reads.
     val badges: Badges
@@ -56,7 +62,7 @@ data class LibraryItem(
             LibrarySearchSpec.Field.ARTIST -> metadataMatchIds.artist.contains(id)
             LibrarySearchSpec.Field.DESCRIPTION -> metadataMatchIds.description.contains(id)
             LibrarySearchSpec.Field.TAG ->
-                manga.genre?.any { matchField(it, spec.term, spec.termRegex, spec.useRegex) } ?: false
+                tags.any { matchField(it, spec.term, spec.termRegex, spec.useRegex) }
             LibrarySearchSpec.Field.SOURCE -> matchField(sourceName, spec.term, spec.termRegex, spec.useRegex)
             LibrarySearchSpec.Field.URL -> matchField(manga.url, spec.term, spec.termRegex, spec.useRegex)
             LibrarySearchSpec.Field.CHAPTER -> chapterMatchIds.contains(id)
@@ -89,7 +95,7 @@ data class LibraryItem(
             val hit = matchField(manga.title, sub.text, sub.regex, spec.useRegex) ||
                 (spec.searchByUrl && matchField(manga.url, sub.text, sub.regex, spec.useRegex)) ||
                 matchField(sourceName, sub.text, sub.regex, spec.useRegex) ||
-                (searchContent && (manga.genre?.any { matchField(it, sub.text, sub.regex, spec.useRegex) } ?: false))
+                (searchContent && tags.any { matchField(it, sub.text, sub.regex, spec.useRegex) })
             if (sub.negate) !hit else hit
         }
         if (inMemoryMatch) return true

@@ -28,6 +28,7 @@ class LibraryTagFilterDeviceTest {
         fun settings() = LibrarySettingsViewModel(
             LibraryViewModel.LibraryType.All, g.basePreferences, prefs, g.setDisplayMode, g.setSortModeForCategory,
             g.trackerManager, g.sourceManager, g.getLibraryManga, g.librarySettingsCache,
+            g.libraryAiRepository,
         )
         val first = settings()
         val warm = settings()

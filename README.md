@@ -106,6 +106,7 @@ This list describes the current source tree, including unreleased work. See the
 * Split chapters by word or paragraph count. Translate chunks in parallel, or use the previous translation
   for context and process chunks in order. AI requests share a rate limit.
 * Background pre-translation of the next chapter, and chapter summaries.
+* Library sorting: category suggestions to review and apply, rankings by a wish in your own words, and mood tags.
 
 **Network**
 

@@ -42,6 +42,7 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.NovelGlobalSearchScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.library.duplicate.DuplicateDetectionScreen
+import eu.kanade.tachiyomi.ui.library.sort.LibrarySortScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -172,6 +173,11 @@ data object NovelsTab : Tab {
                     onClickFindDuplicates = { navigator.push(DuplicateDetectionScreen()) },
                     onClickCategoryActions = {
                         state.activeCategory?.let(viewModel::openCategoryActionsDialog)
+                    },
+                    onClickAiSort = {
+                        val selection = state.selection.toSet()
+                        viewModel.clearSelection()
+                        navigator.push(LibrarySortScreen(selection, state.activeCategory?.id))
                     },
                 )
             },

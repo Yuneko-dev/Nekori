@@ -93,6 +93,20 @@ object SettingsAiScreen : SearchableSettings {
                 guidelines = guidelines,
             ),
             taskGroup(
+                title = stringResource(TDMR.strings.pref_ai_purpose_library_sort),
+                providerPreference = prefs.librarySortProviderId(),
+                guidelinesPreference = prefs.librarySortGuidelinesId(),
+                providers = providers,
+                guidelines = guidelines,
+                extraItems = listOf(
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = prefs.librarySortStructuredOutput(),
+                        title = stringResource(TDMR.strings.pref_translation_structured_output),
+                        subtitle = stringResource(TDMR.strings.pref_library_sort_structured_output_summary),
+                    ),
+                ),
+            ),
+            taskGroup(
                 title = stringResource(TDMR.strings.pref_ai_purpose_translation),
                 providerPreference = prefs.translationProviderId(),
                 guidelinesPreference = prefs.translationGuidelinesId(),

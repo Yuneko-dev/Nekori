@@ -1,0 +1,60 @@
+-- Results of the AI library sorting, kept so that they are paid for once
+
+-- A score belongs to the wish it was given for, so an earlier ranking can be used again
+CREATE TABLE library_ai_rank(
+    manga_id INTEGER NOT NULL,
+    wish TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    PRIMARY KEY(manga_id, wish),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX library_ai_rank_wish_index ON library_ai_rank(wish);
+
+CREATE TABLE library_ai_mood(
+    manga_id INTEGER NOT NULL,
+    mood TEXT NOT NULL,
+    PRIMARY KEY(manga_id, mood),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+upsertRank:
+INSERT INTO library_ai_rank(manga_id, wish, score, reason)
+VALUES (:mangaId, :wish, :score, :reason)
+ON CONFLICT(manga_id, wish)
+DO UPDATE SET score = excluded.score, reason = excluded.reason;
+
+getRanks:
+SELECT manga_id, score, reason
+FROM library_ai_rank
+WHERE wish = :wish;
+
+getRankWishes:
+SELECT wish
+FROM library_ai_rank
+GROUP BY wish
+ORDER BY max(rowid) DESC;
+
+deleteRanks:
+DELETE FROM library_ai_rank
+WHERE wish = :wish;
+
+insertMood:
+INSERT INTO library_ai_mood(manga_id, mood)
+VALUES (:mangaId, :mood)
+ON CONFLICT(manga_id, mood) DO NOTHING;
+
+getMoods:
+SELECT manga_id, mood
+FROM library_ai_mood
+ORDER BY rowid;
+
+deleteMoodsByMangaId:
+DELETE FROM library_ai_mood
+WHERE manga_id = :mangaId;
+
+deleteAllMoods:
+DELETE FROM library_ai_mood;
